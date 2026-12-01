@@ -1,0 +1,237 @@
+{
+  "classes": "bg-canvas relative size-full",
+  "children": [
+    {
+      "classes": "absolute bg-surface h-[68px] left-0 overflow-clip top-0 w-[390px]",
+      "children": [
+        {
+          "classes": "absolute bg-primary left-[16px] overflow-clip rounded-[8px] size-[28px] top-[20px]",
+          "children": [
+            {
+              "classes": "[word-break:break-word] absolute font-heading font-bold left-[9px] not-italic text-text text-[15px] top-[4px] whitespace-nowrap leading-[18px]",
+              "text": "S"
+            }
+          ]
+        },
+        {
+          "classes": "[word-break:break-word] absolute font-heading font-semibold left-[54px] not-italic text-text text-[14px] top-[14px] whitespace-nowrap leading-[17px] tracking-[-0.02em]",
+          "text": "Cálculo II · Grupo A",
+          "heading": true
+        },
+        {
+          "classes": "[word-break:break-word] absolute font-sans font-normal left-[54px] text-success text-[12px] top-[36px] whitespace-nowrap leading-[17px]",
+          "text": "EN VIVO · 2 participantes"
+        },
+        {
+          "classes": "absolute bg-subtle border border-border border-solid flex gap-[6px] items-center left-[290px] overflow-clip px-[10px] py-[6px] rounded-[10px] top-[18px]",
+          "children": [
+            {
+              "classes": "relative shrink-0 size-[14px]",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "frame-3f87f91573ca.svg"
+                }
+              ]
+            },
+            {
+              "classes": "[word-break:break-word] font-heading font-semibold not-italic relative shrink-0 text-text text-[12px] whitespace-nowrap leading-[15px]",
+              "text": "Panel"
+            }
+          ],
+          "action": "panel"
+        }
+      ]
+    },
+    {
+      "classes": "absolute bg-stage-active border-[#60a5fa] border-[1.5px] border-solid h-[220px] left-[16px] overflow-clip rounded-[16px] top-[150px] w-[358px] shadow-[inset_0_0_0_0.5px_#60a5fa]",
+      "children": [
+        {
+          "classes": "absolute bg-avatar-blue left-[145.5px] overflow-clip rounded-[999px] size-[64px] top-[66.5px]",
+          "children": [
+            {
+              "classes": "absolute left-0 overflow-clip rounded-[999px] size-[64px] top-0",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "s4avatar-ilustrado-ana-martinez-c841deac3288.svg"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "classes": "[word-break:break-word] absolute font-heading font-semibold left-[14.5px] not-italic text-text text-[13px] top-[188.5px] whitespace-nowrap leading-[16px]",
+          "text": "Ana Martínez · Tú"
+        },
+        {
+          "classes": "absolute flex gap-[6px] items-center left-[280.5px] overflow-clip top-[182.5px]",
+          "children": [
+            {
+              "classes": "bg-avatar-green border border-[#226f54] border-solid flex items-center overflow-clip px-[6px] py-[4px] relative rounded-[6px] shrink-0",
+              "children": [
+                {
+                  "classes": "relative shrink-0 size-[14px]",
+                  "children": [
+                    {
+                      "classes": "absolute block inset-0 max-w-none size-full",
+                      "asset": "frame2-2c61e022457a.svg"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "classes": "bg-avatar-green border border-[#226f54] border-solid flex items-center overflow-clip px-[6px] py-[4px] relative rounded-[6px] shrink-0",
+              "children": [
+                {
+                  "classes": "relative shrink-0 size-[14px]",
+                  "children": [
+                    {
+                      "classes": "absolute block inset-0 max-w-none size-full",
+                      "asset": "frame3-d05b831f2ada.svg"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "status": true
+        }
+      ],
+      "tile": "Ana Martínez"
+    },
+    {
+      "classes": "absolute bg-[#1d2d42] border border-border border-solid h-[220px] left-[16px] overflow-clip rounded-[16px] top-[382px] w-[358px]",
+      "children": [
+        {
+          "classes": "absolute bg-avatar-purple left-[146px] overflow-clip rounded-[999px] size-[64px] top-[67px]",
+          "children": [
+            {
+              "classes": "[word-break:break-word] absolute font-heading font-semibold left-[12px] not-italic text-[#c4b5fd] text-[24px] top-[18px] whitespace-nowrap leading-[29px]",
+              "text": "MG"
+            }
+          ]
+        },
+        {
+          "classes": "[word-break:break-word] absolute font-heading font-semibold left-[15px] not-italic text-text text-[13px] top-[189px] whitespace-nowrap leading-[16px]",
+          "text": "Mateo Gómez"
+        },
+        {
+          "classes": "absolute flex gap-[6px] items-center left-[281px] overflow-clip top-[183px]",
+          "children": [
+            {
+              "classes": "bg-avatar-green border border-[#226f54] border-solid flex items-center overflow-clip px-[6px] py-[4px] relative rounded-[6px] shrink-0",
+              "children": [
+                {
+                  "classes": "relative shrink-0 size-[14px]",
+                  "children": [
+                    {
+                      "classes": "absolute block inset-0 max-w-none size-full",
+                      "asset": "frame2-2c61e022457a.svg"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "classes": "bg-[#3b1b22] border border-danger-action-hover border-solid flex items-center overflow-clip px-[6px] py-[4px] relative rounded-[6px] shrink-0",
+              "children": [
+                {
+                  "classes": "relative shrink-0 size-[14px]",
+                  "children": [
+                    {
+                      "classes": "absolute block inset-0 max-w-none size-full",
+                      "asset": "frame4-666c90efab7c.svg"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "status": true
+        }
+      ],
+      "tile": "Mateo Gómez"
+    },
+    {
+      "classes": "absolute bg-surface border border-border border-solid flex gap-[14px] h-[76px] items-center justify-center left-0 overflow-clip pb-[14px] pt-[10px] px-[18px] top-[768px] w-[390px]",
+      "children": [
+        {
+          "classes": "bg-subtle border border-border border-solid flex flex-col gap-[3px] h-[52px] items-center overflow-clip px-[12px] py-[8px] relative rounded-[12px] shrink-0 w-[74px]",
+          "children": [
+            {
+              "classes": "relative shrink-0 size-[18px]",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "frame3-e4ce45032a03.svg"
+                }
+              ]
+            },
+            {
+              "classes": "[word-break:break-word] font-heading font-semibold not-italic relative shrink-0 text-text text-[10px] whitespace-nowrap leading-[12px]",
+              "text": "Mic"
+            }
+          ]
+        },
+        {
+          "classes": "bg-subtle border border-border border-solid flex flex-col gap-[3px] h-[52px] items-center overflow-clip px-[12px] py-[8px] relative rounded-[12px] shrink-0 w-[74px]",
+          "children": [
+            {
+              "classes": "relative shrink-0 size-[18px]",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "frame4-c8b6a2b032f5.svg"
+                }
+              ]
+            },
+            {
+              "classes": "[word-break:break-word] font-heading font-semibold not-italic relative shrink-0 text-text text-[10px] whitespace-nowrap leading-[12px]",
+              "text": "Cámara"
+            }
+          ]
+        },
+        {
+          "classes": "bg-subtle border border-border border-solid flex flex-col gap-[3px] h-[52px] items-center overflow-clip px-[12px] py-[8px] relative rounded-[12px] shrink-0 w-[74px]",
+          "children": [
+            {
+              "classes": "relative shrink-0 size-[18px]",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "frame5-79db13a86b5d.svg"
+                }
+              ]
+            },
+            {
+              "classes": "[word-break:break-word] font-heading font-semibold not-italic relative shrink-0 text-text text-[10px] whitespace-nowrap leading-[12px]",
+              "text": "Gente"
+            }
+          ],
+          "action": "panel"
+        },
+        {
+          "classes": "bg-[#451a22] border border-danger-action border-solid flex flex-col gap-[3px] h-[52px] items-center overflow-clip px-[12px] py-[8px] relative rounded-[12px] shrink-0 w-[74px]",
+          "children": [
+            {
+              "classes": "relative shrink-0 size-[18px]",
+              "children": [
+                {
+                  "classes": "absolute block inset-0 max-w-none size-full",
+                  "asset": "frame6-65d889df739f.svg"
+                }
+              ]
+            },
+            {
+              "classes": "[word-break:break-word] font-heading font-semibold not-italic relative shrink-0 text-text text-[10px] whitespace-nowrap leading-[12px]",
+              "text": "Salir"
+            }
+          ],
+          "action": "exit"
+        }
+      ]
+    }
+  ]
+}

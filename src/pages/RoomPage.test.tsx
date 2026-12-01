@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PictureInPictureStrip, RoomPage } from './RoomPage';
+import { RoomPage } from './RoomPage';
+import { PictureInPictureStrip } from '../components/RoomPresentation';
 
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
@@ -121,6 +122,29 @@ describe('RoomPage', () => {
     expect(screen.getAllByRole('article')).toHaveLength(4);
     expect(screen.getByLabelText('2 participantes adicionales')).toBeInTheDocument();
   });
+  it('muestra quién presenta y recupera la sala cuando se marcha', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue([]);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Laura Díaz' } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+    });
+
+    expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
+    expect(screen.getByText('Vista previa de pantalla no disponible')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
+    expect(screen.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+
+    act(() => listeners['room:participant-left']({ userId: 'u2' }));
+    expect(screen.queryByRole('region', { name: 'Presentación de Laura Díaz' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
+  });
+
   it('muestra carga y permite volver al dashboard', () => {
     mocks.getRoom.mockReturnValue(new Promise(() => {}));
     mocks.listMessages.mockReturnValue(new Promise(() => {}));
@@ -148,13 +172,22 @@ describe('RoomPage', () => {
     act(() => listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] }));
     expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
     act(acknowledgeJoin);
-    expect(screen.getByText('Ingreso confirmado')).toBeVisible();
+    expect(screen.getByText('EN VIVO')).toBeVisible();
     expect(screen.getByText('2 participantes')).toBeVisible();
     expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
-    expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Cámara apagada' }));
-    expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: true });
+    const microphone = Object.assign(new EventTarget(), { kind: 'audio', stop: vi.fn(), readyState: 'live' });
+    const getUserMedia = vi.fn().mockResolvedValue({ getAudioTracks: () => [microphone], getTracks: () => [microphone] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
+      await waitFor(() => expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: false }));
+      expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: false });
+      fireEvent.click(screen.getByRole('button', { name: 'Micrófono activo' }));
+      expect(microphone.stop).toHaveBeenCalledOnce();
+      expect(mocks.socket.emit).toHaveBeenLastCalledWith('media:state', { microphone: false, camera: false });
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
     const emit = vi.fn();
     Object.assign(mocks.socket, { volatile: { timeout: vi.fn().mockReturnValue({ emit }) } });
     fireEvent.change(screen.getByLabelText('Mensaje para la sala'), { target: { value: 'Adelante' } });
@@ -211,7 +244,7 @@ describe('RoomPage', () => {
     expect(screen.getByText('Realtime no disponible')).toBeVisible();
     expect(screen.getByText('Tu sesión no tiene autorización para el ingreso en tiempo real.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Ingreso confirmado')).not.toBeInTheDocument();
+    expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     view.unmount();
     expect(mocks.socket.removeAllListeners).toHaveBeenCalledOnce();
   });
@@ -225,7 +258,7 @@ describe('RoomPage', () => {
     act(() => listeners.connect());
     act(() => listeners['error:message']({ code }));
     expect(screen.getByText(message)).toBeVisible();
-    expect(screen.queryByText('Ingreso confirmado')).not.toBeInTheDocument();
+    expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     const recovery = screen.queryByRole('button', { name: 'Reintentar conexión' });
     if (retry) expect(recovery).toBeVisible();
     else expect(recovery).not.toBeInTheDocument();
@@ -239,7 +272,7 @@ describe('RoomPage', () => {
       acknowledgeJoin();
       listeners['room:access-revoked']({ roomId: 'another-room', code });
     });
-    expect(screen.getByText('Ingreso confirmado')).toBeVisible();
+    expect(screen.getByText('EN VIVO')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Mensaje para la sala'), { target: { value: 'Texto' } });
     expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeEnabled();
     act(() => {
@@ -247,7 +280,7 @@ describe('RoomPage', () => {
       listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
       listeners.connect();
     });
-    expect(screen.queryByText('Ingreso confirmado')).not.toBeInTheDocument();
+    expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     expect(screen.queryByText('1 participantes')).not.toBeInTheDocument();
     expect(screen.getByText(code === 'ROOM_NOT_FOUND' ? 'La sala no existe.' : 'No tienes acceso a esta sala.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeDisabled();
@@ -280,7 +313,7 @@ describe('RoomPage', () => {
     act(() => listeners['room:joined']({ roomId: 'room-1' }));
     expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
     act(acknowledgeJoin);
-    expect(screen.getByText('Ingreso confirmado')).toBeVisible();
+    expect(screen.getByText('EN VIVO')).toBeVisible();
   });
 
   it('muestra error de handshake no recuperable y ofrece un nuevo intento', async () => {
@@ -319,7 +352,7 @@ describe('RoomPage', () => {
       act(() => vi.advanceTimersByTime(12000));
       act(() => listeners['room:joined']({ roomId: 'room-1' }));
       expect(screen.getByText('No pudimos confirmar el ingreso en tiempo real.')).toBeVisible();
-      expect(screen.queryByText('Ingreso confirmado')).not.toBeInTheDocument();
+      expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     } finally { vi.useRealTimers(); }
   });
 
@@ -353,7 +386,7 @@ describe('RoomPage', () => {
       oldAck?.({ ok: true });
     });
     expect(screen.getByText('Conectando…')).toBeVisible();
-    expect(screen.queryByText('Ingreso confirmado')).not.toBeInTheDocument();
+    expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join')).toHaveLength(1);
   });
 
@@ -756,7 +789,7 @@ describe('RoomPage', () => {
     });
 
     const cardFor = (name: string) => {
-      const card = screen.getByText(name).closest('.participant-card');
+      const card = screen.getByRole('article', { name });
       return {
         name: card?.querySelector('.participant-name')?.textContent,
         initials: card?.querySelector('.participant-avatar')?.textContent,

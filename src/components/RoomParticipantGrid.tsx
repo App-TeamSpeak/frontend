@@ -1,0 +1,131 @@
+import { useEffect, useState } from 'react';
+import { RoomMediaPlayer } from './RoomMediaPlayer';
+import type { Participant } from './RoomPresentation';
+
+const cardTones = ['bg-stage-active', 'bg-stage-card', 'bg-[#1d2d42]', 'bg-[#203447]'];
+const avatarTones = [
+  'bg-avatar-blue text-link',
+  'bg-avatar-green text-success',
+  'bg-avatar-purple text-[#ddd6fe]',
+  'bg-avatar-red text-error',
+  'bg-[#433319] text-warning',
+  'bg-[#123746] text-[#67e8f9]',
+];
+
+export function participantBorder(participant: Participant) {
+  if (participant.recentlyJoined) return 'border-success ring-1 ring-inset ring-success';
+  if (participant.speaking) return 'border-link ring-1 ring-inset ring-link';
+  return participant.sharing ? 'border-success' : 'border-border';
+}
+
+export function ParticipantIndicators({ participant }: { participant: Participant }) {
+  return (
+    <div className="participant-status flex shrink-0 gap-1.5">
+      <span className={`rounded-md border px-1.5 py-1 ${participant.microphone === 'on' ? 'border-[#226f54] bg-avatar-green' : 'border-danger-action bg-danger-surface'}`}>
+        <img className="size-3.5" src={`/assets/figma/mic-${participant.microphone}.svg`} alt={participant.microphone === 'on' ? 'Micrófono activo' : 'Micrófono apagado'} />
+      </span>
+      <span className={`rounded-md border px-1.5 py-1 ${participant.camera === 'on' ? 'border-[#226f54] bg-avatar-green' : 'border-danger-action bg-danger-surface'}`}>
+        <img className="size-3.5" src={`/assets/figma/camera-${participant.camera}.svg`} alt={participant.camera === 'on' ? 'Cámara activa' : 'Cámara apagada'} />
+      </span>
+    </div>
+  );
+}
+
+type AvatarProps = {
+  participant: Participant;
+  index: number;
+  compact?: boolean;
+};
+
+export function ParticipantAvatar({ participant, index, compact }: AvatarProps) {
+  const size = compact ? 'size-8 text-xs' : 'size-16 text-2xl max-md:size-12 max-md:text-lg';
+  return (
+    <div aria-hidden="true" className={`participant-avatar grid shrink-0 place-items-center overflow-hidden rounded-full font-heading font-semibold ${size} ${avatarTones[index % avatarTones.length]}`}>
+      {participant.avatarUrl
+        ? <img alt="" className="size-full object-cover" src={participant.avatarUrl} />
+        : participant.initials}
+    </div>
+  );
+}
+
+function useMobileRoom() {
+  const [mobile, setMobile] = useState(() => window.matchMedia?.('(max-width: 767px)')?.matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 767px)');
+    if (!query) return;
+    const update = () => setMobile(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return mobile;
+}
+
+type Props = {
+  participants: Participant[];
+  panelOpen: boolean;
+};
+
+export function RoomParticipantGrid({ participants, panelOpen }: Props) {
+  const mobile = useMobileRoom();
+  const [page, setPage] = useState(0);
+  const size = mobile && participants.length > 6 ? 4 : 6;
+  const pages = Math.max(1, Math.ceil(participants.length / size));
+  const current = Math.min(page, pages - 1);
+  const others = participants.length - size;
+  const visible = participants.slice(current * size, (current + 1) * size);
+  const count = visible.length;
+  const desktopLayout = count === 1
+    ? 'md:max-w-[834px]'
+    : count === 2
+      ? 'md:max-w-[1284px]'
+      : count <= 4
+        ? 'md:max-w-[1018px]'
+        : 'md:max-w-[1250px]';
+  const condensed = panelOpen && mobile;
+  return (
+    <div className="relative flex min-w-0 flex-1 flex-col justify-center">
+      {pages > 1 && (
+        <p className="mb-2 self-end rounded-full border border-border bg-surface px-3 text-xs text-muted" aria-live="polite">
+          {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
+        </p>
+      )}
+      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
+        {visible.map((participant, index) => {
+          const columns = count === 1
+            ? 'col-span-6'
+            : count === 3 && index === 2
+              ? 'col-span-6 md:col-span-3 md:col-start-2 md:translate-x-[16.666%]'
+              : count > 4 ? 'col-span-3 md:col-span-2' : 'col-span-3';
+          const hiddenByPanel = condensed && index > 1;
+          if (hiddenByPanel) return null;
+          return (
+            <article
+              key={participant.id ?? participant.name}
+              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} ${!condensed && (count === 3 || count === 4) && !(count === 3 && index === 2) ? 'max-md:min-h-[224px]' : ''}`}
+              aria-label={participant.name}
+              data-speaking={participant.speaking || undefined}
+              data-recently-joined={participant.recentlyJoined || undefined}
+            >
+              {participant.cameraTrack && !participant.reconnecting ? (
+                <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full object-cover" />
+              ) : (
+                <ParticipantAvatar participant={participant} index={current * size + index} />
+              )}
+              {participant.reconnecting && <span className="absolute top-2 left-2 rounded-md bg-surface px-2 py-1 text-xs text-warning" role="status">Reconectando…</span>}
+              <div className="absolute inset-x-2 bottom-2 flex min-w-0 items-end justify-between gap-2 md:inset-x-4 md:bottom-3">
+                <p className={`participant-name truncate text-xs font-semibold text-text max-md:text-[11px] ${participant.cameraTrack ? 'rounded bg-black/65 px-1.5' : ''}`}>{participant.name}</p>
+                <ParticipantIndicators participant={participant} />
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {pages > 1 && (
+        <nav className="mt-3 flex justify-center gap-2 md:pointer-events-none md:absolute md:inset-x-0 md:top-1/2 md:mt-0 md:-translate-y-1/2 md:justify-between" aria-label="Páginas de participantes">
+          <button type="button" className="pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface" disabled={current === 0} aria-label="Página anterior" onClick={() => setPage(current - 1)}>‹</button>
+          <button type="button" className="pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface px-3" disabled={current === pages - 1} aria-label="Página siguiente" onClick={() => setPage(current + 1)}>{current === 0 ? `+${others}` : '›'}</button>
+        </nav>
+      )}
+    </div>
+  );
+}

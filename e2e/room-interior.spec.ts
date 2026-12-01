@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { stubRoomMedia } from './room-media-fixture';
 
 const baseRoom = {
   roomId: 'room-calc-02',
@@ -199,6 +200,7 @@ test('interior de sala: estados REST de carga, sala inexistente y acceso denegad
 });
 
 test('interior de sala: conexión en tiempo real, anfitrión, participantes, controles AV y pantalla compartida', async ({ page }, info) => {
+  await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubInteriorAuthAndSocket(page);
@@ -230,7 +232,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     emit('room:joined', { roomId, participants: ['us06-owner'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('Ingreso confirmado')).toBeVisible();
+  await expect(page.getByText('EN VIVO')).toBeVisible();
   await expect(page.getByText('1 participantes')).toBeVisible();
   await expect(page.getByText(`Anfitrión · ID ${baseRoom.roomId}`)).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-anfitrion');
@@ -268,7 +270,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   // Indicador de pantalla compartida
   await page.getByRole('button', { name: 'Compartir pantalla' }).click();
   await expect(page.getByRole('button', { name: 'Dejar de compartir' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('Estás compartiendo el estado de tu pantalla')).toBeVisible();
+  await expect(page.getByText('Estás compartiendo tu pantalla')).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-pantalla-compartida');
 
   // Reconexión
@@ -286,6 +288,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   });
   await expect(page.getByText('Realtime no disponible')).toBeVisible();
   await expect(page.getByText('No pudimos restablecer la conexión en tiempo real.')).toBeVisible();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reintentar conexión' })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-desconexion');
 
@@ -299,7 +302,11 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('Ingreso confirmado')).toBeVisible();
+  await expect(page.getByText('EN VIVO')).toBeVisible();
+  if (mobile) {
+    await expect(page.locator('.participant-card')).toHaveCount(2);
+    await page.getByRole('button', { name: 'Cerrar chat' }).click();
+  }
   await expect(page.locator('.participant-card')).toHaveCount(4);
   await captureAllViewports(page, info, mobile, 'interior-participantes');
 
@@ -346,6 +353,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
 
   // 1. Chat vacío
   await page.goto(`/salas/${baseRoom.roomId}`);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByText('Conectando…')).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
@@ -354,13 +362,14 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('Ingreso confirmado')).toBeVisible();
+  await expect(page.getByText('EN VIVO')).toBeVisible();
   await expect(page.locator('.room-chat-message')).toHaveCount(0);
   await captureAllViewports(page, info, mobile, 'interior-chat-vacio');
 
   // 2. Historial y Envío de mensaje + Error de envío
   chatMode = 'history';
   await page.goto(`/salas/${baseRoom.roomId}?chat=historial`);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByText('Conectando…')).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
@@ -402,6 +411,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   // 3. Error de historial
   chatMode = 'error';
   await page.goto(`/salas/${baseRoom.roomId}?chat=error-historial`);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByText('Conectando…')).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
@@ -410,7 +420,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('Ingreso confirmado')).toBeVisible();
+  await expect(page.getByText('EN VIVO')).toBeVisible();
   releaseHistoryError();
   await expect(page.getByText('No pudimos cargar el historial de mensajes.')).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-error-historial');
@@ -439,6 +449,7 @@ test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial,
   );
 
   await page.goto(`/salas/${baseRoom.roomId}`);
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;

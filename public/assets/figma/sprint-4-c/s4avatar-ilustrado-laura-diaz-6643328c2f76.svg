@@ -1,0 +1,23 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Frame" clip-path="url(#clip0_0_71)">
+<path id="Vector" d="M64 0H0V64H64V0Z" fill="#4B293C"/>
+<path id="Vector_2" d="M32 19.5C36.1421 19.5 39.5 16.1421 39.5 12C39.5 7.85786 36.1421 4.5 32 4.5C27.8579 4.5 24.5 7.85786 24.5 12C24.5 16.1421 27.8579 19.5 32 19.5Z" fill="#231917"/>
+<path id="Vector_3" d="M18 30C18 19 24 14 32 14C40 14 46 19 46 30V38H18V30Z" fill="#231917"/>
+<path id="Vector_4" d="M12 64C12 52 20 46 32 46C44 46 52 52 52 64H12Z" fill="#0F766E"/>
+<path id="Vector_5" d="M26 46L32 54L38 46H26Z" fill="#F8FAFC"/>
+<path id="Vector_6" d="M36 43C36 40.7909 34.2091 39 32 39C29.7909 39 28 40.7909 28 43V44C28 46.2091 29.7909 48 32 48C34.2091 48 36 46.2091 36 44V43Z" fill="#D99B72"/>
+<path id="Vector_7" d="M32 42C38.6274 42 44 36.6274 44 30C44 23.3726 38.6274 18 32 18C25.3726 18 20 23.3726 20 30C20 36.6274 25.3726 42 32 42Z" fill="#E6AE89"/>
+<path id="Vector_8" d="M20 26C22 19 28 17 34 17C40 17 44 21 44 26C40 22 35 21 29 22C24 23 22 25 20 26Z" fill="#231917"/>
+<path id="Vector_9" d="M27 34.7C29.3196 34.7 31.2 32.8196 31.2 30.5C31.2 28.1804 29.3196 26.3 27 26.3C24.6804 26.3 22.8 28.1804 22.8 30.5C22.8 32.8196 24.6804 34.7 27 34.7Z" fill="white" fill-opacity="0.18" stroke-width="1.4" stroke="#F8FAFC"/>
+<path id="Vector_10" d="M37 34.7C39.3196 34.7 41.2 32.8196 41.2 30.5C41.2 28.1804 39.3196 26.3 37 26.3C34.6804 26.3 32.8 28.1804 32.8 30.5C32.8 32.8196 34.6804 34.7 37 34.7Z" fill="white" fill-opacity="0.18" stroke-width="1.4" stroke="#F8FAFC"/>
+<path id="Vector_11" d="M31.2 30.5H32.8" stroke-width="1.4" stroke="#F8FAFC"/>
+<path id="Vector_12" d="M27 31.9C27.7732 31.9 28.4 31.2732 28.4 30.5C28.4 29.7268 27.7732 29.1 27 29.1C26.2268 29.1 25.6 29.7268 25.6 30.5C25.6 31.2732 26.2268 31.9 27 31.9Z" fill="#1E293B"/>
+<path id="Vector_13" d="M37 31.9C37.7732 31.9 38.4 31.2732 38.4 30.5C38.4 29.7268 37.7732 29.1 37 29.1C36.2268 29.1 35.6 29.7268 35.6 30.5C35.6 31.2732 36.2268 31.9 37 31.9Z" fill="#1E293B"/>
+<path id="Vector_14" d="M28.5 36C30.2 37.8 33.8 37.8 35.5 36" stroke-width="1.8" stroke-linecap="round" stroke="#8C4F38"/>
+</g>
+<defs>
+<clipPath id="clip0_0_71">
+<rect width="64" height="64" fill="white"/>
+</clipPath>
+</defs>
+</svg>
