@@ -1,0 +1,142 @@
+import { expect, test, type Page } from '@playwright/test';
+import { stubRoomMedia } from './room-media-fixture';
+
+const room = { id: 'sala-webrtc', roomId: 'sala-webrtc', name: 'Cálculo II', ownerId: 'ana' };
+const names = { ana: 'Ana Martínez', luis: 'Luis Herrera' };
+
+type WireMessage = { event: string; payload: unknown };
+
+class SocketRelay {
+  private readonly members = new Map<keyof typeof names, Page>();
+
+  async send(id: keyof typeof names, page: Page, { event, payload }: WireMessage) {
+    if (event === 'room:join') {
+      const oldMembers = [...this.members];
+      this.members.set(id, page);
+      await this.deliver(page, 'webrtc:config', { iceServers: [] });
+      await this.deliver(page, 'room:joined', { roomId: room.id, participants: [...this.members.keys()], participantNames: names });
+      await this.deliver(page, 'join-ack', { ok: true });
+      await Promise.all(oldMembers.map(([, peer]) => this.deliver(peer, 'room:participant-joined', { userId: id, authorName: names[id] })));
+      return;
+    }
+    if (event === 'room:leave') {
+      this.members.delete(id);
+      await Promise.all([...this.members.values()].map(peer => this.deliver(peer, 'room:participant-left', { userId: id })));
+      return;
+    }
+    await Promise.all([...this.members].filter(([other]) => other !== id).map(([, peer]) =>
+      this.deliver(peer, event, { fromUserId: id, payload })
+    ));
+  }
+
+  private async deliver(page: Page, event: string, payload: unknown) {
+    if (page.isClosed()) return;
+    await page.evaluate(detail => window.dispatchEvent(new CustomEvent('team-room-relay', { detail })), { event, payload });
+  }
+}
+
+async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names) {
+  await stubRoomMedia(page, id === 'ana');
+  await page.exposeFunction('emitRoomSocket', (message: WireMessage) => relay.send(id, page, message));
+  const user = { id, name: names[id], username: id, emailVerified: true, email: `${id}@example.test` };
+  await page.route(/\/src\/firebase\.ts(\?.*)?$/, route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `export const firebaseAuth = { currentUser: { uid: ${JSON.stringify(id)}, emailVerified: true, getIdToken: async () => 'test-token' } };
+      export const firebaseApp = {};
+      export const assertFirebaseConfiguration = () => {};`,
+  }));
+  await page.route(/\/src\/services\/auth\.ts(\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('real')) return route.continue();
+    url.searchParams.set('real', '1');
+    return route.fulfill({
+      contentType: 'application/javascript',
+      body: `export * from ${JSON.stringify(url.pathname + url.search)};
+        export const configureAuth = async () => {};
+        export const subscribeToAuth = callback => { callback(${JSON.stringify(user)}); return () => {}; };`,
+    });
+  });
+  await page.route(/socket(?:__|\.)io-client\.js/, route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `export function io() {
+      const listeners = new Map();
+      let joinAck;
+      const forward = ({ detail }) => {
+        if (detail.event === 'join-ack') joinAck?.(detail.payload);
+        else listeners.get(detail.event)?.(detail.payload);
+      };
+      return {
+        connected: true, active: true, io: { on() {}, off() {} },
+        on(name, callback) { listeners.set(name, callback); },
+        removeAllListeners() { listeners.clear(); },
+        connect() {
+          window.addEventListener('team-room-relay', forward);
+          queueMicrotask(() => listeners.get('connect')?.());
+        },
+        disconnect() { window.removeEventListener('team-room-relay', forward); },
+        emit(event, payload, ack) {
+          if (event === 'room:join') joinAck = ack;
+          void window.emitRoomSocket({ event, payload });
+        },
+      };
+    }`,
+  }));
+  await page.route('**/api/rooms/**', route => route.fulfill({
+    json: { success: true, data: new URL(route.request().url()).pathname.endsWith('/messages') ? [] : room },
+  }));
+  await page.goto(`/salas/${room.id}`);
+  await expect(page.getByText('EN VIVO')).toBeVisible();
+}
+
+test('la sala real renderiza y transmite medios entre participantes de dos sesiones', async ({ page: sender, context }) => {
+  const receiver = await context.newPage();
+  const relay = new SocketRelay();
+  await openRoom(sender, relay, 'ana');
+  await openRoom(receiver, relay, 'luis');
+
+  const incoming = sender.getByRole('article', { name: names.luis });
+  const remote = receiver.getByRole('article', { name: names.ana });
+  await expect(incoming).toHaveAttribute('data-recently-joined', 'true');
+  await expect(incoming).toHaveClass(/ring-success/);
+  const joinedNotice = sender.locator('[data-presence-notice="join"]');
+  await expect(joinedNotice).toContainText('Luis Herrera se unió');
+  await expect(joinedNotice).toHaveClass(/bg-avatar-green/);
+  const stage = sender.getByRole('region', { name: 'Participantes', exact: true });
+  const [noticeBox, stageBox] = await Promise.all([joinedNotice.boundingBox(), stage.boundingBox()]);
+  expect(noticeBox!.width).toBeLessThan(stageBox!.width - 20);
+  await remote.click();
+
+  await sender.getByRole('button', { name: 'Micrófono silenciado' }).click();
+  await expect(remote).toHaveAttribute('data-speaking', 'true');
+  await expect(remote).toHaveClass(/ring-link/);
+  await sender.getByRole('button', { name: 'Micrófono activo' }).click();
+  await expect(remote).not.toHaveAttribute('data-speaking', 'true');
+  await expect(incoming).not.toHaveAttribute('data-recently-joined', 'true');
+  for (const [button, label] of [
+    ['Micrófono silenciado', 'Audio de Ana Martínez'],
+    ['Cámara apagada', 'Cámara de Ana Martínez'],
+    ['Compartir pantalla', 'Pantalla de Ana Martínez'],
+  ]) {
+    await sender.getByRole('button', { name: button }).click();
+    const player = receiver.getByLabel(label, { exact: true });
+    await expect(player).toBeAttached();
+    await player.evaluate(async element => {
+      const media = element as HTMLMediaElement;
+      media.muted = true;
+      await media.play();
+    });
+    await expect.poll(() => player.evaluate(element => (element as HTMLMediaElement).currentTime)).toBeGreaterThan(0);
+  }
+
+  const capture = await sender.getByLabel('Pantalla de Ana Martínez · Tú').evaluateHandle(element =>
+    ((element as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]
+  );
+  await sender.getByRole('link', { name: 'Salir' }).click();
+  await expect(receiver.getByLabel('Pantalla de Ana Martínez')).toHaveCount(0);
+  await expect(remote).toHaveCount(0);
+  const leftNotice = receiver.locator('[data-presence-notice="leave"]');
+  await expect(leftNotice).toContainText('Ana Martínez salió');
+  await expect(leftNotice).toHaveClass(/bg-subtle/);
+  expect(await capture.evaluate(track => track.readyState)).toBe('ended');
+  await capture.dispose();
+});
