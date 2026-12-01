@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { stubRoomMedia } from './room-media-fixture';
+import { dismissRoomPermissionPrompt, stubRoomMedia } from './room-media-fixture';
+
+test.beforeEach(async ({ page }) => { await dismissRoomPermissionPrompt(page); });
 
 const room = {
   roomId: 'synthetic-room-id', ownerId: 'us06-owner', name: 'Cálculo II',
@@ -692,7 +694,7 @@ test('Fase 5A conserva la estructura, encabezado y layout responsive de la sala'
   mode = 'ready';
   await page.goto(`/salas/${room.id}`);
   const header = page.locator('.room-header');
-  const exit = page.getByLabel('Controles multimedia').getByRole('link', { name: 'Salir' });
+  const exit = page.getByLabel('Controles multimedia').getByRole('button', { name: 'Salir', exact: true });
   await expect(header).toBeVisible();
   const [headerBox, exitBox] = await Promise.all([header.boundingBox(), exit.boundingBox()]);
   expect(headerBox).not.toBeNull();

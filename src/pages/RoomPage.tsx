@@ -7,6 +7,7 @@ import { api, type Message, type Room } from '../services/api';
 import { useAuth } from '../auth/AuthContext';
 import { PageTitle } from '../components/PageTitle';
 import { ParticipantAvatar, ParticipantIndicators, RoomParticipantGrid } from '../components/RoomParticipantGrid';
+import { RoomAvDialog, type RoomAvDialogKind } from '../components/RoomAvDialog';
 import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { RoomMedia, type MediaKind, type MediaTracks, type SignalEvent } from '../realtime/roomMedia';
@@ -14,6 +15,10 @@ import { RoomPresentation, type Participant } from '../components/RoomPresentati
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
 import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
+function errorIsPermission(error: unknown) {
+  return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError');
+}
+
 type PendingScrollAction =
   | { type: 'preserve-prepend'; scrollHeight: number; scrollTop: number }
   | { type: 'to-bottom' }
@@ -66,6 +71,11 @@ function RoomView({ roomId }: { roomId: string }) {
   const [mediaNotice, setMediaNotice] = useState('');
   const roomMediaRef = useRef<RoomMedia | null>(null);
   const [showChat, setShowChat] = useState(false);
+  const [avChoice, setAvChoice] = useState<'chat' | 'media' | null>(null);
+  const [avDialog, setAvDialog] = useState<RoomAvDialogKind | null>(null);
+  const [avBusy, setAvBusy] = useState(false);
+  const [blockedDevices, setBlockedDevices] = useState<Array<'camera' | 'microphone'>>([]);
+  const avRequest = useRef(0);
   const chatToggleRef = useRef<HTMLButtonElement>(null);
   const [chatAnnouncement, setChatAnnouncement] = useState('');
   const [participantAnnouncement, setParticipantAnnouncement] = useState<{ kind: 'join' | 'leave'; text: string } | null>(null);
@@ -266,6 +276,9 @@ function RoomView({ roomId }: { roomId: string }) {
       setRemoteTracks({});
       setConnectionStates({});
       setMediaNotice('');
+      avRequest.current++;
+      setAvBusy(false);
+      setAvDialog(current => current === 'leave' ? current : null);
       setParticipants([]);
       setParticipantAnnouncement(null);
       setMic(false);
@@ -609,14 +622,54 @@ function RoomView({ roomId }: { roomId: string }) {
       }
     });
   }
+  function useChatOnly() {
+    avRequest.current++;
+    setAvBusy(false);
+    setAvChoice('chat');
+    setAvDialog(null);
+    setShowChat(true);
+  }
+
+  async function requestDevices() {
+    const media = roomMediaRef.current;
+    if (!media || avBusy) return;
+    const request = ++avRequest.current;
+    const devices = ['microphone', 'camera'] as const;
+    setAvDialog(current => current ?? 'permission');
+    setAvChoice('media');
+    setAvBusy(true);
+    setMediaNotice('');
+    const results = await Promise.allSettled(devices.map(device => media.enable(device)));
+    if (roomMediaRef.current !== media || avRequest.current !== request) return;
+    const denied = devices.filter((_, index) => results[index].status === 'rejected');
+    setBlockedDevices(denied);
+    setAvBusy(false);
+    setAvDialog(denied.length === 2 ? 'guide' : null);
+  }
+
+  function leaveRoom() {
+    if (!room) return;
+    avRequest.current++;
+    roomMediaRef.current?.close();
+    roomMediaRef.current = null;
+    navigate('/dashboard', { state: { exitedRoom: { id: room.id, name: room.name } } });
+  }
+
   async function toggleMedia(kind: MediaKind) {
     const media = roomMediaRef.current;
     if (!connected || !media) return;
+    if (kind !== 'screen' && blockedDevices.includes(kind)) { setAvDialog('guide'); return; }
     setMediaNotice('');
     try {
       await media.toggle(kind);
-    } catch {
+      if (kind !== 'screen' && roomMediaRef.current === media) setAvChoice('media');
+    } catch (permissionsError) {
       if (roomMediaRef.current !== media) return;
+      if (kind !== 'screen' && errorIsPermission(permissionsError)) {
+        setBlockedDevices(current => current.includes(kind) ? current : [...current, kind]);
+        setAvDialog('guide');
+        return;
+      }
       const subject = { microphone: 'al micrófono', camera: 'a la cámara', screen: 'a la pantalla' }[kind];
       setMediaNotice(`No pudimos acceder ${subject}. Revisa los permisos y la disponibilidad del navegador.`);
     }
@@ -655,6 +708,17 @@ function RoomView({ roomId }: { roomId: string }) {
   const backButtonClass = "mt-6 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong hover:bg-subtle";
   if (status === 'loading') return <section className={screenCenter} role="status" aria-live="polite"><div className={screenCard}><div className="mx-auto mb-5 grid h-12 w-12 place-items-center rounded-[14px] bg-primary font-['Inter_Variable',sans-serif] text-[22px] leading-none font-semibold text-text" aria-hidden="true">S</div><p className="font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold tracking-[0.14em] text-link uppercase">TeamSpeak · Sala</p><h1 className="mt-3 text-[26px] leading-[1.2]">Preparando tu sala</h1><p className="mx-auto mt-2.5 max-w-[320px] text-[15px] leading-[22px] text-muted">Estamos verificando el acceso a la sala.</p><div className="relative mt-7 h-1.5 w-full overflow-hidden rounded-full bg-subtle" aria-hidden="true"><span className="block h-full w-[38%] animate-[room-loading-progress_1.4s_ease-in-out_infinite] rounded-[inherit] bg-link motion-reduce:w-full motion-reduce:animate-none" /></div><p className="mt-3 text-[13px] text-muted">Cargando sala…</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
+  const peerStates = Object.values(connectionStates);
+  const recoveringAv = peerStates.some(state => state === 'disconnected' || state === 'failed');
+  const activeAv = peerStates.includes('connected');
+  const avLabel = recoveringAv ? 'Reconectando A/V…'
+    : blockedDevices.length === 2 ? 'Solo chat · A/V sin permiso'
+    : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
+    : activeAv ? 'WebRTC activo'
+    : 'Preparando A/V…';
+  const micBlocked = blockedDevices.includes('microphone');
+  const cameraBlocked = blockedDevices.includes('camera');
+  const visibleAvDialog = avDialog ?? (connected && avChoice === null ? 'permission' : null);
   const liveBadgeTone = realtime === 'error'
     ? 'border border-[rgb(252_165_165_/_35%)] bg-danger-surface text-error'
     : realtime === 'connecting' || realtime === 'joining' || realtime === 'reconnecting'
@@ -679,7 +743,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const mediaAlertTone = 'border-error bg-danger-surface [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-error [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-danger-hover active:not-disabled:border-error active:not-disabled:bg-danger-deep';
   const chatSecondaryBtn = 'inline-flex min-h-9 items-center justify-center justify-self-start rounded-[10px] border border-border-strong bg-surface px-[14px] py-1.5 text-[13px] font-semibold text-link-strong hover:bg-subtle';
   const chatAlertBanner = 'mt-3 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error';
-  return <section className="min-h-dvh text-text max-md:overflow-x-hidden"><header className={`room-header flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {room.id}</p></div></div><div className="ml-auto mr-[51px] flex items-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:order-3 max-[1100px]:mr-0 max-[1100px]:ml-[50px] max-[1100px]:w-full max-md:order-3 max-md:mr-0 max-md:ml-0 max-md:w-full max-md:gap-3"><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && <span>{participants.length} participantes</span>}</div><div className="flex items-center gap-3 max-[1100px]:ml-auto max-md:ml-auto max-md:flex-wrap max-md:justify-end"><button
+  return <section className="min-h-dvh text-text max-md:overflow-x-hidden"><header className={`room-header flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {room.id}</p></div></div><div className="ml-auto mr-[51px] flex items-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:order-3 max-[1100px]:mr-0 max-[1100px]:ml-[50px] max-[1100px]:w-full max-md:order-3 max-md:mr-0 max-md:ml-0 max-md:w-full max-md:gap-3"><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] max-md:whitespace-normal ${avLabel === 'WebRTC activo' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-link'}`} aria-live="polite">{avLabel === 'WebRTC activo' && <img src="/assets/figma/us12-webrtc-online.svg" alt="" />}{avLabel}</span>}{connected && <span>{participants.length} participantes</span>}</div><div className="flex items-center gap-3 max-[1100px]:ml-auto max-md:ml-auto max-md:flex-wrap max-md:justify-end"><button
       ref={chatToggleRef}
       type="button"
       aria-label="Chat"
@@ -710,11 +774,26 @@ function RoomView({ roomId }: { roomId: string }) {
         const track = tracksFor(participant)?.microphone;
         return track && <RoomMediaPlayer key={participant.id} track={track} label={`Audio de ${participant.name}`} />;
       })}
+      {connected && blockedDevices.length > 0 && <div className="mx-auto my-2 flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-2 text-xs text-muted">
+        <img src="/assets/figma/us12-permission-lock.svg" alt="" />
+        <span>Solo visible para ti · {blockedDevices.length === 2 ? 'Cámara y micrófono sin permiso.' : blockedDevices[0] === 'camera' ? 'Cámara sin permiso del navegador.' : 'Micrófono sin permiso del navegador.'}</span>
+        <button type="button" className="min-h-11 rounded-lg border border-border px-2 text-link" onClick={() => setAvDialog('guide')}>Cómo habilitar</button>
+      </div>}
+      {recoveringAv && <p className="mx-auto my-2 w-fit rounded-xl border border-border bg-subtle px-3 py-2 text-xs text-link">Reconectando transmisión WebRTC… El chat sigue disponible.</p>}
+      {visibleAvDialog && <RoomAvDialog
+        key={visibleAvDialog}
+        kind={visibleAvDialog}
+        roomName={room.name}
+        busy={avBusy && visibleAvDialog !== 'leave'}
+        partial={mic || camera}
+        onCancel={visibleAvDialog === 'leave' || (visibleAvDialog === 'guide' && (mic || camera)) ? () => setAvDialog(null) : useChatOnly}
+        onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
+      />}
       {mediaNotice && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice}</p>}
-      <div className="absolute right-1/2 bottom-4 flex w-[min(986px,calc(100%-48px))] min-h-[68px] translate-x-1/2 items-center justify-center gap-2 rounded-2xl border border-[rgb(191_219_254_/_22%)] bg-[rgb(27_38_56_/_82%)] px-[10px] py-2 shadow-[0_6px_18px_rgb(2_8_24_/_32%)] min-[768px]:max-[1100px]:w-[min(986px,calc(100%-32px))] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-10 max-md:grid max-md:w-full max-md:translate-x-0 max-md:grid-cols-4 max-md:rounded-none max-md:bg-surface max-md:px-4" aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-md:hidden">{mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="md:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-md:hidden">{camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="md:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected || Boolean(remotePresenter && !sharing)} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-md:hidden">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="md:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><Link className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text no-underline max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} to="/dashboard">
+      <div className="absolute right-1/2 bottom-4 flex w-[min(986px,calc(100%-48px))] min-h-[68px] translate-x-1/2 items-center justify-center gap-2 rounded-2xl border border-[rgb(191_219_254_/_22%)] bg-[rgb(27_38_56_/_82%)] px-[10px] py-2 shadow-[0_6px_18px_rgb(2_8_24_/_32%)] min-[768px]:max-[1100px]:w-[min(986px,calc(100%-32px))] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:grid max-md:w-full max-md:translate-x-0 max-md:grid-cols-4 max-md:rounded-none max-md:bg-surface max-md:px-4" aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${micBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={micBlocked ? 'Micrófono sin permiso, configurar' : mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-md:hidden">{micBlocked ? 'Micrófono · Sin permiso' : mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="md:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${cameraBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={cameraBlocked ? 'Cámara sin permiso, configurar' : camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-md:hidden">{cameraBlocked ? 'Cámara · Sin permiso' : camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="md:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected || Boolean(remotePresenter && !sharing)} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-md:hidden">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="md:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><button type="button" className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} onClick={() => setAvDialog('leave')}>
         <img src="/assets/figma/exit.svg" alt="" />
         <span>Salir</span>
-      </Link></div></div><aside className={`room-side-panel flex h-[clamp(680px,calc(100dvh-140px),760px)] min-h-[680px] w-[468px] shrink-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface px-[23px] pt-4 pb-[33px] max-[1100px]:h-auto max-[1100px]:min-h-[360px] max-[1100px]:w-full max-md:w-full max-md:min-w-0 max-md:p-4 ${showChat ? 'max-[1100px]:fixed max-[1100px]:inset-x-4 max-[1100px]:top-20 max-[1100px]:bottom-24 max-[1100px]:z-20 max-[1100px]:w-auto max-md:static max-md:min-h-[500px]' : 'hidden'}`} id="room-side-panel" aria-label="Chat de sala"><section aria-label="Participantes conectados" className="mb-3 max-h-[32dvh] shrink-0 overflow-auto border-b border-border pb-3">
+      </button></div></div><aside className={`room-side-panel flex h-[clamp(680px,calc(100dvh-140px),760px)] min-h-[680px] w-[468px] shrink-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface px-[23px] pt-4 pb-[33px] max-[1100px]:h-auto max-[1100px]:min-h-[360px] max-[1100px]:w-full max-md:w-full max-md:min-w-0 max-md:p-4 ${showChat ? 'max-[1100px]:fixed max-[1100px]:inset-x-4 max-[1100px]:top-20 max-[1100px]:bottom-24 max-[1100px]:z-20 max-[1100px]:w-auto max-md:static max-md:min-h-[500px]' : 'hidden'}`} id="room-side-panel" aria-label="Chat de sala"><section aria-label="Participantes conectados" className="mb-3 max-h-[32dvh] shrink-0 overflow-auto border-b border-border pb-3">
       <h2 className="mb-2 text-base">En la sala ({visibleParticipants.length})</h2>
       <ul className="grid gap-2">
         {visibleParticipants.map((participant, index) => (

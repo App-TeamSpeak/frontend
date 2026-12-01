@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { stubRoomMedia } from './room-media-fixture';
+import { dismissRoomPermissionPrompt, stubRoomMedia } from './room-media-fixture';
 
 const room = { id: 'sala-webrtc', roomId: 'sala-webrtc', name: 'Cálculo II', ownerId: 'ana' };
 const names = { ana: 'Ana Martínez', luis: 'Luis Herrera' };
@@ -35,8 +35,9 @@ class SocketRelay {
   }
 }
 
-async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names) {
-  await stubRoomMedia(page, id === 'ana');
+async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, denied?: Array<'camera' | 'microphone'>) {
+  if (!denied) await dismissRoomPermissionPrompt(page);
+  await stubRoomMedia(page, id === 'ana', denied);
   await page.exposeFunction('emitRoomSocket', (message: WireMessage) => relay.send(id, page, message));
   const user = { id, name: names[id], username: id, emailVerified: true, email: `${id}@example.test` };
   await page.route(/\/src\/firebase\.ts(\?.*)?$/, route => route.fulfill({
@@ -131,7 +132,10 @@ test('la sala real renderiza y transmite medios entre participantes de dos sesio
   const capture = await sender.getByLabel('Pantalla de Ana Martínez · Tú').evaluateHandle(element =>
     ((element as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]
   );
-  await sender.getByRole('link', { name: 'Salir' }).click();
+  await sender.getByRole('button', { name: 'Salir', exact: true }).click();
+  await sender.getByRole('button', { name: 'Salir y detener A/V' }).click();
+  await expect(sender.getByText(/Cámara y micrófono detenidos/)).toBeVisible();
+  await expect(sender.getByRole('link', { name: 'Volver a entrar' })).toHaveAttribute('href', `/salas/${room.id}`);
   await expect(receiver.getByLabel('Pantalla de Ana Martínez')).toHaveCount(0);
   await expect(remote).toHaveCount(0);
   const leftNotice = receiver.locator('[data-presence-notice="leave"]');
@@ -139,4 +143,28 @@ test('la sala real renderiza y transmite medios entre participantes de dos sesio
   await expect(leftNotice).toHaveClass(/bg-subtle/);
   expect(await capture.evaluate(track => track.readyState)).toBe('ended');
   await capture.dispose();
+});
+
+
+test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos otra vez', async ({ page }) => {
+  await openRoom(page, new SocketRelay(), 'ana', ['microphone', 'camera']);
+  const prompt = page.getByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
+  await prompt.getByRole('button', { name: 'Permitir cámara y micrófono' }).click();
+  const guide = page.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' });
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
+  await expect(page.getByText('Solo chat · A/V sin permiso')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Mensaje para la sala' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cómo habilitar' }).click();
+  await expect(guide.getByRole('button', { name: 'Reintentar acceso' })).toBeEnabled();
+});
+
+test('US-12 mantiene el micrófono activo si se deniega la cámara', async ({ page }) => {
+  await openRoom(page, new SocketRelay(), 'ana', ['camera']);
+  await page.getByRole('button', { name: 'Permitir cámara y micrófono' }).click();
+  await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/Cámara sin permiso del navegador/)).toBeVisible();
+  await page.getByRole('button', { name: 'Salir', exact: true }).click();
+  await page.getByRole('button', { name: 'Permanecer en la sala' }).click();
+  await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
 });

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomPage } from './RoomPage';
 import { PictureInPictureStrip } from '../components/RoomPresentation';
@@ -20,6 +20,10 @@ vi.mock('../services/api', () => ({ api: mocks, ApiError: class ApiError extends
 vi.mock('socket.io-client', () => ({ io: mocks.io }));
 
 function renderRoom() { return render(<MemoryRouter initialEntries={['/salas/room-1']}><Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes></MemoryRouter>); }
+function ExitState() {
+  const { state } = useLocation();
+  return <output>{JSON.stringify(state)}</output>;
+}
 
 function acknowledgeJoin() {
   const ack = mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join').at(-1)?.[2];
@@ -228,6 +232,81 @@ describe('RoomPage', () => {
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     return { view, listeners };
   }
+
+  it('guía el rechazo de cámara y micrófono, conserva chat y permite reabrir los permisos', async () => {
+    const { listeners } = await setupRealtime();
+    const getUserMedia = vi.fn().mockRejectedValue(new DOMException('Denegado', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    try {
+      act(() => {
+        listeners.connect();
+        acknowledgeJoin();
+        listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      });
+      expect(await screen.findByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Permitir cámara y micrófono' }));
+      expect(await screen.findByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/Cámara y micrófono sin permiso/)).toBeInTheDocument();
+      expect(screen.getByText('Solo chat · A/V sin permiso')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Continuar solo con chat' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cómo habilitar' }));
+      expect(screen.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Micrófono sin permiso, configurar' }));
+      expect(screen.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
+  });
+
+  it('detiene el medio y regresa al dashboard con los datos de la sala al confirmar salida', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala de pruebas', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.io.mockReturnValue(mocks.socket);
+    const router = createMemoryRouter([
+      { path: '/salas/:id', element: <RoomPage /> },
+      { path: '/dashboard', element: <ExitState /> },
+    ], { initialEntries: ['/salas/room-1'] });
+    render(<RouterProvider router={router} />);
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Salir' }));
+    expect(screen.getByRole('dialog', { name: '¿Salir de «Sala de pruebas»?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Salir y detener A/V' }));
+    expect(await screen.findByText('{"exitedRoom":{"id":"room-1","name":"Sala de pruebas"}}')).toBeInTheDocument();
+  });
+
+  it('distingue un permiso denegado de un error técnico al activar dispositivos', async () => {
+    const { listeners } = await setupRealtime();
+    const getUserMedia = vi.fn()
+      .mockRejectedValueOnce(new Error('Dispositivo ocupado'))
+      .mockRejectedValueOnce(new DOMException('Permiso denegado', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    try {
+      act(() => {
+        listeners.connect();
+        acknowledgeJoin();
+        listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      });
+      await screen.findByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar solo con chat' }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos acceder al micrófono.');
+      fireEvent.click(screen.getByRole('button', { name: 'Cámara apagada' }));
+      expect(await screen.findByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(await screen.findByText(/sin permiso del navegador/)).toBeInTheDocument();
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
+  });
 
   it.each(['io server disconnect', 'io client disconnect'])('conserva el rechazo tras %s', async reason => {
     const { view, listeners } = await setupRealtime();
