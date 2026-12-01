@@ -13,26 +13,23 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { PublicOnlyRoute } from './components/PublicOnlyRoute';
 
 const routes = createRoutesFromElements(
-  <>
-    <Route path="/sprint-4/seccion-c/:estado?" lazy={() => import('./pages/sprint4/sectionC/SectionCPage')} />
-    <Route element={<MainLayout />}>
-      <Route element={<Navigate replace to="/login" />} path="/" />
-      <Route element={<PublicOnlyRoute><RegisterPage /></PublicOnlyRoute>} path="/registro" />
-      <Route element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} path="/login" />
-      <Route element={<ProtectedRoute allowIncomplete><CompleteUsernamePage /></ProtectedRoute>} path="/completar-username" />
-      <Route element={<ProtectedRoute allowIncomplete allowUnverified><EmailVerificationPage /></ProtectedRoute>} path="/verificar-correo" />
-      <Route element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} path="/dashboard" />
-      <Route element={<ProtectedRoute showProfileStatus><ProfilePage /></ProtectedRoute>} path="/perfil" />
-      <Route element={<ProtectedRoute><RoomEntryPage create /></ProtectedRoute>} path="/salas/crear" />
-      <Route element={<ProtectedRoute><RoomEntryPage /></ProtectedRoute>} path="/salas/unirse" />
-      <Route element={<ProtectedRoute><RoomPage /></ProtectedRoute>} path="/salas/:id" />
-      <Route element={<HelpPage />} path="/ayuda" />
-      <Route element={<AccessibilityPage />} path="/accesibilidad" />
-      <Route element={<RecoveryPage />} path="/recuperar-contrasena" />
-      <Route element={<LoggedOutPage />} path="/sesion-cerrada" />
-      <Route element={<NotFoundPage />} path="*" />
-    </Route>
-  </>,
+  <Route element={<MainLayout />}>
+    <Route element={<Navigate replace to="/login" />} path="/" />
+    <Route element={<PublicOnlyRoute><RegisterPage /></PublicOnlyRoute>} path="/registro" />
+    <Route element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} path="/login" />
+    <Route element={<ProtectedRoute allowIncomplete><CompleteUsernamePage /></ProtectedRoute>} path="/completar-username" />
+    <Route element={<ProtectedRoute allowIncomplete allowUnverified><EmailVerificationPage /></ProtectedRoute>} path="/verificar-correo" />
+    <Route element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} path="/dashboard" />
+    <Route element={<ProtectedRoute showProfileStatus><ProfilePage /></ProtectedRoute>} path="/perfil" />
+    <Route element={<ProtectedRoute><RoomEntryPage create /></ProtectedRoute>} path="/salas/crear" />
+    <Route element={<ProtectedRoute><RoomEntryPage /></ProtectedRoute>} path="/salas/unirse" />
+    <Route element={<ProtectedRoute><RoomPage /></ProtectedRoute>} path="/salas/:id" />
+    <Route element={<HelpPage />} path="/ayuda" />
+    <Route element={<AccessibilityPage />} path="/accesibilidad" />
+    <Route element={<RecoveryPage />} path="/recuperar-contrasena" />
+    <Route element={<LoggedOutPage />} path="/sesion-cerrada" />
+    <Route element={<NotFoundPage />} path="*" />
+  </Route>,
 );
 
 export default function App() {
