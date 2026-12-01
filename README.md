@@ -144,3 +144,20 @@ de Vercel y sus previews autorizadas. Las variables Vite se incorporan al build;
 modificarlas en un contenedor ya construido no cambia el bundle.
 
 La matriz y las limitaciones de evidencia están en [docs/sprint0-evidence.md](docs/sprint0-evidence.md).
+
+
+### Señalización A/V de la sala (TS-03)
+
+Tras confirmar el ingreso, el cliente consume `webrtc:config` para configurar
+STUN/TURN. El gateway retransmite `webrtc:offer`, `webrtc:answer` y
+`webrtc:ice-candidate` con un `fromUserId` autenticado. El frontend añade
+`toUserId` al payload junto con `description` (SDP) o `candidate` (ICE).
+Cada cliente procesa solo señales dirigidas a su UID y procedentes de un
+participante presente. El UID menor inicia la negociación, con transceptores
+para micrófono, cámara y pantalla en ese orden.
+
+Para comprobar medios reales, abre la misma sala con dos cuentas verificadas
+y concede permisos en cada dispositivo. Usa HTTPS si accedes desde otro
+dispositivo. La captura de pantalla depende del soporte de `getDisplayMedia`
+en el navegador. Al cerrar la sala se detienen las pistas locales y se cierran
+las conexiones P2P.
