@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { JoinRoomForm } from '../components/JoinRoomForm';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
@@ -187,6 +187,8 @@ export function DashboardPage() {
 }
 
 function OwnRoomsDashboard({ uid }: { uid?: string }) {
+  const { state: navigationState } = useLocation();
+  const exitedRoom = navigationState?.exitedRoom as { id?: unknown; name?: unknown } | undefined;
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [roomList, setRoomList] = useState<RoomPreview[]>([]);
   const [managementDialog, setManagementDialog] = useState<RoomDialogState>(null);
@@ -381,6 +383,18 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       ? 'grid min-w-0 gap-6 grid-cols-2 max-md:grid-cols-1 max-md:gap-4'
       : 'grid min-w-0 gap-6 grid-cols-3 max-[1100px]:grid-cols-2 max-md:grid-cols-1 max-md:gap-4';
   return <section className="mx-auto max-w-[1136px] px-8 max-md:px-0">
+    {typeof exitedRoom?.id === 'string' && typeof exitedRoom.name === 'string' && (
+      <div className="mb-8 flex items-center justify-between gap-4 rounded-2xl border border-[#226f54] bg-[#102a27] px-5 py-4 max-sm:flex-wrap">
+        <div className="flex items-center gap-3" role="status">
+          <img src="/assets/figma/us12-left-room.svg" className="shrink-0" alt="" />
+          <div>
+            <p className="font-heading text-sm font-semibold text-success">Saliste de «{exitedRoom.name}» · Cámara y micrófono detenidos</p>
+            <p className="mt-1 text-sm text-muted">Tu transmisión WebRTC finalizó y los demás participantes dejaron de verte y escucharte.</p>
+          </div>
+        </div>
+        <Link className="flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-subtle px-4 text-sm font-semibold" to={`/salas/${encodeURIComponent(exitedRoom.id)}`}>Volver a entrar</Link>
+      </div>
+    )}
     <div className="flex items-center justify-between gap-6 max-[1100px]:flex-col max-[1100px]:items-start max-md:gap-5">
       <div><PageTitle title="Tus salas" /><p className="mt-1.5 text-muted">Continúa donde lo dejaste o crea una sala para tu próximo encuentro.</p></div>
       <div className="flex flex-wrap gap-3 max-md:grid max-md:w-full max-md:grid-cols-2">

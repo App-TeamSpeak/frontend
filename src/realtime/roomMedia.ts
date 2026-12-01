@@ -74,6 +74,11 @@ export class RoomMedia {
       this.setLocal(kind);
       return;
     }
+    await this.enable(kind);
+  }
+
+  async enable(kind: MediaKind) {
+    if (this.closed || this.pendingCapture.has(kind) || this.local[kind]) return;
     this.pendingCapture.add(kind);
     try {
       const devices = navigator.mediaDevices;

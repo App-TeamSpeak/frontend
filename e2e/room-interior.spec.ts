@@ -1,5 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { stubRoomMedia } from './room-media-fixture';
+import { dismissRoomPermissionPrompt, stubRoomMedia } from './room-media-fixture';
+
+test.beforeEach(async ({ page }) => { await dismissRoomPermissionPrompt(page); });
 
 const baseRoom = {
   roomId: 'room-calc-02',

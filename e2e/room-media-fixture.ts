@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 
-export async function stubRoomMedia(page: Page, audible = false) {
-  await page.addInitScript(audible => {
+export async function stubRoomMedia(page: Page, audible = false, denied: Array<'camera' | 'microphone'> = []) {
+  await page.addInitScript(({ audible, denied }) => {
     function canvasStream() {
       const canvas = document.createElement('canvas');
       canvas.width = 320;
@@ -25,6 +25,7 @@ export async function stubRoomMedia(page: Page, audible = false) {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
       getDisplayMedia: async () => canvasStream(),
       getUserMedia: async ({ audio }: MediaStreamConstraints) => {
+        if (denied.includes(audio ? 'microphone' : 'camera')) throw new DOMException('Permiso denegado', 'NotAllowedError');
         if (!audio) return canvasStream();
         const context = new AudioContext();
         const destination = context.createMediaStreamDestination();
@@ -39,5 +40,14 @@ export async function stubRoomMedia(page: Page, audible = false) {
         return destination.stream;
       },
     } });
-  }, audible);
+  }, { audible, denied });
+}
+
+export async function dismissRoomPermissionPrompt(page: Page) {
+  const permission = page.getByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
+  await page.addLocatorHandler(permission, async dialog => {
+    const panelWasOpen = await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-expanded') === 'true';
+    await dialog.getByRole('button', { name: 'Entrar solo con chat' }).click();
+    if (!panelWasOpen) await page.getByRole('button', { name: 'Cerrar chat' }).click();
+  });
 }
