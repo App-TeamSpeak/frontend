@@ -10,7 +10,7 @@ export function PictureInPictureStrip({ participants }: { participants: Particip
   const [showAll, setShowAll] = useState(false);
 
   return (
-    <aside className="relative min-w-0 rounded-xl border border-border bg-surface p-2.5" aria-label="Participantes de la presentación">
+    <aside className="relative min-w-0 rounded-xl border border-border bg-surface p-2.5 max-md:border-0 max-md:bg-transparent max-md:p-0" aria-label="Participantes de la presentación">
       <h3 className="mb-2 px-0.5 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
       <div className="grid grid-cols-1 gap-2 max-md:grid-cols-2">
         {visible.map((participant, index) => (
@@ -18,11 +18,11 @@ export function PictureInPictureStrip({ participants }: { participants: Particip
             key={participant.id ?? participant.name}
             aria-label={`Miniatura de ${participant.name}`}
             data-speaking={participant.speaking || undefined}
-            className={`relative flex h-[120px] min-w-0 flex-col items-center justify-between gap-1 rounded-xl border bg-subtle p-2 ${participantBorder(participant)}`}
+            className={`relative flex h-[120px] min-w-0 flex-col items-center justify-between gap-1 rounded-xl border bg-subtle p-2 max-md:h-[156px] ${participantBorder(participant)}`}
           >
             {participant.cameraTrack && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" />}
             {participant.sharing && <span className="absolute top-2 left-2 rounded-lg bg-secondary px-2 py-0.5 text-[10px] text-success">Presentando</span>}
-            {!participant.cameraTrack && <ParticipantAvatar participant={participant} index={index} compact />}
+            {!participant.cameraTrack && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><ParticipantAvatar participant={participant} index={index} compact /></div>}
             <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
               <p className="min-w-0 truncate text-xs font-semibold">{participant.name}</p>
               <ParticipantIndicators participant={participant} />
@@ -41,6 +41,7 @@ export function PictureInPictureStrip({ participants }: { participants: Particip
             onClick={() => setShowAll(open => !open)}
           >
             +{hidden.length}
+            <span className="ml-1 hidden max-md:inline">{' participantes'}</span>
           </button>
           {showAll && (
             <div id="presentation-overflow-participants" role="dialog" aria-label="Participantes adicionales" className="absolute right-0 bottom-full z-20 mb-2 max-h-64 w-full min-w-56 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-xl">
@@ -65,9 +66,10 @@ type RoomPresentationProps = {
   presenter: Participant;
   participants: Participant[];
   screenTrack?: MediaStreamTrack;
+  panelOpen?: boolean;
 };
 
-export function RoomPresentation({ presenter, participants, screenTrack }: RoomPresentationProps) {
+export function RoomPresentation({ presenter, participants, screenTrack, panelOpen = false }: RoomPresentationProps) {
   const presenterIndex = participants.findIndex(participant => participant.id === presenter.id);
   const thumbnails = presenterIndex < 4
     ? participants
@@ -76,17 +78,19 @@ export function RoomPresentation({ presenter, participants, screenTrack }: RoomP
   return (
     <div className="mt-4 grid min-w-0 items-start gap-4 sm:grid-cols-[minmax(0,1fr)_262px] max-md:grid-cols-1">
       <section className="min-w-0" aria-labelledby="room-presentation-title">
-        <h3 id="room-presentation-title" className="mb-2 text-sm font-semibold">
+        <h3 id="room-presentation-title" className="mb-2 text-sm font-semibold max-md:hidden">
           {presenter.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${presenter.name}`}
         </h3>
-        <div className="relative grid aspect-square min-h-36 place-items-center overflow-hidden rounded-xl border border-border bg-surface px-4 text-center max-md:aspect-video">
+        <div className="relative grid aspect-square min-h-36 place-items-center overflow-hidden rounded-xl border border-border bg-surface px-4 text-center max-md:aspect-[8/5]">
           {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${presenter.name}`} className="absolute inset-0 size-full object-contain" /> : <div className="flex flex-col items-center gap-2">
             <img className="size-6" src="/assets/figma/share.svg" alt="" />
             <p role="status" className="text-sm text-muted">Vista previa de pantalla no disponible</p>
           </div>}
         </div>
       </section>
-      <PictureInPictureStrip participants={thumbnails} />
+      <div className={panelOpen ? 'max-md:hidden' : ''}>
+        <PictureInPictureStrip participants={thumbnails} />
+      </div>
     </div>
   );
 }

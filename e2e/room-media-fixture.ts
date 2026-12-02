@@ -46,8 +46,9 @@ export async function stubRoomMedia(page: Page, audible = false, denied: Array<'
 export async function dismissRoomPermissionPrompt(page: Page) {
   const permission = page.getByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
   await page.addLocatorHandler(permission, async dialog => {
-    const panelWasOpen = await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-expanded') === 'true';
+    const chatToggle = page.locator('button[aria-label="Chat"]:visible').first();
+    const panelWasOpen = await chatToggle.getAttribute('aria-expanded') === 'true';
     await dialog.getByRole('button', { name: 'Entrar solo con chat' }).click();
-    if (!panelWasOpen) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    if (!panelWasOpen) await page.locator('button[aria-label="Chat"]:visible').first().click();
   });
 }

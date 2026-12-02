@@ -135,7 +135,7 @@ describe('RoomPage', () => {
   it('mantiene el área de pantalla compartida en proporción cuadrada en escritorio', () => {
     const presenter = { id: 'u1', name: 'Ana Martínez', initials: 'AM', microphone: 'off' as const, camera: 'off' as const, active: true };
     const { container } = render(<RoomPresentation presenter={presenter} participants={[presenter]} />);
-    expect(container.querySelector('.aspect-square')).toHaveClass('max-md:aspect-video');
+    expect(container.querySelector('.aspect-square')).toHaveClass('max-md:aspect-[8/5]');
     expect(container.querySelector('.aspect-square')).toBeInTheDocument();
   });
   it('muestra quién presenta y recupera la sala cuando se marcha', async () => {
