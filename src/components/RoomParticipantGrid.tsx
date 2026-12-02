@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
 import type { Participant } from './RoomPresentation';
 
@@ -67,14 +67,27 @@ type Props = {
 
 export function RoomParticipantGrid({ participants, panelOpen }: Props) {
   const mobile = useMobileRoom();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setStageWidth(entry.contentRect.width));
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+  const narrowStage = !mobile && stageWidth > 0 && stageWidth < 760;
   const [page, setPage] = useState(0);
-  const size = mobile ? 2 : 6;
+  const size = mobile || narrowStage ? 2 : 6;
+  useEffect(() => setPage(0), [size]);
   const pages = Math.max(1, Math.ceil(participants.length / size));
   const current = Math.min(page, pages - 1);
   const others = participants.length - size;
   const visible = participants.slice(current * size, (current + 1) * size);
   const count = visible.length;
-  const desktopLayout = count === 1
+  const desktopLayout = narrowStage
+    ? 'md:max-w-[600px]'
+    : count === 1
     ? 'md:max-w-[834px]'
     : count === 2
       ? 'md:max-w-[1284px]'
@@ -83,7 +96,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
         : 'md:max-w-[1250px]';
   const condensed = panelOpen && mobile;
   return (
-    <div className="relative flex min-w-0 flex-1 flex-col justify-center">
+    <div ref={stageRef} className="relative flex min-w-0 flex-1 flex-col justify-center">
       {pages > 1 && (
         <p className="mb-2 self-end rounded-full border border-border bg-surface px-3 text-xs text-muted" aria-live="polite">
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
@@ -91,7 +104,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
       )}
       <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:grid-cols-1 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
         {visible.map((participant, index) => {
-          const columns = mobile
+          const columns = mobile || narrowStage
             ? 'col-span-6 max-md:col-span-1'
             : count === 1
             ? 'col-span-6'

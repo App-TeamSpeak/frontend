@@ -402,6 +402,15 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
   await page.locator('button[aria-label^="Ver más participantes"]').click();
   await expect(page.locator('.participant-card')).toHaveCount(2);
   await expect(page.getByRole('article', { name: 'Laura Díaz' })).toBeVisible();
+
+  await page.setViewportSize({ width: 1101, height: 844 });
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await expect.poll(async () => page.locator('.participant-card').evaluateAll(cards => cards[1]?.getBoundingClientRect().y ?? 0))
+    .toBeGreaterThan(await page.locator('.participant-card').first().evaluate(card => card.getBoundingClientRect().y));
+  const [firstNarrowCard, secondNarrowCard] = await page.locator('.participant-card').evaluateAll(cards => cards.slice(0, 2).map(card => card.getBoundingClientRect().toJSON()));
+  expect(Math.abs(firstNarrowCard.x - secondNarrowCard.x)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: '/tmp/teamspeak-room-narrow-chat.png', scale: 'css' });
 });
 
 test('interior de sala: estados del chat (vacío, historial, envío, error de historial y error de envío)', async ({ page }, info) => {
@@ -507,6 +516,65 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   releaseHistoryError();
   await expect(page.getByText('No pudimos cargar el historial de mensajes.')).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-error-historial');
+});
+
+test('pantalla compartida móvil alterna entre participantes y chat según Sprint 4', async ({ page }, info) => {
+  test.skip(!info.project.name.endsWith('mobile'), 'La evidencia se captura en el viewport móvil.');
+  await stubRoomMedia(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route =>
+    route.fulfill({ json: { success: true, data: baseRoom } }),
+  );
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route =>
+    route.fulfill({ json: { success: true, data: historyMessages } }),
+  );
+  await page.route(`**/api/rooms/${baseRoom.roomId}/participants`, route =>
+    route.fulfill({ json: { success: true, data: [
+      { uid: 'us06-owner', name: 'Ana Martínez', avatarUrl: null },
+      { uid: 'carlos-01', name: 'Luis Herrera', avatarUrl: null },
+      { uid: 'laura-02', name: 'Mateo Gómez', avatarUrl: null },
+      { uid: 'diego-03', name: 'Laura Díaz', avatarUrl: null },
+      { uid: 'p5', name: 'Julián Ceballos', avatarUrl: null },
+      { uid: 'p6', name: 'Sofía Ramírez', avatarUrl: null },
+      { uid: 'p7', name: 'Carlos Torres', avatarUrl: null },
+    ] } }),
+  );
+
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', {
+      roomId,
+      participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03', 'p5', 'p6', 'p7'],
+      participantNames: { 'carlos-01': 'Luis Herrera', 'laura-02': 'Mateo Gómez', 'diego-03': 'Laura Díaz', p5: 'Julián Ceballos', p6: 'Sofía Ramírez', p7: 'Carlos Torres' },
+    });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.getByText('EN VIVO')).toBeVisible();
+  await page.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await expect(page.getByText('Ana Martínez presenta · 7 participantes')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Estás compartiendo tu pantalla' })).toBeHidden();
+  const mobileChatToggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await mobileChatToggle.getAttribute('aria-expanded') === 'true') await mobileChatToggle.click();
+  await expect(page.getByText('Participantes en sesión (7)')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver 3 participantes adicionales' })).toContainText('+3 participantes');
+  const firstCard = page.getByRole('article', { name: 'Miniatura de Ana Martínez · Tú' });
+  const [cardBox, avatarBox] = await Promise.all([firstCard.boundingBox(), firstCard.locator('.participant-avatar').boundingBox()]);
+  expect(cardBox).not.toBeNull();
+  expect(avatarBox).not.toBeNull();
+  expect(Math.abs(avatarBox!.y + avatarBox!.height / 2 - (cardBox!.y + cardBox!.height / 2))).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: '/tmp/teamspeak-screen-share-mobile.png', scale: 'css' });
+
+  await mobileChatToggle.click();
+  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Participantes en sesión (7)' })).toBeHidden();
+  await expect(page.getByText('Chat de la sala')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await page.screenshot({ path: '/tmp/teamspeak-screen-share-chat-mobile.png', scale: 'css' });
 });
 
 test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial, vacío y recuperación tras error', async ({ page }, info) => {
