@@ -7,6 +7,7 @@ import { PictureInPictureStrip } from '../components/RoomPresentation';
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
   getRoom: vi.fn(),
+  listRoomParticipants: vi.fn(),
   listMessages: vi.fn(),
   createMessage: vi.fn(),
   updateRoom: vi.fn(),
@@ -30,7 +31,7 @@ function acknowledgeJoin() {
   ack?.({ ok: true });
 }
 
-beforeEach(() => { vi.clearAllMocks(); mocks.user.id = 'u1'; mocks.socket.connected = true; mocks.socket.active = true; });
+beforeEach(() => { vi.clearAllMocks(); mocks.listRoomParticipants.mockResolvedValue([]); mocks.user.id = 'u1'; mocks.socket.connected = true; mocks.socket.active = true; });
 afterEach(cleanup);
 
 describe('RoomPage', () => {
@@ -178,6 +179,7 @@ describe('RoomPage', () => {
     act(acknowledgeJoin);
     expect(screen.getByText('EN VIVO')).toBeVisible();
     expect(screen.getByText('2 participantes')).toBeVisible();
+    expect(screen.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').parentElement).toHaveAttribute('aria-live', 'polite');
     expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false });
     const microphone = Object.assign(new EventTarget(), { kind: 'audio', stop: vi.fn(), readyState: 'live' });
     const getUserMedia = vi.fn().mockResolvedValue({ getAudioTracks: () => [microphone], getTracks: () => [microphone] });
@@ -248,6 +250,7 @@ describe('RoomPage', () => {
       expect(await screen.findByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       expect(screen.getByText(/Cámara y micrófono sin permiso/)).toBeInTheDocument();
+      expect(screen.getByText(/Solo visible para ti · Cámara y micrófono sin permiso del navegador/)).toBeInTheDocument();
       expect(screen.getByText('Solo chat · A/V sin permiso')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Continuar solo con chat' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -847,6 +850,10 @@ describe('RoomPage', () => {
   it('muestra nombre y apellido en la cuadrícula de participantes al ingresar y cuando se unen nuevos participantes', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.listRoomParticipants.mockResolvedValue([
+      { uid: 'u2', name: 'Carlos Ruiz', avatarUrl: 'https://cdn.example.test/carlos.png' },
+      { uid: 'u3', name: 'Luis Gómez', avatarUrl: 'https://cdn.example.test/luis.png' },
+    ]);
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
 
@@ -879,6 +886,8 @@ describe('RoomPage', () => {
     expect(cardFor('Carlos Ruiz')).toEqual({ name: 'Carlos Ruiz', initials: 'CR' });
     expect(cardFor('Luis Gómez')).toEqual({ name: 'Luis Gómez', initials: 'LG' });
     expect(cardFor('Usuario u4abcd')).toEqual({ name: 'Usuario u4abcd', initials: 'US' });
+    await waitFor(() => expect(screen.getByRole('article', { name: 'Carlos Ruiz' }).querySelector('.participant-avatar img')).toHaveAttribute('src', 'https://cdn.example.test/carlos.png'));
+    expect(screen.getByRole('article', { name: 'Luis Gómez' }).querySelector('.participant-avatar img')).toHaveAttribute('src', 'https://cdn.example.test/luis.png');
   });
 
   it('hace auto-scroll al final en carga inicial y al enviar o recibir mensajes estando abajo', async () => {

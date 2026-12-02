@@ -154,6 +154,7 @@ test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos ot
   await expect(guide).toBeVisible();
   await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
   await expect(page.getByText('Solo chat · A/V sin permiso')).toBeVisible();
+  await expect(page.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').locator('..')).toHaveAttribute('aria-live', 'polite');
   await expect(page.getByRole('textbox', { name: 'Mensaje para la sala' })).toBeVisible();
   await page.getByRole('button', { name: 'Cómo habilitar' }).click();
   await expect(guide.getByRole('button', { name: 'Reintentar acceso' })).toBeEnabled();
@@ -163,7 +164,7 @@ test('US-12 mantiene el micrófono activo si se deniega la cámara', async ({ pa
   await openRoom(page, new SocketRelay(), 'ana', ['camera']);
   await page.getByRole('button', { name: 'Permitir cámara y micrófono' }).click();
   await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/Cámara sin permiso del navegador/)).toBeVisible();
+  await expect(page.getByText(/Cámara sin permiso del navegador\. Sigues transmitiendo audio\./)).toBeVisible();
   await page.getByRole('button', { name: 'Salir', exact: true }).click();
   await page.getByRole('button', { name: 'Permanecer en la sala' }).click();
   await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');

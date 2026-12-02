@@ -19,6 +19,7 @@ export type EmailChangeEligibility = {
 export type Room = { id: string; name: string; ownerId: string; createdAt?: string; lastActivityAt?: string; participants?: number; connected?: number };
 export type Message = { id: string; roomId: string; authorId: string | null; authorDeleted?: boolean; authorName?: string | null; text: string; createdAt: string };
 export type MessageHistoryPage = { messages: Message[]; nextCursor: string | null };
+export type RoomParticipantProfile = { uid: string; name: string; avatarUrl: string | null };
 export type ListMessagesOptions = { limit?: number; cursor?: string; signal?: AbortSignal };
 type RoomPayload = Omit<Room, 'id'> & { id?: string; roomId?: string };
 type MessagePayload = Omit<Message, 'id' | 'authorId'> & { id?: string; messageId?: string; authorId?: string | null; senderId?: string | null };
@@ -53,6 +54,18 @@ function parseHistoryPage(envelope: { data: unknown; pagination?: unknown }): Me
     messages: envelope.data.map(item => normalizeMessage(item, true)),
     nextCursor,
   };
+}
+function parseRoomParticipants(value: unknown): RoomParticipantProfile[] {
+  if (!Array.isArray(value)) throw new ApiError(502, invalidResponse);
+  return value.map(item => {
+    if (!isRecord(item) || typeof item.uid !== 'string' || !item.uid.trim() || typeof item.name !== 'string' || !item.name.trim()
+      || (item.avatarUrl !== null && typeof item.avatarUrl !== 'string')) throw new ApiError(502, invalidResponse);
+    if (typeof item.avatarUrl === 'string') {
+      try { if (new URL(item.avatarUrl).protocol !== 'https:') throw new ApiError(502, invalidResponse); }
+      catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(502, invalidResponse); }
+    }
+    return { uid: item.uid, name: item.name, avatarUrl: item.avatarUrl };
+  });
 }
 function payloadFrom(value: unknown, fallback: ApiErrorPayload): ApiErrorPayload { if (!isRecord(value)) return fallback; return { success: false, code: typeof value.code === 'string' ? value.code : fallback.code, message: typeof value.message === 'string' ? value.message : fallback.message, details: value.details }; }
 function authRequired() {
@@ -128,7 +141,7 @@ export const api = {
     request<{ status: DeletionStatus }>('/api/users/me/deletion-status', { signal }, undefined, false,
       (status, data) => status === 200 && isRecord(data) && (data.status === 'none' || data.status === 'pending' ||
         data.status === 'blocked' || data.status === 'completed'), false, statusToken),
-  listRooms: (signal?: AbortSignal) => request<RoomPayload[]>('/api/rooms', { signal }).then(rooms => rooms.map(normalizeRoom)), createRoom: (input: { name: string }, signal?: AbortSignal) => request<RoomPayload>('/api/rooms', { method: 'POST', body: JSON.stringify(input), signal }, undefined, false, 201).then(normalizeRoom), getRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`).then(normalizeRoom), updateRoom: (id: string, input: { name: string }) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then(normalizeRoom), deleteRoom: (id: string) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }), joinRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}/join`, { method: 'POST' }).then(normalizeRoom), listMessages: (id: string, options?: ListMessagesOptions) => {
+  listRooms: (signal?: AbortSignal) => request<RoomPayload[]>('/api/rooms', { signal }).then(rooms => rooms.map(normalizeRoom)), createRoom: (input: { name: string }, signal?: AbortSignal) => request<RoomPayload>('/api/rooms', { method: 'POST', body: JSON.stringify(input), signal }, undefined, false, 201).then(normalizeRoom), getRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`).then(normalizeRoom), listRoomParticipants: (id: string, signal?: AbortSignal) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}/participants`, signal ? { signal } : undefined).then(parseRoomParticipants), updateRoom: (id: string, input: { name: string }) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then(normalizeRoom), deleteRoom: (id: string) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }), joinRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}/join`, { method: 'POST' }).then(normalizeRoom), listMessages: (id: string, options?: ListMessagesOptions) => {
     const params = new URLSearchParams();
     if (options?.limit !== undefined) params.set('limit', String(options.limit));
     if (options?.cursor !== undefined) params.set('cursor', options.cursor);

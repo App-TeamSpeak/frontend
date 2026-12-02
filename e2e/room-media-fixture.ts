@@ -48,6 +48,6 @@ export async function dismissRoomPermissionPrompt(page: Page) {
   await page.addLocatorHandler(permission, async dialog => {
     const panelWasOpen = await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-expanded') === 'true';
     await dialog.getByRole('button', { name: 'Entrar solo con chat' }).click();
-    if (!panelWasOpen) await page.getByRole('button', { name: 'Cerrar chat' }).click();
+    if (!panelWasOpen) await page.getByRole('button', { name: 'Chat', exact: true }).click();
   });
 }

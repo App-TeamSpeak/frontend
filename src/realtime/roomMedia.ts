@@ -68,6 +68,20 @@ export class RoomMedia {
     this.options.publishState(this.local);
   }
 
+  retryConnections() {
+    let retried = 0;
+    for (const [id, peer] of this.peers) {
+      if (this.options.userId >= id || !['disconnected', 'failed'].includes(peer.connection.connectionState)) continue;
+      peer.restarts = 0;
+      retried++;
+      this.enqueue(id, peer, async () => {
+        await peer.connection.setLocalDescription(await peer.connection.createOffer({ iceRestart: true }));
+        this.sendDescription('webrtc:offer', id, peer);
+      });
+    }
+    return retried;
+  }
+
   async toggle(kind: MediaKind) {
     if (this.closed || this.pendingCapture.has(kind)) return;
     if (this.local[kind]) {
