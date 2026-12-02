@@ -1,51 +1,63 @@
-import { participantBorder } from './RoomParticipantGrid';
+import { useState } from 'react';
+import { ParticipantAvatar, ParticipantIndicators, participantBorder } from './RoomParticipantGrid';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
 
 export type Participant = { id?: string; name: string; initials: string; microphone: 'on' | 'off'; camera: 'on' | 'off'; active?: boolean; sharing?: boolean; cameraTrack?: MediaStreamTrack; avatarUrl?: string | null; reconnecting?: boolean; recentlyJoined?: boolean; speaking?: boolean };
 
-const avatarTones = [
-  'bg-avatar-blue text-link',
-  'bg-[#123b35] text-success',
-  'bg-[#342b55] text-[#ddd6fe]',
-  'bg-[#4b293c] text-error',
-];
-
 export function PictureInPictureStrip({ participants }: { participants: Participant[] }) {
   const visible = participants.slice(0, 4);
-  const remaining = participants.length - visible.length;
+  const hidden = participants.slice(visible.length);
+  const [showAll, setShowAll] = useState(false);
 
   return (
-    <section className="min-w-0" aria-label="Participantes de la presentación">
-      <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
-      <div className="grid grid-cols-1 gap-2 max-sm:grid-cols-2">
+    <aside className="relative min-w-0 rounded-xl border border-border bg-surface p-2.5" aria-label="Participantes de la presentación">
+      <h3 className="mb-2 px-0.5 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
+      <div className="grid grid-cols-1 gap-2 max-md:grid-cols-2">
         {visible.map((participant, index) => (
           <article
             key={participant.id ?? participant.name}
             aria-label={`Miniatura de ${participant.name}`}
             data-speaking={participant.speaking || undefined}
-            className={`relative flex min-h-32 min-w-0 flex-col items-center justify-between gap-2 rounded-xl border bg-subtle p-2.5 max-sm:min-h-[156px] ${participantBorder(participant)}`}
+            className={`relative flex h-[120px] min-w-0 flex-col items-center justify-between gap-1 rounded-xl border bg-subtle p-2 ${participantBorder(participant)}`}
           >
             {participant.cameraTrack && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" />}
             {participant.sharing && <span className="absolute top-2 left-2 rounded-lg bg-secondary px-2 py-0.5 text-[10px] text-success">Presentando</span>}
-            {!participant.cameraTrack && <span aria-hidden="true" className={`my-auto grid size-10 shrink-0 place-items-center rounded-full text-sm font-semibold ${avatarTones[index]}`}>
-              {participant.initials}
-            </span>}
+            {!participant.cameraTrack && <ParticipantAvatar participant={participant} index={index} compact />}
             <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
               <p className="min-w-0 truncate text-xs font-semibold">{participant.name}</p>
-              <div className="flex shrink-0 gap-1 [&_img]:size-4">
-                <img src={`/assets/figma/mic-${participant.microphone}.svg`} alt={participant.microphone === 'on' ? 'Micrófono activo' : 'Micrófono silenciado'} />
-                <img src={`/assets/figma/camera-${participant.camera}.svg`} alt={participant.camera === 'on' ? 'Cámara activa' : 'Cámara apagada'} />
-              </div>
+              <ParticipantIndicators participant={participant} />
             </div>
           </article>
         ))}
       </div>
-      {remaining > 0 && (
-        <p className="mt-3 text-center text-xs text-muted" aria-label={`${remaining} participantes adicionales`}>
-          +{remaining} {remaining === 1 ? 'participante' : 'participantes'}
-        </p>
+      {hidden.length > 0 && (
+        <div className="relative mt-2">
+          <button
+            type="button"
+            className="mx-auto flex min-h-8 items-center justify-center rounded-full border border-border-strong bg-subtle px-3 text-xs font-semibold text-text hover:border-link focus-visible:outline-2 focus-visible:outline-focus-ring"
+            aria-expanded={showAll}
+            aria-controls="presentation-overflow-participants"
+            aria-label={`Ver ${hidden.length} ${hidden.length === 1 ? 'participante adicional' : 'participantes adicionales'}`}
+            onClick={() => setShowAll(open => !open)}
+          >
+            +{hidden.length}
+          </button>
+          {showAll && (
+            <div id="presentation-overflow-participants" role="dialog" aria-label="Participantes adicionales" className="absolute right-0 bottom-full z-20 mb-2 max-h-64 w-full min-w-56 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-xl">
+              <ul className="grid gap-1">
+                {hidden.map((participant, index) => (
+                  <li key={participant.id ?? participant.name} className="flex min-w-0 items-center gap-2 rounded-lg bg-subtle p-2">
+                    <ParticipantAvatar participant={participant} index={visible.length + index} compact />
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold">{participant.name}</span>
+                    <ParticipantIndicators participant={participant} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
-    </section>
+    </aside>
   );
 }
 
@@ -62,7 +74,7 @@ export function RoomPresentation({ presenter, participants, screenTrack }: RoomP
     : [...participants.slice(0, 3), presenter, ...participants.slice(3).filter(participant => participant.id !== presenter.id)];
 
   return (
-    <div className="mt-4 grid min-w-0 items-start gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(148px,22%)]">
+    <div className="mt-4 grid min-w-0 items-start gap-4 sm:grid-cols-[minmax(0,1fr)_262px] max-md:grid-cols-1">
       <section className="min-w-0" aria-labelledby="room-presentation-title">
         <h3 id="room-presentation-title" className="mb-2 text-sm font-semibold">
           {presenter.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${presenter.name}`}

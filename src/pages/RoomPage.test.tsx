@@ -121,15 +121,24 @@ describe('RoomPage', () => {
     expect(screen.getByRole('status', { name: 'Anuncios del chat' })).toHaveTextContent('Nuevo mensaje de Luis Gómez');
   });
 
-  it('limita miniaturas y anuncia participantes adicionales', () => {
-    const participants = Array.from({ length: 6 }, (_, index) => ({ name: `Persona ${index}`, initials: 'P', microphone: 'off' as const, camera: 'off' as const }));
+  it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
+    const participants = Array.from({ length: 6 }, (_, index) => ({ id: `u${index}`, name: `Persona ${index}`, initials: 'P', microphone: 'off' as const, camera: 'off' as const, avatarUrl: `https://cdn.test/${index}.png` }));
     render(<PictureInPictureStrip participants={participants} />);
     expect(screen.getAllByRole('article')).toHaveLength(4);
-    expect(screen.getByLabelText('2 participantes adicionales')).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' })).toHaveTextContent('+2');
+    expect(screen.getByRole('article', { name: 'Miniatura de Persona 0' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/0.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
+    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 4');
+    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
   });
   it('muestra quién presenta y recupera la sala cuando se marcha', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue([]);
+    mocks.listRoomParticipants.mockResolvedValue([
+      { uid: 'u1', name: 'Ana Martínez', avatarUrl: 'https://cdn.test/ana.png' },
+      { uid: 'u2', name: 'Laura Díaz', avatarUrl: 'https://cdn.test/laura.png' },
+    ]);
     renderRoom();
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
@@ -141,6 +150,8 @@ describe('RoomPage', () => {
     });
 
     expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
+    await waitFor(() => expect(mocks.listRoomParticipants).toHaveBeenCalledWith('room-1'));
+    await waitFor(() => expect(screen.getByRole('article', { name: 'Miniatura de Laura Díaz' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/laura.png'));
     expect(screen.getByText('Vista previa de pantalla no disponible')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
     expect(screen.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
