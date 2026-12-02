@@ -96,6 +96,24 @@ describe('API client contract', () => {
     ]);
   });
 
+  it('loads connected room participants and validates avatar URLs', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({
+      success: true,
+      data: [{ uid: 'u2', name: 'Luis Herrera', avatarUrl: 'https://cdn.example.test/luis.png' }, { uid: 'u3', name: 'Ana Pérez', avatarUrl: null }],
+    }) });
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(api.listRoomParticipants('room/1')).resolves.toEqual([
+      { uid: 'u2', name: 'Luis Herrera', avatarUrl: 'https://cdn.example.test/luis.png' },
+      { uid: 'u3', name: 'Ana Pérez', avatarUrl: null },
+    ]);
+    expect(fetch).toHaveBeenCalledWith('http://localhost:10000/api/rooms/room%2F1/participants', expect.objectContaining({ cache: 'no-store' }));
+    expect(fetch.mock.calls[0][1].headers.get('Authorization')).toBe('Bearer token');
+
+    fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, data: [{ uid: 'u2', name: 'Luis', avatarUrl: 'http://insecure.test/avatar.png' }] }) });
+    await expect(api.listRoomParticipants('room-1')).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
   it('sends one account DELETE without body and preserves the reauthentication error', async () => {
     signOut.mockClear();
     const fetch = vi.fn().mockResolvedValue({

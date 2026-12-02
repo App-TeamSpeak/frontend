@@ -135,6 +135,21 @@ describe('señalización de sala', () => {
     media.close();
   });
 
+  it('permite reintentar la negociación ICE de un participante degradado', async () => {
+    const connection = fakeConnection();
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.any(Object)));
+    connection.connectionState = 'failed';
+
+    expect(media.retryConnections()).toBe(1);
+    await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
+    expect(send.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(2);
+    media.close();
+  });
+
   it('responde a una oferta con las pistas locales permitidas y publica cuando termina la captura', async () => {
     const connection = fakeConnection();
     connection.addTransceiver('audio');

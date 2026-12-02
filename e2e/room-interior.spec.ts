@@ -246,7 +246,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     emit('room:participant-joined', { userId: 'diego-03' });
   });
   await expect(page.getByText('4 participantes', { exact: true })).toBeVisible();
-  await expect(page.locator('.participant-card')).toHaveCount(4);
+  await expect(page.locator('.participant-card')).toHaveCount(mobile ? 2 : 4);
   await captureAllViewports(page, info, mobile, 'interior-confirmado');
   await captureAllViewports(page, info, mobile, 'interior-base');
 
@@ -292,6 +292,16 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await expect(page.getByText('No pudimos restablecer la conexión en tiempo real.')).toBeVisible();
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reintentar conexión' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cerrar chat' })).toHaveCount(0);
+  if (!mobile) {
+    const [stageBox, panelBox] = await Promise.all([
+      page.getByRole('region', { name: 'Participantes', exact: true }).boundingBox(),
+      page.getByRole('complementary', { name: 'Chat de sala' }).boundingBox(),
+    ]);
+    expect(stageBox).not.toBeNull();
+    expect(panelBox).not.toBeNull();
+    expect(Math.abs(stageBox!.height - panelBox!.height)).toBeLessThanOrEqual(1);
+  }
   await captureAllViewports(page, info, mobile, 'interior-desconexion');
 
   // Reintentar conexión como Miembro (Participantes) y luego Revocación
@@ -307,9 +317,9 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await expect(page.getByText('EN VIVO')).toBeVisible();
   if (mobile) {
     await expect(page.locator('.participant-card')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Cerrar chat' }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
   }
-  await expect(page.locator('.participant-card')).toHaveCount(4);
+  await expect(page.locator('.participant-card')).toHaveCount(mobile ? 2 : 4);
   await captureAllViewports(page, info, mobile, 'interior-participantes');
 
   // Revocación de acceso en tiempo real
@@ -321,6 +331,77 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await expect(page.getByText('No tienes acceso a esta sala.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reintentar conexión' })).toHaveCount(0);
   await captureAllViewports(page, info, mobile, 'interior-revocacion');
+});
+
+test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil estrecho', async ({ page }, info) => {
+  await stubRoomMedia(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route =>
+    route.fulfill({ json: { success: true, data: baseRoom } }),
+  );
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route =>
+    route.fulfill({ json: { success: true, data: [] } }),
+  );
+
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
+  await expect(page.getByText('Conectando…')).toBeVisible();
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.getByText('EN VIVO')).toBeVisible();
+
+  const stage = page.getByRole('region', { name: /Participantes/ });
+  const toolbar = page.locator('[aria-label="Controles multimedia"]');
+  for (const width of [1440, 1100, 900, 800, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [stageBox, contentBox, statusBox, actionsBox, cards, controls, documentWidth] = await Promise.all([
+      stage.boundingBox(),
+      page.locator('.room-content').boundingBox(),
+      page.locator('.room-header > div').nth(1).boundingBox(),
+      page.locator('.room-header > div').nth(2).boundingBox(),
+      page.locator('.participant-card').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().toJSON())),
+      toolbar.getByRole('button').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().toJSON())),
+      page.evaluate(() => document.documentElement.scrollWidth),
+    ]);
+
+    expect(documentWidth, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(width);
+    expect(stageBox).not.toBeNull();
+    expect(contentBox).not.toBeNull();
+    expect(statusBox).not.toBeNull();
+    expect(Math.abs(statusBox!.x + statusBox!.width / 2 - width / 2)).toBeLessThanOrEqual(1);
+    expect(actionsBox).not.toBeNull();
+    expect(width - (actionsBox!.x + actionsBox!.width)).toBeLessThanOrEqual(35);
+    expect(stageBox!.width, `room stage was squeezed at ${width}px`).toBeGreaterThanOrEqual(contentBox!.width * 0.9);
+    expect(cards).toHaveLength(2);
+    expect(cards.every(card => card.width > stageBox!.width * 0.3), `participant cards were too narrow at ${width}px`).toBe(true);
+    if (width <= 767) {
+      expect(cards[1].y).toBeGreaterThan(cards[0].y);
+      expect(Math.abs(cards[1].x - cards[0].x)).toBeLessThanOrEqual(1);
+    }
+    expect(controls).toHaveLength(4);
+    for (let index = 1; index < controls.length; index++) {
+      expect(controls[index - 1].x + controls[index - 1].width, `media controls overlap at ${width}px`)
+        .toBeLessThanOrEqual(controls[index].x + 1);
+    }
+    await page.screenshot({ path: info.outputPath(`room-responsive-${width}.png`), scale: 'css' });
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('room:participant-joined', { userId: 'laura-02', authorName: 'Laura Díaz' });
+    emit('room:participant-joined', { userId: 'diego-03', authorName: 'Diego Pérez' });
+  });
+  await expect(page.getByText('4 participantes', { exact: true })).toBeVisible();
+  await expect(page.locator('.participant-card')).toHaveCount(2);
+  await page.locator('button[aria-label^="Ver más participantes"]').click();
+  await expect(page.locator('.participant-card')).toHaveCount(2);
+  await expect(page.getByRole('article', { name: 'Laura Díaz' })).toBeVisible();
 });
 
 test('interior de sala: estados del chat (vacío, historial, envío, error de historial y error de envío)', async ({ page }, info) => {

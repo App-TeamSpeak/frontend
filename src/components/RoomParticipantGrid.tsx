@@ -68,7 +68,7 @@ type Props = {
 export function RoomParticipantGrid({ participants, panelOpen }: Props) {
   const mobile = useMobileRoom();
   const [page, setPage] = useState(0);
-  const size = mobile && participants.length > 6 ? 4 : 6;
+  const size = mobile ? 2 : 6;
   const pages = Math.max(1, Math.ceil(participants.length / size));
   const current = Math.min(page, pages - 1);
   const others = participants.length - size;
@@ -89,9 +89,11 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
         </p>
       )}
-      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
+      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:grid-cols-1 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
         {visible.map((participant, index) => {
-          const columns = count === 1
+          const columns = mobile
+            ? 'col-span-6 max-md:col-span-1'
+            : count === 1
             ? 'col-span-6'
             : count === 3 && index === 2
               ? 'col-span-6 md:col-span-3 md:col-start-2 md:translate-x-[16.666%]'
@@ -122,8 +124,9 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
       </div>
       {pages > 1 && (
         <nav className="mt-3 flex justify-center gap-2 md:pointer-events-none md:absolute md:inset-x-0 md:top-1/2 md:mt-0 md:-translate-y-1/2 md:justify-between" aria-label="Páginas de participantes">
-          <button type="button" className="pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface" disabled={current === 0} aria-label="Página anterior" onClick={() => setPage(current - 1)}>‹</button>
-          <button type="button" className="pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface px-3" disabled={current === pages - 1} aria-label="Página siguiente" onClick={() => setPage(current + 1)}>{current === 0 ? `+${others}` : '›'}</button>
+          <button type="button" className={`pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface px-3 max-md:min-w-0 ${current === 0 ? 'max-md:hidden' : ''}`} disabled={current === 0} aria-label="Página anterior" onClick={() => setPage(current - 1)}><span className="md:hidden">Ver anteriores</span><span className="max-md:hidden">‹</span></button>
+          <span className="sr-only" aria-live="polite">Página {current + 1} de {pages}</span>
+          <button type="button" className="pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface px-3 max-md:min-w-0" disabled={current === pages - 1} aria-label={current === pages - 1 ? 'No hay más participantes' : `Ver más participantes (${others})`} onClick={() => setPage(current + 1)}><span className="md:hidden">{current === pages - 1 ? 'Fin' : `Ver más participantes (+${others})`}</span><span className="max-md:hidden">{current === 0 ? `+${others}` : '›'}</span></button>
         </nav>
       )}
     </div>
