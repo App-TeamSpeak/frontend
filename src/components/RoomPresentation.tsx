@@ -79,7 +79,7 @@ export function RoomPresentation({ presenter, participants, screenTrack }: RoomP
         <h3 id="room-presentation-title" className="mb-2 text-sm font-semibold">
           {presenter.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${presenter.name}`}
         </h3>
-        <div className="relative grid aspect-video min-h-36 place-items-center overflow-hidden rounded-xl border border-border bg-surface px-4 text-center">
+        <div className="relative grid aspect-square min-h-36 place-items-center overflow-hidden rounded-xl border border-border bg-surface px-4 text-center max-md:aspect-video">
           {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${presenter.name}`} className="absolute inset-0 size-full object-contain" /> : <div className="flex flex-col items-center gap-2">
             <img className="size-6" src="/assets/figma/share.svg" alt="" />
             <p role="status" className="text-sm text-muted">Vista previa de pantalla no disponible</p>

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomPage } from './RoomPage';
-import { PictureInPictureStrip } from '../components/RoomPresentation';
+import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
 
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
@@ -131,6 +131,12 @@ describe('RoomPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
     expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 4');
     expect(screen.getByRole('dialog', { name: 'Participantes adicionales' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
+  });
+  it('mantiene el área de pantalla compartida en proporción cuadrada en escritorio', () => {
+    const presenter = { id: 'u1', name: 'Ana Martínez', initials: 'AM', microphone: 'off' as const, camera: 'off' as const, active: true };
+    const { container } = render(<RoomPresentation presenter={presenter} participants={[presenter]} />);
+    expect(container.querySelector('.aspect-square')).toHaveClass('max-md:aspect-video');
+    expect(container.querySelector('.aspect-square')).toBeInTheDocument();
   });
   it('muestra quién presenta y recupera la sala cuando se marcha', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
