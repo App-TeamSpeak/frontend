@@ -11,6 +11,9 @@ describe('mediaCaptureErrorMessage', () => {
 
   it('no muestra un error cuando la captura se cancela', () => {
     expect(mediaCaptureErrorMessage('screen', new DOMException('', 'AbortError'))).toBe('');
+    expect(mediaCaptureErrorMessage('camera', new DOMException('', 'AbortError'))).toMatch(/Inténtalo de nuevo/);
+    expect(mediaCaptureErrorMessage('microphone', new DOMException('', 'AbortError'))).toMatch(/Inténtalo de nuevo/);
+    expect(mediaCaptureErrorMessage('camera', new DOMException('', 'NotReadableError'))).toMatch(/Otra aplicación o navegador/);
   });
 
   it('explica cuando no hay dispositivo de captura disponible', () => {

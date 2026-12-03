@@ -10,6 +10,33 @@ function setup() {
 }
 
 describe('MediaSignalQueue', () => {
+  it('entrega el último estado aunque cambie mientras el anterior espera confirmación', async () => {
+    const { emit, queue } = setup();
+    queue.send('media:state', { camera: false });
+    queue.send('media:state', { camera: true });
+    expect(emit).toHaveBeenCalledTimes(1);
+    emit.mock.calls[0][2]({ ok: true });
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(2));
+    expect(emit.mock.calls[1][1]).toEqual({ camera: true });
+    emit.mock.calls[1][2]({ ok: true });
+    queue.close();
+  });
+
+  it('no pierde la respuesta SDP al priorizarla durante el envío de un candidato ICE', async () => {
+    const { emit, queue } = setup();
+    queue.send('webrtc:ice-candidate', { id: 1 });
+    queue.send('webrtc:ice-candidate', { id: 2 });
+    queue.send('webrtc:answer', { id: 3 });
+    emit.mock.calls[0][2]({ ok: true });
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(2));
+    expect(emit.mock.calls[1][0]).toBe('webrtc:answer');
+    emit.mock.calls[1][2]({ ok: true });
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(3));
+    expect(emit.mock.calls[2][1]).toEqual({ id: 2 });
+    emit.mock.calls[2][2]({ ok: true });
+    queue.close();
+  });
+
   it('ordena las señales y prioriza descripción y estado sobre candidatos pendientes', async () => {
     const { emit, failure, queue } = setup();
     queue.send('webrtc:offer', { id: 1 });

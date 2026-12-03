@@ -19,7 +19,7 @@ import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatar
 import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
 import { mediaCaptureErrorMessage } from '../utils/mediaCaptureError';
 function errorIsPermission(error: unknown) {
-  return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError');
+  return ['NotAllowedError', 'PermissionDeniedError'].includes(mediaErrorName(error));
 }
 function mediaErrorName(error: unknown) {
   return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
@@ -32,6 +32,7 @@ type PendingScrollAction =
   | { type: 'to-bottom' }
   | null;
 type RoomMessage = { id: string; authorId: string; sender: string; initials: string; avatarTone: 0 | 1 | 2 | 3; time: string; createdAt: string; text: string };
+type RoomParticipant = Participant & { mediaStateKnown?: boolean };
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 function initials(value: string) { return value.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() || 'US'; }
@@ -55,7 +56,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [room, setRoom] = useState<Room | null>(null);
-  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [participants, setParticipants] = useState<RoomParticipant[]>([]);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
@@ -340,6 +341,7 @@ function RoomView({ roomId }: { roomId: string }) {
             ...item,
             microphone: event.payload?.microphone ? 'on' : 'off',
             camera: event.payload?.camera ? 'on' : 'off',
+            mediaStateKnown: true,
           } : item));
         } else if (event.fromUserId && event.fromUserId !== currentUserId && typeof event.payload?.sharing === 'boolean') {
           const sharing = event.payload.sharing;
@@ -665,7 +667,7 @@ function RoomView({ roomId }: { roomId: string }) {
             if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'media-state', fromUserId, payload });
             return;
           }
-          setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off' } : item));
+          setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off', mediaStateKnown: true } : item));
         });
         socket.on('screen:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { sharing?: boolean } }) => {
           if (!valid()) return;
@@ -763,8 +765,17 @@ function RoomView({ roomId }: { roomId: string }) {
     setMediaNotice(null);
     const results = await Promise.allSettled(devices.map(device => media.enable(device)));
     if (roomMediaRef.current !== media || avRequest.current !== request) return;
-    const denied = devices.filter((_, index) => results[index].status === 'rejected');
+    const denied = devices.filter((_, index) => {
+      const result = results[index];
+      return result.status === 'rejected' && errorIsPermission(result.reason);
+    });
+    const captureErrors = results.flatMap((result, index) => {
+      if (result.status !== 'rejected') return [];
+      console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: devices[index], errorName: mediaErrorName(result.reason) });
+      return errorIsPermission(result.reason) ? [] : [mediaCaptureErrorMessage(devices[index], result.reason)];
+    }).filter(Boolean);
     setBlockedDevices(denied);
+    if (captureErrors.length) setMediaNotice({ kind: 'capture', text: captureErrors.join(' ') });
     setAvBusy(false);
     setAvDialog(denied.length === 2 ? 'guide' : null);
   }
@@ -785,11 +796,13 @@ function RoomView({ roomId }: { roomId: string }) {
   async function toggleMedia(kind: MediaKind) {
     const media = roomMediaRef.current;
     if (!connected || !media) return;
-    if (kind !== 'screen' && blockedDevices.includes(kind)) { setAvDialog('guide'); return; }
     setMediaNotice(null);
     try {
       await media.toggle(kind);
-      if (kind !== 'screen' && roomMediaRef.current === media) setAvChoice('media');
+      if (kind !== 'screen' && roomMediaRef.current === media) {
+        setAvChoice('media');
+        setBlockedDevices(current => current.filter(device => device !== kind));
+      }
     } catch (permissionsError) {
       if (roomMediaRef.current !== media) return;
       console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: kind, errorName: mediaErrorName(permissionsError) });
@@ -864,8 +877,8 @@ function RoomView({ roomId }: { roomId: string }) {
     ? { ...participant, microphone: mic ? 'on' as const : 'off' as const, camera: camera ? 'on' as const : 'off' as const, sharing, avatarUrl: user?.avatarUrl }
     : {
       ...participant,
-      microphone: liveTrack(tracksFor(participant)?.microphone) ? 'on' as const : participant.microphone,
-      camera: liveTrack(tracksFor(participant)?.camera) ? 'on' as const : participant.camera,
+      microphone: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.microphone) ? 'on' as const : participant.microphone,
+      camera: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.camera) ? 'on' as const : participant.camera,
       sharing: participant.sharing,
     }
   );
@@ -873,7 +886,7 @@ function RoomView({ roomId }: { roomId: string }) {
     ...participant,
     speaking: speakingParticipants.has(participant.id ?? ''),
     reconnecting: participant.camera === 'on' && ['disconnected', 'failed'].includes(connectionStates[participant.id ?? '']),
-    cameraTrack: participant.active ? (camera ? tracksFor(participant)?.camera : undefined) : liveTrack(tracksFor(participant)?.camera),
+    cameraTrack: participant.camera === 'on' ? liveTrack(tracksFor(participant)?.camera) : undefined,
   }));
   const presenters = visibleParticipants.filter(participant => participant.sharing);
   const presenter = presenters[0];
@@ -921,7 +934,7 @@ function RoomView({ roomId }: { roomId: string }) {
       ) : (
         <RoomParticipantGrid key={roomId} participants={thumbnails} panelOpen={showChat} />
       )}
-      {participants.filter(participant => !participant.active).map(participant => {
+      {visibleParticipants.filter(participant => !participant.active && participant.microphone === 'on').map(participant => {
         const track = liveTrack(tracksFor(participant)?.microphone);
         return track && <RoomMediaPlayer key={participant.id} track={track} label={`Audio de ${participant.name}`} />;
       })}

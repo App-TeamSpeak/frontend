@@ -210,7 +210,15 @@ describe('RoomPage', () => {
     vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
     const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false });
     act(() => connections[0].ontrack?.({ transceiver: connections[0].getTransceivers()[1], track: camera }));
+    expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
+    act(() => listeners['media:state']({ fromUserId: 'u2', payload: { camera: true } }));
     expect(screen.getByLabelText('Cámara de Luis Gómez')).toBeInTheDocument();
+    act(() => listeners['media:state']({ fromUserId: 'u2', payload: { camera: false } }));
+    expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
+    act(() => listeners['room:participant-joined']({ userId: 'u3', authorName: 'Sofía' }));
+    await waitFor(() => expect(connections[1]?.getTransceivers()).toHaveLength(3));
+    act(() => connections[1].ontrack?.({ transceiver: connections[1].getTransceivers()[1], track: camera }));
+    expect(screen.getByLabelText('Cámara de Sofía')).toBeInTheDocument();
   });
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
@@ -359,8 +367,8 @@ describe('RoomPage', () => {
     expect(screen.getByText('No pudimos ingresar a la sala en tiempo real.')).toBeVisible();
   });
 
-  async function setupRealtime() {
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+  async function setupRealtime(ownerId = 'u1') {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId });
     mocks.listMessages.mockResolvedValue([]);
     mocks.io.mockReturnValue(mocks.socket);
     const view = renderRoom();
@@ -368,6 +376,56 @@ describe('RoomPage', () => {
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     return { view, listeners };
   }
+
+  it('permite al invitado reintentar una cámara ocupada sin detener el micrófono ni etiquetarla sin permiso', async () => {
+    const { listeners } = await setupRealtime('host');
+    const microphone = Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', stop: vi.fn() });
+    const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', stop: vi.fn() });
+    vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
+    const getUserMedia = vi.fn()
+      .mockResolvedValueOnce({ getAudioTracks: () => [microphone], getTracks: () => [microphone] })
+      .mockRejectedValueOnce(new DOMException('Could not start video source', 'NotReadableError'))
+      .mockResolvedValueOnce({ getVideoTracks: () => [camera], getTracks: () => [camera] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['host', 'u1'] });
+      listeners['media:state']({ fromUserId: 'host', payload: { camera: true, microphone: true } });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Permitir cámara y micrófono' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Otra aplicación o navegador puede estar usando la misma cámara');
+    expect(screen.queryByText(/sin permiso del navegador/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Micrófono activo' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cámara apagada' }));
+    expect(await screen.findByRole('button', { name: 'Cámara activa' })).toHaveAttribute('aria-pressed', 'true');
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(microphone.stop).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('reintenta desde el botón de cámara cuando el usuario ha corregido un permiso denegado', async () => {
+    const { listeners } = await setupRealtime('host');
+    const microphone = Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', stop: vi.fn() });
+    const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', stop: vi.fn() });
+    vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
+    const getUserMedia = vi.fn()
+      .mockResolvedValueOnce({ getAudioTracks: () => [microphone], getTracks: () => [microphone] })
+      .mockRejectedValueOnce({ name: 'NotAllowedError' })
+      .mockResolvedValueOnce({ getVideoTracks: () => [camera], getTracks: () => [camera] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['host', 'u1'] });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Permitir cámara y micrófono' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cámara sin permiso, configurar' }));
+    expect(await screen.findByRole('button', { name: 'Cámara activa' })).toBeEnabled();
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/sin permiso del navegador/)).not.toBeInTheDocument();
+  });
 
   it('guía el rechazo de cámara y micrófono, conserva chat y permite reabrir los permisos', async () => {
     const { listeners } = await setupRealtime();
