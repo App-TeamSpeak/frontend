@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   io: vi.fn(),
 }));
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
-vi.mock('../firebase', () => ({ firebaseAuth: { currentUser: { getIdToken: vi.fn().mockResolvedValue('token') } } }));
+vi.mock('../firebase', () => ({ firebaseAuth: { currentUser: { uid: 'u1', getIdToken: vi.fn().mockResolvedValue('token') } } }));
 vi.mock('../services/api', () => ({ api: mocks, ApiError: class ApiError extends Error { code = ""; } }));
 vi.mock('socket.io-client', () => ({ io: mocks.io }));
 
@@ -32,7 +32,7 @@ function acknowledgeJoin() {
 }
 
 beforeEach(() => { vi.clearAllMocks(); mocks.listRoomParticipants.mockResolvedValue([]); mocks.user.id = 'u1'; mocks.socket.connected = true; mocks.socket.active = true; });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('RoomPage', () => {
   it('muestra gestión solo al anfitrión y sincroniza el nombre por realtime', async () => {
@@ -119,6 +119,70 @@ describe('RoomPage', () => {
     });
     expect(screen.getByRole('status', { name: 'Anuncios de participantes' })).toHaveTextContent('Luis Gómez se unió');
     expect(screen.getByRole('status', { name: 'Anuncios del chat' })).toHaveTextContent('Nuevo mensaje de Luis Gómez');
+  });
+
+  it('reproduce señales y estados A/V recibidos antes de confirmar el ingreso', async () => {
+    const connections: Array<{
+      remoteDescription: RTCSessionDescriptionInit | null;
+      candidates: RTCIceCandidateInit[];
+    }> = [];
+    class FakeRTCPeerConnection {
+      localDescription: RTCSessionDescriptionInit | null = null;
+      remoteDescription: RTCSessionDescriptionInit | null = null;
+      connectionState = 'new';
+      onicecandidate?: (event: { candidate: null }) => void;
+      ontrack?: (event: unknown) => void;
+      onconnectionstatechange?: () => void;
+      private readonly transceivers: Array<{ direction: string; sender: { replaceTrack: () => Promise<void> }; receiver: { track: { kind: string } } }> = [];
+      readonly candidates: RTCIceCandidateInit[] = [];
+
+      constructor(_configuration: RTCConfiguration) {
+        connections.push(this);
+      }
+
+      addTransceiver(kind: string) {
+        const transceiver = { direction: 'sendrecv', sender: { replaceTrack: vi.fn().mockResolvedValue(undefined) }, receiver: { track: { kind } } };
+        this.transceivers.push(transceiver);
+        return transceiver;
+      }
+
+      getTransceivers() { return this.transceivers; }
+      createOffer() { return Promise.resolve({ type: 'offer', sdp: 'local-offer' }); }
+      createAnswer() { return Promise.resolve({ type: 'answer', sdp: 'local-answer' }); }
+      setLocalDescription(description: RTCSessionDescriptionInit) { this.localDescription = description; return Promise.resolve(); }
+      setRemoteDescription(description: RTCSessionDescriptionInit) { this.remoteDescription = description; return Promise.resolve(); }
+      addIceCandidate(candidate: RTCIceCandidateInit) { this.candidates.push(candidate); return Promise.resolve(); }
+      close() {}
+    }
+    vi.stubGlobal('RTCPeerConnection', FakeRTCPeerConnection);
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Luis Gómez' } });
+      listeners['webrtc:config']({ iceServers: [{ urls: 'stun:stun.example.test:3478' }] });
+      listeners['webrtc:ice-candidate']({
+        fromUserId: 'u2',
+        payload: { toUserId: 'u1', candidate: { candidate: 'candidate-before-answer' } },
+      });
+      listeners['webrtc:answer']({
+        fromUserId: 'u2',
+        payload: { toUserId: 'u1', description: { type: 'answer', sdp: 'remote-answer' } },
+      });
+      listeners['media:state']({ fromUserId: 'u2', payload: { microphone: true, camera: true } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+    });
+
+    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    act(acknowledgeJoin);
+
+    await waitFor(() => {
+      expect(connections[0]?.remoteDescription).toEqual({ type: 'answer', sdp: 'remote-answer' });
+      expect(connections[0]?.candidates).toEqual([{ candidate: 'candidate-before-answer' }]);
+    });
+    expect(await screen.findByRole('region', { name: 'Presentación de Luis Gómez' })).toBeVisible();
+    const participant = screen.getByRole('article', { name: 'Miniatura de Luis Gómez' });
+    expect(participant.querySelector('img[src$="mic-on.svg"]')).toBeInTheDocument();
+    expect(participant.querySelector('img[src$="camera-on.svg"]')).toBeInTheDocument();
   });
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
