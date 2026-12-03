@@ -489,7 +489,7 @@ function RoomView({ roomId }: { roomId: string }) {
           roomMediaRef.current?.setIceServers(iceServers);
           drainPendingMediaEvents();
         });
-        const signalEvents: SignalEvent[] = ['webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate'];
+        const signalEvents: SignalEvent[] = ['webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate', 'webrtc:ice-restart-request'];
         for (const event of signalEvents) {
           socket.on(event, (message: unknown) => {
             if (!valid()) return;

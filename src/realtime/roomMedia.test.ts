@@ -200,7 +200,7 @@ describe('señalización de sala', () => {
     await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
     expect(onConnectionError).not.toHaveBeenCalled();
     connection.onconnectionstatechange?.();
-    expect(onConnectionError).toHaveBeenCalledOnce();
+    expect(onConnectionError).not.toHaveBeenCalled();
     media.removeParticipant('bob');
     expect(connection.close).toHaveBeenCalledOnce();
     expect(onRemote).toHaveBeenLastCalledWith('bob', {});
@@ -219,6 +219,26 @@ describe('señalización de sala', () => {
     expect(media.retryConnections()).toBe(1);
     await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
     expect(send.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(2);
+    media.close();
+  });
+
+  it('permite que el answerer solicite el reinicio al iniciador después de una caída', async () => {
+    const connection = fakeConnection();
+    connection.addTransceiver('audio');
+    connection.addTransceiver('video');
+    connection.addTransceiver('video');
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
+    media.setIceServers([]);
+    media.addParticipant('alice');
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer' } } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
+
+    connection.connectionState = 'failed';
+    connection.iceConnectionState = 'failed';
+    connection.onconnectionstatechange?.();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:ice-restart-request', { toUserId: 'alice' }));
+    expect(send).not.toHaveBeenCalledWith('webrtc:offer', expect.anything());
     media.close();
   });
 
