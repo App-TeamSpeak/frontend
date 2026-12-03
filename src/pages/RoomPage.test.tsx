@@ -179,10 +179,23 @@ describe('RoomPage', () => {
       expect(connections[0]?.remoteDescription).toEqual({ type: 'answer', sdp: 'remote-answer' });
       expect(connections[0]?.candidates).toEqual([{ candidate: 'candidate-before-answer' }]);
     });
+    act(() => {
+      listeners['webrtc:ice-candidate']({
+        fromUserId: 'u2',
+        payload: { toUserId: 'u1', candidate: { candidate: 'candidate-after-join' } },
+      });
+      listeners['media:state']({ fromUserId: 'u2', payload: { microphone: false, camera: false } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: false } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+    });
+    await waitFor(() => expect(connections[0]?.candidates).toEqual([
+      { candidate: 'candidate-before-answer' },
+      { candidate: 'candidate-after-join' },
+    ]));
     expect(await screen.findByRole('region', { name: 'Presentación de Luis Gómez' })).toBeVisible();
     const participant = screen.getByRole('article', { name: 'Miniatura de Luis Gómez' });
-    expect(participant.querySelector('img[src$="mic-on.svg"]')).toBeInTheDocument();
-    expect(participant.querySelector('img[src$="camera-on.svg"]')).toBeInTheDocument();
+    expect(participant.querySelector('img[src$="mic-off.svg"]')).toBeInTheDocument();
+    expect(participant.querySelector('img[src$="camera-off.svg"]')).toBeInTheDocument();
   });
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
