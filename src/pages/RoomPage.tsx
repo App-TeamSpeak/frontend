@@ -261,6 +261,11 @@ function RoomView({ roomId }: { roomId: string }) {
       'ACCOUNT_DELETION_BLOCKED', 'ACCOUNT_DELETED', 'ROOM_NOT_FOUND', 'ROOM_ACCESS_DENIED',
     ]);
     const joinHighlights = new Map<string, ReturnType<typeof setTimeout>>();
+    const pendingMediaEvents: Array<
+      | { type: 'signal'; event: SignalEvent; message: unknown }
+      | { type: 'media-state'; fromUserId?: string; payload?: { microphone?: boolean; camera?: boolean } }
+      | { type: 'screen-state'; fromUserId?: string; payload?: { sharing?: boolean } }
+    > = [];
     function clearJoinHighlights() {
       for (const timer of joinHighlights.values()) clearTimeout(timer);
       joinHighlights.clear();
@@ -284,6 +289,7 @@ function RoomView({ roomId }: { roomId: string }) {
       clearTimeout(participantProfilesRetry);
       participantProfilesRetry = undefined;
       iceServers = undefined;
+      pendingMediaEvents.length = 0;
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
       setLocalTracks({});
@@ -316,6 +322,27 @@ function RoomView({ roomId }: { roomId: string }) {
       setCanRetry(!authorizationFailed);
       setRealtime('error');
       setNotice(message);
+    }
+
+    function drainPendingMediaEvents() {
+      const media = roomMediaRef.current;
+      if (!joined || !media || !iceServers) return;
+      for (const event of pendingMediaEvents.splice(0)) {
+        if (event.type === 'signal') {
+          media.receive(event.event, event.message);
+        } else if (event.type === 'media-state') {
+          setParticipants(current => current.map(item => item.id === event.fromUserId ? {
+            ...item,
+            microphone: event.payload?.microphone ? 'on' : 'off',
+            camera: event.payload?.camera ? 'on' : 'off',
+          } : item));
+        } else if (event.fromUserId && event.fromUserId !== currentUserId && typeof event.payload?.sharing === 'boolean') {
+          const sharing = event.payload.sharing;
+          setParticipants(current => current.map(item => item.id === event.fromUserId
+            ? { ...item, sharing }
+            : item));
+        }
+      }
     }
 
     setRealtime('connecting');
@@ -409,6 +436,7 @@ function RoomView({ roomId }: { roomId: string }) {
           roomMediaRef.current = media;
           if (iceServers) media.setIceServers(iceServers);
           for (const uid of confirmedParticipants) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
+          drainPendingMediaEvents();
           socket.emit('media:state', { microphone: false, camera: false });
           refreshParticipantProfiles();
         }
@@ -440,11 +468,17 @@ function RoomView({ roomId }: { roomId: string }) {
           if (!valid() || (!joining && !joined) || !Array.isArray(message?.iceServers)) return;
           iceServers = message.iceServers;
           roomMediaRef.current?.setIceServers(iceServers);
+          drainPendingMediaEvents();
         });
         const signalEvents: SignalEvent[] = ['webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate'];
         for (const event of signalEvents) {
           socket.on(event, (message: unknown) => {
-            if (valid() && joined) roomMediaRef.current?.receive(event, message);
+            if (!valid()) return;
+            if (!joined || !roomMediaRef.current || !iceServers) {
+              if ((joining || joined) && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'signal', event, message });
+              return;
+            }
+            roomMediaRef.current.receive(event, message);
           });
         }
         socket.on('room:joined', ({ roomId: joinedId, participants: ids = [], participantNames = {}, participantAvatars = {} }: { roomId: string; participants?: string[]; participantNames?: Record<string, string | null>; participantAvatars?: Record<string, string | null> }) => {
@@ -608,10 +642,20 @@ function RoomView({ roomId }: { roomId: string }) {
           });
         });
         socket.on('media:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { microphone?: boolean; camera?: boolean } }) => {
-          if (valid() && joined) setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off' } : item));
+          if (!valid()) return;
+          if (!joined) {
+            if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'media-state', fromUserId, payload });
+            return;
+          }
+          setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off' } : item));
         });
         socket.on('screen:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { sharing?: boolean } }) => {
-          if (!valid() || !joined || !fromUserId || fromUserId === currentUserId || typeof payload?.sharing !== 'boolean') return;
+          if (!valid()) return;
+          if (!joined) {
+            if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'screen-state', fromUserId, payload });
+            return;
+          }
+          if (!fromUserId || fromUserId === currentUserId || typeof payload?.sharing !== 'boolean') return;
           setParticipants(current => current.map(item =>
             item.id === fromUserId ? { ...item, sharing: payload.sharing } : item
           ));
