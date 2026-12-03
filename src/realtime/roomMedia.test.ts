@@ -95,6 +95,74 @@ function fakeConnection() {
 describe('señalización de sala', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it('transmite y recibe cámaras de varios participantes en paralelo', async () => {
+    const connections: Array<{
+      getTransceivers: () => Array<{ direction: string; sender: { replaceTrack: ReturnType<typeof vi.fn> }; receiver: { track: { kind: string } } }>;
+      ontrack?: (event: { transceiver: unknown; track: MediaStreamTrack }) => void;
+    }> = [];
+    const createConnection = () => {
+      const transceivers: Array<{ direction: string; sender: { replaceTrack: ReturnType<typeof vi.fn> }; receiver: { track: { kind: string } } }> = [];
+      const connection = {
+        localDescription: null as RTCSessionDescriptionInit | null,
+        remoteDescription: null as RTCSessionDescriptionInit | null,
+        ontrack: undefined as ((event: { transceiver: unknown; track: MediaStreamTrack }) => void) | undefined,
+        onicecandidate: undefined as ((event: { candidate: null }) => void) | undefined,
+        onconnectionstatechange: undefined as (() => void) | undefined,
+        oniceconnectionstatechange: undefined as (() => void) | undefined,
+        connectionState: 'new',
+        iceConnectionState: 'new',
+        signalingState: 'stable',
+        getStats: vi.fn().mockResolvedValue(new Map()),
+        getTransceivers: () => transceivers,
+        addTransceiver: vi.fn((kind: string) => {
+          const transceiver = {
+            direction: 'sendrecv',
+            sender: { replaceTrack: vi.fn().mockResolvedValue(undefined) },
+            receiver: { track: { kind: kind === 'audio' ? 'audio' : 'video' } },
+          };
+          transceivers.push(transceiver);
+          return transceiver;
+        }),
+        createOffer: vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer' }),
+        setLocalDescription: vi.fn(async (description: RTCSessionDescriptionInit) => { connection.localDescription = description; }),
+        setRemoteDescription: vi.fn(async (description: RTCSessionDescriptionInit) => { connection.remoteDescription = description; }),
+        close: vi.fn(),
+      };
+      connections.push(connection);
+      return connection;
+    };
+    vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return createConnection(); }));
+    const send = vi.fn();
+    const onRemote = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote, onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
+    media.addParticipant('bob');
+    media.addParticipant('carol');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.objectContaining({ toUserId: 'carol' })));
+
+    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', stop: vi.fn() }) as unknown as MediaStreamTrack;
+    const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+    });
+    await media.toggle('camera');
+    await vi.waitFor(() => {
+      for (const connection of connections) {
+        expect(connection.getTransceivers()[1].sender.replaceTrack).toHaveBeenLastCalledWith(track);
+      }
+    });
+
+    const bobCamera = { kind: 'video' } as MediaStreamTrack;
+    const carolCamera = { kind: 'video' } as MediaStreamTrack;
+    connections[0].ontrack?.({ transceiver: connections[0].getTransceivers()[1], track: bobCamera });
+    connections[1].ontrack?.({ transceiver: connections[1].getTransceivers()[1], track: carolCamera });
+    expect(onRemote).toHaveBeenCalledWith('bob', { camera: bobCamera });
+    expect(onRemote).toHaveBeenCalledWith('carol', { camera: carolCamera });
+    media.close();
+  });
+
   it('negocia como iniciador, descarta señales de terceros y aplica ICE en orden', async () => {
     const connection = fakeConnection();
     const send = vi.fn();
