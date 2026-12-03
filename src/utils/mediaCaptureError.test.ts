@@ -12,4 +12,18 @@ describe('mediaCaptureErrorMessage', () => {
   it('no muestra un error cuando la captura se cancela', () => {
     expect(mediaCaptureErrorMessage('screen', new DOMException('', 'AbortError'))).toBe('');
   });
+
+  it('explica cuando no hay dispositivo de captura disponible', () => {
+    expect(mediaCaptureErrorMessage('camera', new DOMException('', 'NotFoundError')))
+      .toMatch(/No encontramos un dispositivo para la cámara/);
+    expect(mediaCaptureErrorMessage('screen', new DOMException('', 'NotFoundError')))
+      .toMatch(/pantalla o ventana disponible/);
+  });
+
+  it('explica cuando el navegador no admite el tipo de captura', () => {
+    expect(mediaCaptureErrorMessage('camera', new DOMException('', 'NotSupportedError')))
+      .toMatch(/no permite acceder a la cámara/);
+    expect(mediaCaptureErrorMessage('screen', new DOMException('', 'NotSupportedError')))
+      .toMatch(/no permite compartir la pantalla/);
+  });
 });
