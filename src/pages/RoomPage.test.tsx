@@ -31,7 +31,16 @@ function acknowledgeJoin() {
   ack?.({ ok: true });
 }
 
-beforeEach(() => { vi.clearAllMocks(); mocks.listRoomParticipants.mockResolvedValue([]); mocks.user.id = 'u1'; mocks.socket.connected = true; mocks.socket.active = true; });
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.listRoomParticipants.mockResolvedValue([]);
+  mocks.user.id = 'u1';
+  mocks.socket.connected = true;
+  mocks.socket.active = true;
+  mocks.socket.emit.mockImplementation((event: string, _payload: unknown, ack?: (response: { ok: boolean }) => void) => {
+    if (['media:state', 'screen:state', 'webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate'].includes(event)) ack?.({ ok: true });
+  });
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
@@ -125,6 +134,8 @@ describe('RoomPage', () => {
     const connections: Array<{
       remoteDescription: RTCSessionDescriptionInit | null;
       candidates: RTCIceCandidateInit[];
+      ontrack?: (event: unknown) => void;
+      getTransceivers: () => unknown[];
     }> = [];
     class FakeRTCPeerConnection {
       localDescription: RTCSessionDescriptionInit | null = null;
@@ -196,6 +207,10 @@ describe('RoomPage', () => {
     const participant = screen.getByRole('article', { name: 'Miniatura de Luis Gómez' });
     expect(participant.querySelector('img[src$="mic-off.svg"]')).toBeInTheDocument();
     expect(participant.querySelector('img[src$="camera-off.svg"]')).toBeInTheDocument();
+    vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
+    const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false });
+    act(() => connections[0].ontrack?.({ transceiver: connections[0].getTransceivers()[1], track: camera }));
+    expect(screen.getByLabelText('Cámara de Luis Gómez')).toBeInTheDocument();
   });
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
@@ -299,17 +314,17 @@ describe('RoomPage', () => {
     expect(screen.getByText('EN VIVO')).toBeVisible();
     expect(screen.getByText('2 participantes')).toBeVisible();
     expect(screen.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').parentElement).toHaveAttribute('aria-live', 'polite');
-    expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false });
+    expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false }, expect.any(Function));
     const microphone = Object.assign(new EventTarget(), { kind: 'audio', stop: vi.fn(), readyState: 'live' });
     const getUserMedia = vi.fn().mockResolvedValue({ getAudioTracks: () => [microphone], getTracks: () => [microphone] });
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
-      await waitFor(() => expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: false }));
+      await waitFor(() => expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: false }, expect.any(Function)));
       expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: false });
       fireEvent.click(screen.getByRole('button', { name: 'Micrófono activo' }));
       expect(microphone.stop).toHaveBeenCalledOnce();
-      expect(mocks.socket.emit).toHaveBeenLastCalledWith('media:state', { microphone: false, camera: false });
+      await waitFor(() => expect(mocks.socket.emit).toHaveBeenLastCalledWith('media:state', { microphone: false, camera: false }, expect.any(Function)));
     } finally {
       Reflect.deleteProperty(navigator, 'mediaDevices');
     }

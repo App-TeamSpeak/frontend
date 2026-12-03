@@ -222,6 +222,12 @@ export class RoomMedia {
       const kind = mediaKinds[connection.getTransceivers().indexOf(transceiver)];
       if (!kind) return;
       peer.remote[kind] = track;
+      const updateTrack = () => {
+        if (this.isCurrent(id, peer) && peer.remote[kind] === track) this.options.onRemote(id, { ...peer.remote });
+      };
+      track.addEventListener?.('mute', updateTrack);
+      track.addEventListener?.('unmute', updateTrack);
+      track.addEventListener?.('ended', updateTrack, { once: true });
       this.options.onDiagnostic?.({
         event: 'track',
         connectionState: connection.connectionState,
@@ -230,7 +236,7 @@ export class RoomMedia {
         mediaKind: kind,
         trackKind: track.kind,
       });
-      this.options.onRemote(id, { ...peer.remote });
+      updateTrack();
     };
     connection.onconnectionstatechange = () => {
       if (!this.isCurrent(id, peer)) return;

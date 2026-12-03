@@ -322,6 +322,23 @@ describe('señalización de sala', () => {
     media.close();
   });
 
+  it('notifica cuando una pista remota comienza a transmitir después de ontrack', async () => {
+    const connection = fakeConnection();
+    const onRemote = vi.fn();
+    const media = new RoomMedia({ send: vi.fn(), onRemote, onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connection.getTransceivers()).toHaveLength(3));
+    const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: true });
+    connection.ontrack?.({ transceiver: connection.getTransceivers()[1], track: camera });
+    expect(onRemote).toHaveBeenCalledTimes(1);
+    camera.muted = false;
+    camera.dispatchEvent(new Event('unmute'));
+    expect(onRemote).toHaveBeenCalledTimes(2);
+    expect(onRemote).toHaveBeenLastCalledWith('bob', { camera });
+    media.close();
+  });
+
   it('responde a una oferta con las pistas locales permitidas y publica cuando termina la captura', async () => {
     const connection = fakeConnection();
     connection.addTransceiver('audio');
