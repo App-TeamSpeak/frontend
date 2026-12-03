@@ -11,13 +11,18 @@ import { RoomAvDialog, type RoomAvDialogKind } from '../components/RoomAvDialog'
 import { roomContentClass, roomMediaToolbarClass, roomStageClass } from '../components/roomLayout';
 import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
-import { RoomMedia, type MediaKind, type MediaTracks, type SignalEvent } from '../realtime/roomMedia';
+import { RoomMedia, type MediaKind, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../realtime/roomMedia';
 import { RoomPresentation, type Participant } from '../components/RoomPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
 import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
 function errorIsPermission(error: unknown) {
   return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError');
+}
+function mediaErrorName(error: unknown) {
+  return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
+    ? error.name
+    : error instanceof Error ? error.name : typeof error;
 }
 
 type PendingScrollAction =
@@ -395,6 +400,10 @@ function RoomView({ roomId }: { roomId: string }) {
               else next[id] = connection;
               return next;
             }),
+            onDiagnostic: (diagnostic: PeerDiagnostic) => {
+              if (diagnostic.event === 'error') console.warn('[WebRTC] Fallo de negociación', diagnostic);
+              else console.info('[WebRTC] Diagnóstico de medios', diagnostic);
+            },
             onConnectionError: () => setMediaNotice('No se pudo establecer la conexión de medios con un participante.'),
           });
           roomMediaRef.current = media;
@@ -720,6 +729,7 @@ function RoomView({ roomId }: { roomId: string }) {
       if (kind !== 'screen' && roomMediaRef.current === media) setAvChoice('media');
     } catch (permissionsError) {
       if (roomMediaRef.current !== media) return;
+      console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: kind, errorName: mediaErrorName(permissionsError) });
       if (kind !== 'screen' && errorIsPermission(permissionsError)) {
         setBlockedDevices(current => current.includes(kind) ? current : [...current, kind]);
         setAvDialog('guide');

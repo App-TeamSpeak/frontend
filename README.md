@@ -156,6 +156,15 @@ Cada cliente procesa solo señales dirigidas a su UID y procedentes de un
 participante presente. El UID menor inicia la negociación, con transceptores
 para micrófono, cámara y pantalla en ese orden.
 
+Para investigar una llamada con medios bloqueados, filtra la consola de Chrome
+por `[WebRTC]`. Los registros indican el estado de conexión/ICE, tipos de
+candidatos disponibles, la operación fallida, el tipo de par ICE seleccionado,
+los fallos de captura y las pistas recibidas; no incluyen UID, dirección IP,
+SDP ni credenciales. Un par seleccionado con tipo `relay` confirma que el
+navegador está usando TURN. `chrome://webrtc-internals`
+permite revisar más detalles de la sesión, pero sus exportaciones pueden incluir
+datos de red; revísalas antes de compartirlas.
+
 Para comprobar medios reales, abre la misma sala con dos cuentas verificadas
 y concede permisos en cada dispositivo. Usa HTTPS si accedes desde otro
 dispositivo. La captura de pantalla depende del soporte de `getDisplayMedia`
