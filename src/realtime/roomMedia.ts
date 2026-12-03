@@ -296,8 +296,8 @@ export class RoomMedia {
         ?? pairs.find(item => 'selected' in item && item.selected)
         ?? pairs.find(item => 'nominated' in item && item.nominated && item.state === 'succeeded');
       const candidates = new Map(entries.filter(item => item.type === 'local-candidate' || item.type === 'remote-candidate').map(item => [item.id, item]));
-      const localTypes = [...new Set(entries.filter(item => item.type === 'local-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort();
-      const remoteTypes = [...new Set(entries.filter(item => item.type === 'remote-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort();
+      const localTypes = [...new Set(entries.filter(item => item.type === 'local-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort((a, b) => a.localeCompare(b));
+      const remoteTypes = [...new Set(entries.filter(item => item.type === 'remote-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort((a, b) => a.localeCompare(b));
       const localCandidate = pair && 'localCandidateId' in pair ? candidates.get(pair.localCandidateId) : undefined;
       const remoteCandidate = pair && 'remoteCandidateId' in pair ? candidates.get(pair.remoteCandidateId) : undefined;
       const localType = localCandidate && 'candidateType' in localCandidate ? localCandidate.candidateType : undefined;

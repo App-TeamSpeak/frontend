@@ -195,6 +195,46 @@ describe('señalización de sala', () => {
     media.close();
   });
 
+  it('usa el par ICE nominado cuando el transporte no informa uno seleccionado', async () => {
+    const connection = fakeConnection();
+    const diagnostics = vi.fn();
+    connection.getStats = vi.fn().mockResolvedValue(new Map([
+      ['local-host', { id: 'local-host', type: 'local-candidate', candidateType: 'host', protocol: 'udp' }],
+      ['local-relay', { id: 'local-relay', type: 'local-candidate', candidateType: 'relay' }],
+      ['remote-srflx', { id: 'remote-srflx', type: 'remote-candidate', candidateType: 'srflx' }],
+      ['pair-1', { id: 'pair-1', type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local-host', remoteCandidateId: 'remote-srflx' }],
+    ]));
+    const media = new RoomMedia({ send: vi.fn(), onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics, userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connection.oniceconnectionstatechange).toBeTypeOf('function'));
+    connection.oniceconnectionstatechange?.();
+
+    await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'ice-stats',
+      localCandidateTypes: ['host', 'relay'],
+      remoteCandidateTypes: ['srflx'],
+      selectedPair: { localType: 'host', remoteType: 'srflx', protocol: 'udp' },
+    })));
+    media.close();
+  });
+
+  it('ignora fallos al recopilar estadísticas ICE', async () => {
+    const connection = fakeConnection();
+    const diagnostics = vi.fn();
+    connection.getStats = vi.fn().mockRejectedValue(new Error('stats unavailable'));
+    const media = new RoomMedia({ send: vi.fn(), onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics, userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connection.onconnectionstatechange).toBeTypeOf('function'));
+    connection.onconnectionstatechange?.();
+    await vi.waitFor(() => expect(connection.getStats).toHaveBeenCalled());
+    await Promise.resolve();
+
+    expect(diagnostics).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'error' }));
+    media.close();
+  });
+
   it('asocia pistas remotas a micrófono, cámara y pantalla por transceptor', async () => {
     const connection = fakeConnection();
     const onRemote = vi.fn();
