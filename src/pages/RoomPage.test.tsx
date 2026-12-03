@@ -32,7 +32,7 @@ function acknowledgeJoin() {
 }
 
 beforeEach(() => { vi.clearAllMocks(); mocks.listRoomParticipants.mockResolvedValue([]); mocks.user.id = 'u1'; mocks.socket.connected = true; mocks.socket.active = true; });
-afterEach(cleanup);
+afterEach(() => { cleanup(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
   it('muestra gestión solo al anfitrión y sincroniza el nombre por realtime', async () => {
@@ -159,12 +159,37 @@ describe('RoomPage', () => {
     await waitFor(() => expect(mocks.listRoomParticipants).toHaveBeenCalledWith('room-1'));
     await waitFor(() => expect(screen.getByRole('article', { name: 'Miniatura de Laura Díaz' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/laura.png'));
     expect(screen.getByText('Vista previa de pantalla no disponible')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
     expect(screen.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
 
     act(() => listeners['room:participant-left']({ userId: 'u2' }));
     expect(screen.queryByRole('region', { name: 'Presentación de Laura Díaz' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
+  });
+
+  it('permite compartir pantalla aunque otro participante ya esté presentando', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue([]);
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2', 'u3'], participantNames: { u2: 'Laura Díaz', u3: 'Luis Gómez' } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+      listeners['screen:state']({ fromUserId: 'u3', payload: { sharing: true } });
+      listeners['media:state']({ fromUserId: 'u2', payload: { camera: true } });
+      listeners['media:state']({ fromUserId: 'u3', payload: { camera: true } });
+    });
+
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Cámara apagada' })).toBeEnabled();
+    expect(screen.getByRole('region', { name: 'Pantallas compartidas' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Presentación de Luis Gómez' })).toBeVisible();
+
   });
 
   it('muestra carga y permite volver al dashboard', () => {
