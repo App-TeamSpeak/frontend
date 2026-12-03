@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { ParticipantAvatar, ParticipantIndicators, participantBorder } from './RoomParticipantGrid';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
 
@@ -66,23 +66,25 @@ type RoomPresentationProps = {
   participants: Participant[];
   screenTrack?: MediaStreamTrack;
   panelOpen?: boolean;
+  showParticipants?: boolean;
 };
 
-export function RoomPresentation({ presenter, participants, screenTrack, panelOpen = false }: RoomPresentationProps) {
+export function RoomPresentation({ presenter, participants, screenTrack, panelOpen = false, showParticipants = true }: RoomPresentationProps) {
+  const titleId = useId();
   const presenterIndex = participants.findIndex(participant => participant.id === presenter.id);
   const thumbnails = presenterIndex < 4
     ? participants
     : [...participants.slice(0, 3), presenter, ...participants.slice(3).filter(participant => participant.id !== presenter.id)];
 
   return (
-    <div className="mt-4 grid min-w-0 items-stretch gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_262px] max-md:grid-cols-1">
-      <h3 id="room-presentation-title" className="col-start-1 row-start-1 mb-0 text-sm font-semibold max-md:hidden">
+    <div className={showParticipants ? 'mt-4 grid min-w-0 items-stretch gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_262px] max-md:grid-cols-1' : 'grid min-w-0 items-stretch gap-y-2'}>
+      <h3 id={titleId} className="col-start-1 row-start-1 mb-0 text-sm font-semibold max-md:hidden">
           {presenter.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${presenter.name}`}
       </h3>
-      <h3 className={`col-start-2 row-start-1 mb-0 text-sm text-muted max-md:col-start-1 max-md:row-start-2 ${panelOpen ? 'max-md:hidden' : ''}`}>
+      {showParticipants && <h3 className={`col-start-2 row-start-1 mb-0 text-sm text-muted max-md:col-start-1 max-md:row-start-2 ${panelOpen ? 'max-md:hidden' : ''}`}>
         Participantes en sesión ({participants.length})
-      </h3>
-      <section className="col-start-1 row-start-2 min-w-0 max-md:row-start-1" aria-labelledby="room-presentation-title">
+      </h3>}
+      <section className="col-start-1 row-start-2 min-w-0 max-md:row-start-1" aria-labelledby={titleId}>
         <div className="relative grid aspect-video max-h-[calc(100dvh-340px)] min-h-36 place-items-center overflow-hidden rounded-xl border border-border bg-surface px-4 text-center max-md:aspect-[8/5] max-md:max-h-none">
           {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${presenter.name}`} className="absolute inset-0 size-full object-contain" /> : <div className="flex flex-col items-center gap-2">
             <img className="size-6" src="/assets/figma/share.svg" alt="" />
@@ -90,9 +92,9 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
           </div>}
         </div>
       </section>
-      <div className={`col-start-2 row-start-2 min-h-0 max-md:col-start-1 max-md:row-start-3 ${panelOpen ? 'max-md:hidden' : ''}`}>
+      {showParticipants && <div className={`col-start-2 row-start-2 min-h-0 max-md:col-start-1 max-md:row-start-3 ${panelOpen ? 'max-md:hidden' : ''}`}>
         <PictureInPictureStrip participants={thumbnails} />
-      </div>
+      </div>}
     </div>
   );
 }
