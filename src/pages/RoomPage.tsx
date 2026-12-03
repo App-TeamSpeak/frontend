@@ -12,6 +12,7 @@ import { roomContentClass, roomMediaToolbarClass, roomStageClass } from '../comp
 import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { RoomMedia, type MediaKind, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../realtime/roomMedia';
+import { MediaSignalQueue } from '../realtime/mediaSignalQueue';
 import { PictureInPictureStrip, RoomPresentation, type Participant } from '../components/RoomPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
@@ -256,6 +257,7 @@ function RoomView({ roomId }: { roomId: string }) {
     let terminalMessage = '';
     let authorizationFailed = false;
     let detachReconnect: (() => void) | undefined;
+    let mediaSignals: MediaSignalQueue | undefined;
     const authorizationCodes = new Set([
       'AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE',
       'PROFILE_INCONSISTENT', 'ACCOUNT_UNAVAILABLE', 'ACCOUNT_DELETION_PENDING',
@@ -277,6 +279,8 @@ function RoomView({ roomId }: { roomId: string }) {
     const valid = () => active && firebaseAuth.currentUser === identity;
 
     function resetJoin() {
+      mediaSignals?.close();
+      mediaSignals = undefined;
       clearTimeout(joinTimer);
       generation++;
       clearJoinHighlights();
@@ -394,12 +398,15 @@ function RoomView({ roomId }: { roomId: string }) {
           setNotice('');
           setParticipants([]);
           const local: MediaTracks = {};
-          const sendMediaState = () => socket.emit('media:state', {
+          mediaSignals = new MediaSignalQueue(socket, () => {
+            if (valid() && joined) setMediaNotice({ kind: 'connection', text: 'No se pudo enviar una señal de audio o video. Revisa la conexión e inténtalo de nuevo.' });
+          });
+          const sendMediaState = () => mediaSignals?.send('media:state', {
             microphone: Boolean(local.microphone), camera: Boolean(local.camera),
           });
           const media = new RoomMedia({
             userId: authenticatedId,
-            send: (event, payload) => socket.emit(event, payload),
+            send: (event, payload) => mediaSignals?.send(event, payload),
             onRemote: (id, tracks) => setRemoteTracks(current => {
               const next = { ...current };
               if (Object.keys(tracks).length) next[id] = tracks;
@@ -411,7 +418,7 @@ function RoomView({ roomId }: { roomId: string }) {
               setLocalTracks({ ...local });
               if (kind === 'screen') {
                 setSharing(Boolean(track));
-                socket.emit('screen:state', { sharing: Boolean(track) });
+                mediaSignals?.send('screen:state', { sharing: Boolean(track) });
               } else {
                 setMic(Boolean(local.microphone));
                 setCamera(Boolean(local.camera));
@@ -420,7 +427,7 @@ function RoomView({ roomId }: { roomId: string }) {
             },
             publishState: tracks => {
               if (tracks.microphone || tracks.camera) sendMediaState();
-              if (tracks.screen) socket.emit('screen:state', { sharing: true });
+              if (tracks.screen) mediaSignals?.send('screen:state', { sharing: true });
             },
             onConnectionState: (id, connection) => {
               setConnectionStates(current => {
@@ -447,7 +454,7 @@ function RoomView({ roomId }: { roomId: string }) {
           if (iceServers) media.setIceServers(iceServers);
           for (const uid of confirmedParticipants) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
           drainPendingMediaEvents();
-          socket.emit('media:state', { microphone: false, camera: false });
+          sendMediaState();
           refreshParticipantProfiles();
         }
 
@@ -538,6 +545,7 @@ function RoomView({ roomId }: { roomId: string }) {
         detachReconnect = () => socket.io.off('reconnect_failed', reconnectFailed);
         socket.on('error:message', ({ code }: { code?: string } = {}) => {
           if (!valid()) return;
+          if (code === 'AUTHORIZATION_BUSY' && joined && sendingCountRef.current === 0) return;
           if (authorizationCodes.has(code ?? '') || joining) {
             denyOrFail(code, 'No pudimos ingresar a la sala en tiempo real.');
           } else if (joined) {
@@ -683,6 +691,7 @@ function RoomView({ roomId }: { roomId: string }) {
       participantProfilesRequest++;
       clearTimeout(participantProfilesRetry);
       clearJoinHighlights();
+      mediaSignals?.close();
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
       clearTimeout(joinTimer);
@@ -849,16 +858,22 @@ function RoomView({ roomId }: { roomId: string }) {
       ? 'bg-avatar-blue text-link'
       : 'gap-1.5 bg-avatar-green text-success';
   const ownerBtnBase = "flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-[10px] border bg-subtle px-[14px] font-['Inter_Variable',sans-serif] text-xs leading-none font-semibold transition-[border-color,background-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:border-link-strong [@media(hover:hover)_and_(pointer:fine)]:hover:bg-border active:translate-y-px active:border-focus-ring active:bg-canvas motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)]";
+  const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
+  const liveTrack = (track?: MediaStreamTrack) => track?.readyState !== 'ended' && track?.muted !== true ? track : undefined;
   const visibleParticipants = participants.map(participant => participant.active
     ? { ...participant, microphone: mic ? 'on' as const : 'off' as const, camera: camera ? 'on' as const : 'off' as const, sharing, avatarUrl: user?.avatarUrl }
-    : participant
+    : {
+      ...participant,
+      microphone: liveTrack(tracksFor(participant)?.microphone) ? 'on' as const : participant.microphone,
+      camera: liveTrack(tracksFor(participant)?.camera) ? 'on' as const : participant.camera,
+      sharing: participant.sharing,
+    }
   );
-  const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
   const thumbnails = visibleParticipants.map(participant => ({
     ...participant,
     speaking: speakingParticipants.has(participant.id ?? ''),
     reconnecting: participant.camera === 'on' && ['disconnected', 'failed'].includes(connectionStates[participant.id ?? '']),
-    cameraTrack: participant.camera === 'on' ? tracksFor(participant)?.camera : undefined,
+    cameraTrack: participant.active ? (camera ? tracksFor(participant)?.camera : undefined) : liveTrack(tracksFor(participant)?.camera),
   }));
   const presenters = visibleParticipants.filter(participant => participant.sharing);
   const presenter = presenters[0];
@@ -895,19 +910,19 @@ function RoomView({ roomId }: { roomId: string }) {
             key={activePresenter.id ?? activePresenter.name}
             presenter={activePresenter}
             participants={[]}
-            screenTrack={tracksFor(activePresenter)?.screen}
+            screenTrack={activePresenter.active ? tracksFor(activePresenter)?.screen : liveTrack(tracksFor(activePresenter)?.screen)}
             panelOpen={showChat}
             showParticipants={false}
           />)}
           <PictureInPictureStrip participants={thumbnails} />
         </div>
       ) : presenter ? (
-        <RoomPresentation presenter={presenter} participants={thumbnails} screenTrack={tracksFor(presenter)?.screen} panelOpen={showChat} />
+        <RoomPresentation presenter={presenter} participants={thumbnails} screenTrack={presenter.active ? tracksFor(presenter)?.screen : liveTrack(tracksFor(presenter)?.screen)} panelOpen={showChat} />
       ) : (
         <RoomParticipantGrid key={roomId} participants={thumbnails} panelOpen={showChat} />
       )}
-      {participants.filter(participant => !participant.active && participant.microphone === 'on').map(participant => {
-        const track = tracksFor(participant)?.microphone;
+      {participants.filter(participant => !participant.active).map(participant => {
+        const track = liveTrack(tracksFor(participant)?.microphone);
         return track && <RoomMediaPlayer key={participant.id} track={track} label={`Audio de ${participant.name}`} />;
       })}
       {connected && blockedDevices.length > 0 && <div className="mx-auto my-2 flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-2 text-xs text-muted">
