@@ -70,7 +70,11 @@ function fakeConnection() {
     ontrack: undefined as ((event: unknown) => void) | undefined,
     onicecandidate: undefined as ((event: unknown) => void) | undefined,
     onconnectionstatechange: undefined as (() => void) | undefined,
+    oniceconnectionstatechange: undefined as (() => void) | undefined,
     connectionState: 'new',
+    iceConnectionState: 'new',
+    signalingState: 'stable',
+    getStats: vi.fn().mockResolvedValue(new Map()),
     getTransceivers: () => transceivers,
     addTransceiver: vi.fn((kind: string) => {
       const item = transceiver(kind);
@@ -147,6 +151,66 @@ describe('señalización de sala', () => {
     expect(media.retryConnections()).toBe(1);
     await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
     expect(send.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(2);
+    media.close();
+  });
+
+  it('registra tipos de candidatos y el par ICE seleccionado sin exponer direcciones', async () => {
+    const connection = fakeConnection();
+    const diagnostics = vi.fn();
+    const candidates = new Map([
+      ['local-1', { id: 'local-1', type: 'local-candidate', candidateType: 'relay', address: '203.0.113.10' }],
+      ['remote-1', { id: 'remote-1', type: 'remote-candidate', candidateType: 'srflx', address: '198.51.100.20' }],
+      ['pair-1', { id: 'pair-1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'local-1', remoteCandidateId: 'remote-1' }],
+      ['transport-1', { id: 'transport-1', type: 'transport', selectedCandidatePairId: 'pair-1' }],
+    ]);
+    connection.getStats = vi.fn().mockResolvedValue(candidates);
+    connection.connectionState = 'connected';
+    connection.iceConnectionState = 'connected';
+    const media = new RoomMedia({ send: vi.fn(), onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics, userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connection.onconnectionstatechange).toBeTypeOf('function'));
+    connection.onconnectionstatechange?.();
+
+    await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'ice-stats', localCandidateTypes: ['relay'], remoteCandidateTypes: ['srflx'],
+      selectedPair: { localType: 'relay', remoteType: 'srflx' },
+    })));
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('203.0.113.10');
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('198.51.100.20');
+    media.close();
+  });
+
+  it('identifica el tipo de error de una negociación fallida', async () => {
+    const connection = fakeConnection();
+    connection.setLocalDescription = vi.fn().mockRejectedValue(new DOMException('Falló la operación', 'OperationError'));
+    const diagnostics = vi.fn();
+    const onConnectionError = vi.fn();
+    const media = new RoomMedia({ send: vi.fn(), onRemote: vi.fn(), onConnectionError, onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics, userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+
+    await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({ event: 'error', operation: 'offer', errorName: 'OperationError' })));
+    expect(onConnectionError).toHaveBeenCalledOnce();
+    media.close();
+  });
+
+  it('asocia pistas remotas a micrófono, cámara y pantalla por transceptor', async () => {
+    const connection = fakeConnection();
+    const onRemote = vi.fn();
+    const diagnostics = vi.fn();
+    const media = new RoomMedia({ send: vi.fn(), onRemote, onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics, userId: 'alice' });
+    media.addParticipant('bob');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(connection.getTransceivers()).toHaveLength(3));
+    const [audio, camera, screen] = [{ kind: 'audio' }, { kind: 'video' }, { kind: 'video' }];
+
+    connection.ontrack?.({ transceiver: connection.getTransceivers()[0], track: audio });
+    connection.ontrack?.({ transceiver: connection.getTransceivers()[1], track: camera });
+    connection.ontrack?.({ transceiver: connection.getTransceivers()[2], track: screen });
+
+    expect(onRemote).toHaveBeenLastCalledWith('bob', { microphone: audio, camera, screen });
+    expect(diagnostics.mock.calls.filter(([item]) => item.event === 'track').map(([item]) => item.mediaKind)).toEqual(['microphone', 'camera', 'screen']);
     media.close();
   });
 

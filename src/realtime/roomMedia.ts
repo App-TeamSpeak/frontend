@@ -3,6 +3,26 @@ export type MediaKind = typeof mediaKinds[number];
 export type MediaTracks = Partial<Record<MediaKind, MediaStreamTrack>>;
 export type SignalEvent = 'webrtc:offer' | 'webrtc:answer' | 'webrtc:ice-candidate';
 
+export type PeerDiagnostic = {
+  event: 'state' | 'ice-stats' | 'track' | 'error';
+  connectionState: RTCPeerConnectionState;
+  iceConnectionState: RTCIceConnectionState;
+  signalingState: RTCSignalingState;
+  mediaKind?: MediaKind;
+  trackKind?: string;
+  localCandidateTypes?: string[];
+  remoteCandidateTypes?: string[];
+  selectedPair?: { localType: string; remoteType: string; protocol?: string };
+  operation?: 'offer' | 'answer' | 'ice-candidate' | 'ice-restart' | 'replace-track';
+  errorName?: string;
+};
+
+function errorName(error: unknown) {
+  return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
+    ? error.name
+    : error instanceof Error ? error.name : typeof error;
+}
+
 type SignalPayload = {
   toUserId: string;
   description?: RTCSessionDescriptionInit;
@@ -25,6 +45,7 @@ type Options = {
   onLocal: (kind: MediaKind, track?: MediaStreamTrack) => void;
   onConnectionError: () => void;
   onConnectionState?: (id: string, state: RTCPeerConnectionState) => void;
+  onDiagnostic?: (diagnostic: PeerDiagnostic) => void;
   publishState: (tracks: MediaTracks) => void;
 };
 
@@ -77,7 +98,7 @@ export class RoomMedia {
       this.enqueue(id, peer, async () => {
         await peer.connection.setLocalDescription(await peer.connection.createOffer({ iceRestart: true }));
         this.sendDescription('webrtc:offer', id, peer);
-      });
+      }, 'ice-restart');
     }
     return retried;
   }
@@ -147,7 +168,7 @@ export class RoomMedia {
         await connection.setLocalDescription(await connection.createAnswer());
         this.sendDescription('webrtc:answer', fromUserId, peer);
       }
-    });
+    }, event === 'webrtc:ice-candidate' ? 'ice-candidate' : event === 'webrtc:offer' ? 'offer' : 'answer');
   }
 
   close() {
@@ -166,7 +187,7 @@ export class RoomMedia {
     for (const [id, peer] of this.peers) {
       this.enqueue(id, peer, async () => {
         await peer.transceivers[index]?.sender.replaceTrack(this.local[kind] ?? null);
-      });
+      }, 'replace-track');
     }
   }
 
@@ -181,7 +202,7 @@ export class RoomMedia {
       }
       await peer.connection.setLocalDescription(await peer.connection.createOffer());
       this.sendDescription('webrtc:offer', id, peer);
-    });
+    }, 'offer');
   }
 
   private getPeer(id: string) {
@@ -193,6 +214,7 @@ export class RoomMedia {
     connection.onicecandidate = ({ candidate }) => {
       if (candidate && this.isCurrent(id, peer)) {
         this.options.send('webrtc:ice-candidate', { toUserId: id, candidate: candidate.toJSON() });
+        void this.reportIceStats(peer);
       }
     };
     connection.ontrack = ({ transceiver, track }) => {
@@ -200,12 +222,22 @@ export class RoomMedia {
       const kind = mediaKinds[connection.getTransceivers().indexOf(transceiver)];
       if (!kind) return;
       peer.remote[kind] = track;
+      this.options.onDiagnostic?.({
+        event: 'track',
+        connectionState: connection.connectionState,
+        iceConnectionState: connection.iceConnectionState,
+        signalingState: connection.signalingState,
+        mediaKind: kind,
+        trackKind: track.kind,
+      });
       this.options.onRemote(id, { ...peer.remote });
     };
     connection.onconnectionstatechange = () => {
       if (!this.isCurrent(id, peer)) return;
       const state = connection.connectionState;
       this.options.onConnectionState?.(id, state);
+      this.reportState(peer);
+      void this.reportIceStats(peer);
       if (state === 'connected') peer.restarts = 0;
       if (state !== 'failed') return;
       if (this.options.userId >= id || peer.restarts >= 1) {
@@ -216,17 +248,78 @@ export class RoomMedia {
       this.enqueue(id, peer, async () => {
         await connection.setLocalDescription(await connection.createOffer({ iceRestart: true }));
         this.sendDescription('webrtc:offer', id, peer);
-      });
+      }, 'ice-restart');
+    };
+    connection.oniceconnectionstatechange = () => {
+      if (!this.isCurrent(id, peer)) return;
+      this.reportState(peer);
+      void this.reportIceStats(peer);
     };
     return peer;
   }
 
-  private enqueue(id: string, peer: Peer, operation: () => Promise<void>) {
+  private enqueue(id: string, peer: Peer, operation: () => Promise<void>, operationName: PeerDiagnostic['operation'] = 'offer') {
     peer.pending = peer.pending.then(async () => {
       if (this.isCurrent(id, peer)) await operation();
-    }).catch(() => {
-      if (this.isCurrent(id, peer)) this.options.onConnectionError();
+    }).catch(error => {
+      if (!this.isCurrent(id, peer)) return;
+      this.options.onDiagnostic?.({
+        event: 'error',
+        connectionState: peer.connection.connectionState,
+        iceConnectionState: peer.connection.iceConnectionState,
+        signalingState: peer.connection.signalingState,
+        operation: operationName,
+        errorName: errorName(error),
+      });
+      this.options.onConnectionError();
     });
+  }
+
+  private reportState(peer: Peer) {
+    this.options.onDiagnostic?.({
+      event: 'state',
+      connectionState: peer.connection.connectionState,
+      iceConnectionState: peer.connection.iceConnectionState,
+      signalingState: peer.connection.signalingState,
+    });
+  }
+
+  private async reportIceStats(peer: Peer) {
+    if (!this.options.onDiagnostic || typeof peer.connection.getStats !== 'function') return;
+    try {
+      const stats = await peer.connection.getStats();
+      const entries = [...stats.values()];
+      const transports = entries.filter(item => item.type === 'transport');
+      const pairs = entries.filter(item => item.type === 'candidate-pair');
+      const selectedPairId = transports.find(item => 'selectedCandidatePairId' in item)?.selectedCandidatePairId;
+      const pair = pairs.find(item => item.id === selectedPairId)
+        ?? pairs.find(item => 'selected' in item && item.selected)
+        ?? pairs.find(item => 'nominated' in item && item.nominated && item.state === 'succeeded');
+      const candidates = new Map(entries.filter(item => item.type === 'local-candidate' || item.type === 'remote-candidate').map(item => [item.id, item]));
+      const localTypes = [...new Set(entries.filter(item => item.type === 'local-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort();
+      const remoteTypes = [...new Set(entries.filter(item => item.type === 'remote-candidate').map(item => 'candidateType' in item ? item.candidateType : undefined).filter((value): value is string => typeof value === 'string'))].sort();
+      const localCandidate = pair && 'localCandidateId' in pair ? candidates.get(pair.localCandidateId) : undefined;
+      const remoteCandidate = pair && 'remoteCandidateId' in pair ? candidates.get(pair.remoteCandidateId) : undefined;
+      const localType = localCandidate && 'candidateType' in localCandidate ? localCandidate.candidateType : undefined;
+      const remoteType = remoteCandidate && 'candidateType' in remoteCandidate ? remoteCandidate.candidateType : undefined;
+      this.options.onDiagnostic({
+        event: 'ice-stats',
+        connectionState: peer.connection.connectionState,
+        iceConnectionState: peer.connection.iceConnectionState,
+        signalingState: peer.connection.signalingState,
+        localCandidateTypes: localTypes,
+        remoteCandidateTypes: remoteTypes,
+        ...(typeof localType === 'string' && typeof remoteType === 'string' ? {
+          selectedPair: {
+            localType,
+            remoteType,
+            ...(localCandidate && 'protocol' in localCandidate && typeof localCandidate.protocol === 'string' ? { protocol: localCandidate.protocol } : {}),
+          },
+        } : {}),
+      });
+    } catch {
+      // Diagnostics must never interrupt negotiation or media delivery.
+    }
   }
 
   private isCurrent(id: string, peer: Peer) {
