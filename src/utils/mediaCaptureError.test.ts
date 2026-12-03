@@ -26,4 +26,9 @@ describe('mediaCaptureErrorMessage', () => {
     expect(mediaCaptureErrorMessage('screen', new DOMException('', 'NotSupportedError')))
       .toMatch(/no permite compartir la pantalla/);
   });
+
+  it('da una instrucción general si falla el micrófono por otra causa', () => {
+    expect(mediaCaptureErrorMessage('microphone', new Error('fallo desconocido')))
+      .toMatch(/No pudimos acceder al micrófono/);
+  });
 });
