@@ -86,7 +86,7 @@ async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, 
     json: { success: true, data: new URL(route.request().url()).pathname.endsWith('/messages') ? [] : room },
   }));
   await page.goto(`/salas/${room.id}`);
-  await expect(page.getByText('EN VIVO')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Participantes', exact: true })).toBeVisible();
 }
 
 test('la sala real renderiza y transmite medios entre participantes de dos sesiones', async ({ page: sender, context }) => {
@@ -153,7 +153,7 @@ test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos ot
   const guide = page.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' });
   await expect(guide).toBeVisible();
   await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
-  await expect(page.getByText('Solo chat · A/V sin permiso')).toBeVisible();
+  await expect(page.getByText('Solo chat · A/V sin permiso').filter({ visible: true }).first()).toBeVisible();
   await expect(page.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').locator('..')).toHaveAttribute('aria-live', 'polite');
   await expect(page.getByRole('textbox', { name: 'Mensaje para la sala' })).toBeVisible();
   await page.getByRole('button', { name: 'Cómo habilitar' }).click();
