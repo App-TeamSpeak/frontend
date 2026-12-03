@@ -43,7 +43,9 @@ export class MediaSignalQueue {
     this.running = true;
     try {
       while (!this.closed && this.pending.length) {
-        const item = this.pending[0];
+        // Keep the in-flight event out of the mutable queue: coalescing states or
+        // prioritizing a description must never remove the next unsent event.
+        const item = this.pending.shift()!;
         let delivered = false;
         for (let attempt = 0; attempt < 10 && !this.closed; attempt++) {
           let response: Ack;
@@ -58,7 +60,6 @@ export class MediaSignalQueue {
           await new Promise(resolve => setTimeout(resolve, Math.min(80 * 2 ** attempt, 640)));
         }
         if (this.closed) break;
-        this.pending.shift();
         if (!delivered) this.onFailure();
       }
     } finally {

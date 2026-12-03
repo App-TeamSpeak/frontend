@@ -8,7 +8,7 @@ function errorName(error: unknown) {
 
 export function mediaCaptureErrorMessage(kind: MediaKind, error: unknown) {
   const name = errorName(error);
-  if (name === 'AbortError') return '';
+  if (name === 'AbortError' && kind === 'screen') return '';
 
   const target = kind === 'screen' ? 'la pantalla' : kind === 'camera' ? 'la cámara' : 'el micrófono';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -20,6 +20,7 @@ export function mediaCaptureErrorMessage(kind: MediaKind, error: unknown) {
       : `No encontramos un dispositivo para ${target}.`;
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
+    if (kind === 'camera') return 'El navegador no pudo iniciar la cámara. Otra aplicación o navegador puede estar usando la misma cámara. Libérala o usa otra cámara o equipo y vuelve a intentarlo.';
     return `El navegador no pudo iniciar ${target}. Comprueba que otra aplicación no lo esté usando.`;
   }
   if (name === 'NotSupportedError') {
