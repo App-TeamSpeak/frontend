@@ -28,7 +28,11 @@ describe('mediaCaptureErrorMessage', () => {
   });
 
   it('da una instrucción general si falla el micrófono por otra causa', () => {
-    expect(mediaCaptureErrorMessage('microphone', new Error('fallo desconocido')))
+    expect(mediaCaptureErrorMessage('microphone', {}))
       .toMatch(/No pudimos acceder al micrófono/);
+    expect(mediaCaptureErrorMessage('camera', {}))
+      .toMatch(/No pudimos acceder a la cámara/);
+    expect(mediaCaptureErrorMessage('screen', {}))
+      .toMatch(/No pudimos iniciar la captura de pantalla/);
   });
 });
