@@ -19,11 +19,11 @@ describe('RoomMediaPlayer', () => {
     const player = screen.getByLabelText('Pantalla remota') as HTMLVideoElement;
 
     await waitFor(() => expect(play).toHaveBeenCalledOnce());
-    fireEvent(track, new Event('unmute'));
+    track.dispatchEvent(new Event('unmute'));
     expect(play).toHaveBeenCalledTimes(2);
     fireEvent(player, new Event('playing'));
     expect(player.controls).toBe(false);
-    fireEvent(track, new Event('ended'));
+    track.dispatchEvent(new Event('ended'));
     expect(pause).toHaveBeenCalled();
     unmount();
     expect(player.srcObject).toBeNull();
