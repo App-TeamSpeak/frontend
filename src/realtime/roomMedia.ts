@@ -5,6 +5,7 @@ export type SignalEvent = 'webrtc:offer' | 'webrtc:answer' | 'webrtc:ice-candida
 
 export type PeerDiagnostic = {
   event: 'state' | 'ice-stats' | 'track' | 'error';
+  peerId?: string;
   connectionState: RTCPeerConnectionState;
   iceConnectionState: RTCIceConnectionState;
   signalingState: RTCSignalingState;
@@ -37,7 +38,11 @@ type Peer = {
   pending: Promise<void>;
   restarts: number;
   recoveryTimer?: ReturnType<typeof setTimeout>;
+  negotiationTimer?: ReturnType<typeof setTimeout>;
+  negotiationAttempts: number;
+  negotiationExhausted: boolean;
   recoveryScheduled: boolean;
+  retryableError: boolean;
   connectionErrorReported: boolean;
 };
 
@@ -60,6 +65,7 @@ export class RoomMedia {
   private readonly peers = new Map<string, Peer>();
   private readonly pendingCapture = new Set<MediaKind>();
   private readonly local: MediaTracks = {};
+  private readonly localEndedListeners = new Map<MediaKind, { track: MediaStreamTrack; listener: EventListener }>();
   private iceServers?: RTCIceServer[];
   private closed = false;
 
@@ -87,6 +93,7 @@ export class RoomMedia {
     if (!peer) return;
     this.peers.delete(id);
     if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
+    this.clearNegotiationTimer(peer);
     peer.connection.close();
     this.options.onConnectionState?.(id, 'closed');
     this.options.onRemote(id, {});
@@ -96,10 +103,52 @@ export class RoomMedia {
     this.options.publishState(this.local);
   }
 
+  takeLocalTracks() {
+    const tracks = { ...this.local };
+    for (const kind of mediaKinds) {
+      this.detachLocalEndedListener(kind);
+      this.local[kind] = undefined;
+    }
+    return tracks;
+  }
+
+  adoptLocalTracks(tracks: MediaTracks) {
+    if (this.closed) return;
+    for (const kind of mediaKinds) {
+      const track = tracks[kind];
+      if (track?.readyState === 'live') this.setLocal(kind, track);
+    }
+  }
+
   retryConnections() {
     let retried = 0;
     for (const [id, peer] of this.peers) {
-      if (!['disconnected', 'failed'].includes(peer.connection.connectionState)) continue;
+      if (!['disconnected', 'failed'].includes(peer.connection.connectionState)
+        && !['disconnected', 'failed'].includes(peer.connection.iceConnectionState)
+        && !peer.retryableError && !peer.negotiationExhausted) continue;
+      if (peer.negotiationExhausted) {
+        if (peer.recoveryScheduled || peer.recoveryTimer || peer.negotiationTimer) continue;
+        peer.negotiationExhausted = false;
+        peer.connectionErrorReported = false;
+        peer.restarts = 0;
+        peer.negotiationAttempts = 0;
+        this.options.onConnectionState?.(id, 'connecting');
+        retried++;
+        this.recoverConnection(id, peer, true);
+        continue;
+      }
+      if (peer.retryableError && peer.connection.connectionState === 'connected') {
+        retried++;
+        this.enqueue(id, peer, async () => {
+          for (const [index, kind] of mediaKinds.entries()) {
+            await peer.transceivers[index]?.sender.replaceTrack(this.local[kind] ?? null);
+          }
+          peer.retryableError = false;
+          peer.connectionErrorReported = false;
+          this.options.onConnectionState?.(id, peer.connection.connectionState);
+        }, 'replace-track');
+        continue;
+      }
       peer.restarts = 0;
       peer.recoveryScheduled = false;
       if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
@@ -132,9 +181,6 @@ export class RoomMedia {
       }
       if (this.closed) return;
       if (!track || track.readyState === 'ended') throw new Error('Media track unavailable');
-      track.addEventListener('ended', () => {
-        if (this.local[kind] === track) this.setLocal(kind);
-      }, { once: true });
       this.setLocal(kind, track);
     } finally {
       this.pendingCapture.delete(kind);
@@ -146,29 +192,55 @@ export class RoomMedia {
     const { fromUserId, payload } = message as { fromUserId?: string; payload?: SignalPayload };
     if (!fromUserId || !this.members.has(fromUserId) || payload?.toUserId !== this.options.userId) return;
     const initiator = this.options.userId < fromUserId;
-    if (event === 'webrtc:ice-restart-request' && (initiator || payload.description || payload.candidate)) return;
+    if (event === 'webrtc:ice-restart-request' && (!initiator || payload.description || payload.candidate)) return;
     if (event === 'webrtc:offer' && (initiator || payload.description?.type !== 'offer')) return;
     if (event === 'webrtc:answer' && (!initiator || payload.description?.type !== 'answer')) return;
 
     const peer = this.getPeer(fromUserId);
     if (event === 'webrtc:ice-restart-request') {
-      this.recoverConnection(fromUserId, peer);
+      if (peer.recoveryScheduled || peer.recoveryTimer || peer.negotiationTimer) return;
+      if (peer.negotiationExhausted) {
+        peer.negotiationExhausted = false;
+        peer.connectionErrorReported = false;
+        peer.restarts = 0;
+        peer.negotiationAttempts = 0;
+        this.options.onConnectionState?.(fromUserId, 'connecting');
+        this.recoverConnection(fromUserId, peer, true);
+      } else this.recoverConnection(fromUserId, peer);
       return;
     }
     this.enqueue(fromUserId, peer, async () => {
       const connection = peer.connection;
       if (event === 'webrtc:ice-candidate') {
         if (!payload.candidate) return;
-        if (connection.remoteDescription) await connection.addIceCandidate(payload.candidate);
+        if (connection.remoteDescription) {
+          try { await connection.addIceCandidate(payload.candidate); }
+          catch (error) {
+            this.options.onDiagnostic?.({ event: 'error', connectionState: connection.connectionState,
+              iceConnectionState: connection.iceConnectionState, signalingState: connection.signalingState,
+              operation: 'ice-candidate', errorName: errorName(error) });
+          }
+        }
         else if (peer.candidates.length < 256) peer.candidates.push(payload.candidate);
         return;
       }
       if (!payload.description) return;
-      if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
-      peer.recoveryTimer = undefined;
-      peer.recoveryScheduled = false;
+      if (event === 'webrtc:answer' && connection.signalingState !== 'have-local-offer') return;
+      if (event === 'webrtc:offer' && connection.remoteDescription?.sdp === payload.description.sdp
+        && connection.localDescription?.type === 'answer') {
+        this.sendDescription('webrtc:answer', fromUserId, peer);
+        return;
+      }
       await connection.setRemoteDescription(payload.description);
-      for (const candidate of peer.candidates.splice(0)) await connection.addIceCandidate(candidate);
+      const pendingCandidates = peer.candidates.splice(0);
+      for (const candidate of pendingCandidates) {
+        try { await connection.addIceCandidate(candidate); }
+        catch (error) {
+          this.options.onDiagnostic?.({ event: 'error', connectionState: connection.connectionState,
+            iceConnectionState: connection.iceConnectionState, signalingState: connection.signalingState,
+            operation: 'ice-candidate', errorName: errorName(error) });
+        }
+      }
       if (event === 'webrtc:offer') {
         peer.transceivers = connection.getTransceivers();
         for (const [index, kind] of mediaKinds.entries()) {
@@ -181,24 +253,44 @@ export class RoomMedia {
         }
         await connection.setLocalDescription(await connection.createAnswer());
         this.sendDescription('webrtc:answer', fromUserId, peer);
+        this.armConnectivityTimeout(fromUserId, peer);
+      } else if (event === 'webrtc:answer') {
+        this.clearNegotiationTimer(peer);
+        this.armConnectivityTimeout(fromUserId, peer);
       }
     }, event === 'webrtc:ice-candidate' ? 'ice-candidate' : event === 'webrtc:offer' ? 'offer' : 'answer');
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     for (const peer of this.peers.values()) {
       if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
+      this.clearNegotiationTimer(peer);
       peer.connection.close();
     }
     this.peers.clear();
     this.members.clear();
-    for (const kind of mediaKinds) this.local[kind]?.stop();
+    for (const kind of mediaKinds) {
+      this.detachLocalEndedListener(kind);
+      this.local[kind]?.stop();
+      this.local[kind] = undefined;
+    }
   }
 
   private setLocal(kind: MediaKind, track?: MediaStreamTrack) {
-    this.local[kind]?.stop();
+    const previous = this.local[kind];
+    if (previous === track) return;
+    this.detachLocalEndedListener(kind);
     this.local[kind] = track;
+    previous?.stop();
+    if (track) {
+      const listener: EventListener = () => {
+        if (!this.closed && this.local[kind] === track) this.setLocal(kind);
+      };
+      this.localEndedListeners.set(kind, { track, listener });
+      track.addEventListener('ended', listener, { once: true });
+    }
     this.options.onLocal(kind, track);
     const index = mediaKinds.indexOf(kind);
     for (const [id, peer] of this.peers) {
@@ -206,6 +298,13 @@ export class RoomMedia {
         await peer.transceivers[index]?.sender.replaceTrack(this.local[kind] ?? null);
       }, 'replace-track');
     }
+  }
+
+  private detachLocalEndedListener(kind: MediaKind) {
+    const entry = this.localEndedListeners.get(kind);
+    if (!entry) return;
+    entry.track.removeEventListener('ended', entry.listener);
+    this.localEndedListeners.delete(kind);
   }
 
   private startOffer(id: string) {
@@ -219,6 +318,7 @@ export class RoomMedia {
       }
       await peer.connection.setLocalDescription(await peer.connection.createOffer());
       this.sendDescription('webrtc:offer', id, peer);
+      this.armNegotiationTimeout(id, peer);
     }, 'offer');
   }
 
@@ -226,7 +326,7 @@ export class RoomMedia {
     const existing = this.peers.get(id);
     if (existing) return existing;
     const connection = new RTCPeerConnection({ iceServers: this.iceServers });
-    const peer: Peer = { connection, transceivers: [], candidates: [], remote: {}, pending: Promise.resolve(), restarts: 0, recoveryScheduled: false, connectionErrorReported: false };
+    const peer: Peer = { connection, transceivers: [], candidates: [], remote: {}, pending: Promise.resolve(), restarts: 0, negotiationAttempts: 0, negotiationExhausted: false, recoveryScheduled: false, retryableError: false, connectionErrorReported: false };
     this.peers.set(id, peer);
     connection.onicecandidate = ({ candidate }) => {
       if (candidate && this.isCurrent(id, peer)) {
@@ -263,10 +363,13 @@ export class RoomMedia {
       void this.reportIceStats(peer);
       if (state === 'connected') {
         peer.restarts = 0;
+        peer.negotiationExhausted = false;
         peer.connectionErrorReported = false;
         peer.recoveryScheduled = false;
         if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
         peer.recoveryTimer = undefined;
+        this.clearNegotiationTimer(peer);
+        peer.negotiationAttempts = 0;
       } else if (state === 'disconnected' || state === 'failed') this.scheduleRecovery(id, peer, state === 'failed' ? 0 : RoomMedia.disconnectGraceMs);
     };
     connection.oniceconnectionstatechange = () => {
@@ -275,10 +378,13 @@ export class RoomMedia {
       void this.reportIceStats(peer);
       if (connection.iceConnectionState === 'connected' || connection.iceConnectionState === 'completed') {
         peer.restarts = 0;
+        peer.negotiationExhausted = false;
         peer.connectionErrorReported = false;
         peer.recoveryScheduled = false;
         if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
         peer.recoveryTimer = undefined;
+        this.clearNegotiationTimer(peer);
+        peer.negotiationAttempts = 0;
       } else if (connection.iceConnectionState === 'disconnected' || connection.iceConnectionState === 'failed') {
         this.scheduleRecovery(id, peer, connection.iceConnectionState === 'failed' ? 0 : RoomMedia.disconnectGraceMs);
       }
@@ -288,7 +394,7 @@ export class RoomMedia {
 
   private scheduleRecovery(id: string, peer: Peer, delay: number) {
     if (peer.recoveryScheduled || peer.restarts >= RoomMedia.maxIceRestarts) {
-      if (!peer.recoveryScheduled && peer.restarts >= RoomMedia.maxIceRestarts) this.reportConnectionError(peer);
+      if (!peer.recoveryScheduled && peer.restarts >= RoomMedia.maxIceRestarts) this.markNegotiationExhausted(id, peer);
       return;
     }
     peer.recoveryScheduled = true;
@@ -301,10 +407,10 @@ export class RoomMedia {
     }, delay);
   }
 
-  private recoverConnection(id: string, peer: Peer) {
+  private recoverConnection(id: string, peer: Peer, freshOffer = false) {
     if (!this.isCurrent(id, peer) || peer.recoveryScheduled) return;
     if (peer.restarts >= RoomMedia.maxIceRestarts) {
-      this.reportConnectionError(peer);
+      this.markNegotiationExhausted(id, peer);
       return;
     }
     peer.recoveryScheduled = true;
@@ -318,31 +424,79 @@ export class RoomMedia {
     }
     this.enqueue(id, peer, async () => {
       const connection = peer.connection;
+      if (freshOffer && connection.signalingState === 'have-local-offer') {
+        await connection.setLocalDescription({ type: 'rollback' });
+        if (!this.isCurrent(id, peer)) return;
+      }
       if (connection.signalingState === 'have-local-offer' && connection.localDescription?.type === 'offer') {
         this.options.send('webrtc:offer', { toUserId: id, description: connection.localDescription });
         this.armRestartTimeout(id, peer);
       } else if (connection.signalingState === 'stable') {
-        await connection.setLocalDescription(await connection.createOffer({ iceRestart: true }));
+        const offer = await connection.createOffer({ iceRestart: true });
+        if (!this.isCurrent(id, peer)) return;
+        await connection.setLocalDescription(offer);
+        if (!this.isCurrent(id, peer)) return;
         this.sendDescription('webrtc:offer', id, peer);
         this.armRestartTimeout(id, peer);
       } else {
         peer.restarts = Math.max(0, peer.restarts - 1);
         peer.recoveryScheduled = false;
-        this.scheduleRecovery(id, peer, RoomMedia.disconnectGraceMs);
+        if (freshOffer) this.markNegotiationExhausted(id, peer);
+        else this.scheduleRecovery(id, peer, RoomMedia.disconnectGraceMs);
       }
     }, 'ice-restart');
   }
 
   private armRestartTimeout(id: string, peer: Peer) {
+    if (!this.isCurrent(id, peer)) return;
     if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
     peer.recoveryTimer = setTimeout(() => {
       peer.recoveryTimer = undefined;
       peer.recoveryScheduled = false;
       if (!this.isCurrent(id, peer)) return;
-      if (peer.restarts >= RoomMedia.maxIceRestarts) this.reportConnectionError(peer);
+      if (peer.restarts >= RoomMedia.maxIceRestarts) this.markNegotiationExhausted(id, peer);
       else if ((peer.connection.iceConnectionState !== 'connected' && peer.connection.iceConnectionState !== 'completed')
         || peer.connection.connectionState === 'disconnected' || peer.connection.connectionState === 'failed') this.recoverConnection(id, peer);
     }, RoomMedia.restartResponseTimeoutMs);
+  }
+
+  private armNegotiationTimeout(id: string, peer: Peer) {
+    if (!this.isCurrent(id, peer)) return;
+    this.clearNegotiationTimer(peer);
+    peer.negotiationTimer = setTimeout(() => {
+      peer.negotiationTimer = undefined;
+      if (!this.isCurrent(id, peer) || peer.connection.connectionState === 'connected') return;
+      if (peer.negotiationAttempts >= RoomMedia.maxIceRestarts) {
+        this.markNegotiationExhausted(id, peer);
+        return;
+      }
+      peer.negotiationAttempts++;
+      if (peer.connection.signalingState === 'have-local-offer' && peer.connection.localDescription?.type === 'offer') {
+        this.options.send('webrtc:offer', { toUserId: id, description: peer.connection.localDescription });
+        this.armNegotiationTimeout(id, peer);
+      } else if (peer.connection.iceConnectionState === 'checking' || peer.connection.iceConnectionState === 'new') {
+        this.recoverConnection(id, peer);
+      } else {
+        this.markNegotiationExhausted(id, peer);
+      }
+    }, RoomMedia.restartResponseTimeoutMs);
+  }
+
+  private armConnectivityTimeout(id: string, peer: Peer) {
+    if (!this.isCurrent(id, peer)) return;
+    if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
+    peer.recoveryTimer = undefined;
+    peer.recoveryScheduled = false;
+    this.clearNegotiationTimer(peer);
+    peer.negotiationTimer = setTimeout(() => {
+      peer.negotiationTimer = undefined;
+      if (this.isCurrent(id, peer) && peer.connection.connectionState !== 'connected') this.recoverConnection(id, peer);
+    }, RoomMedia.restartResponseTimeoutMs);
+  }
+
+  private clearNegotiationTimer(peer: Peer) {
+    if (peer.negotiationTimer) clearTimeout(peer.negotiationTimer);
+    peer.negotiationTimer = undefined;
   }
 
   private reportConnectionError(peer: Peer) {
@@ -351,20 +505,36 @@ export class RoomMedia {
     this.options.onConnectionError();
   }
 
+  private markNegotiationExhausted(id: string, peer: Peer) {
+    if (!this.isCurrent(id, peer) || peer.negotiationExhausted) return;
+    peer.negotiationExhausted = true;
+    peer.recoveryScheduled = false;
+    if (peer.recoveryTimer) clearTimeout(peer.recoveryTimer);
+    peer.recoveryTimer = undefined;
+    this.clearNegotiationTimer(peer);
+    // The transport can remain "new" even though its negotiation has failed.
+    this.options.onConnectionState?.(id, 'failed');
+    this.reportConnectionError(peer);
+  }
+
   private enqueue(id: string, peer: Peer, operation: () => Promise<void>, operationName: PeerDiagnostic['operation'] = 'offer') {
     peer.pending = peer.pending.then(async () => {
       if (this.isCurrent(id, peer)) await operation();
     }).catch(error => {
       if (!this.isCurrent(id, peer)) return;
+      peer.retryableError = true;
       this.options.onDiagnostic?.({
         event: 'error',
+        peerId: id,
         connectionState: peer.connection.connectionState,
         iceConnectionState: peer.connection.iceConnectionState,
         signalingState: peer.connection.signalingState,
         operation: operationName,
         errorName: errorName(error),
       });
-      this.reportConnectionError(peer);
+      if (operationName === 'ice-restart' && peer.connection.connectionState !== 'connected') {
+        this.markNegotiationExhausted(id, peer);
+      } else this.reportConnectionError(peer);
     });
   }
 

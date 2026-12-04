@@ -7,45 +7,51 @@ type Ack = { ok?: boolean; error?: { code?: string } };
 
 /** Serializes authorized media events so ICE bursts cannot exhaust the socket's authorization slots. */
 export class MediaSignalQueue {
-  private pending: PendingEvent[] = [];
-  private running = false;
+  private readonly pending = new Map<string, PendingEvent[]>();
+  private readonly running = new Set<string>();
   private closed = false;
 
   constructor(private readonly socket: Socket, private readonly onFailure: () => void) {}
 
   send(event: MediaEvent, payload: unknown) {
     if (this.closed) return;
+    const target = payload && typeof payload === 'object' && 'toUserId' in payload
+      && typeof payload.toUserId === 'string' ? payload.toUserId : undefined;
+    const lane = target ? `peer:${target}` : 'room-state';
+    const pending = this.pending.get(lane) ?? [];
     if (event === 'media:state' || event === 'screen:state') {
-      this.pending = this.pending.filter(item => item.event !== event);
+      this.pending.set(lane, pending.filter(item => item.event !== event));
     }
-    if (this.pending.length >= 256) {
+    const lanePending = this.pending.get(lane) ?? [];
+    if (lanePending.length >= 256) {
       this.onFailure();
       return;
     }
     const item = { event, payload };
     // State changes and descriptions must arrive before queued ICE candidates.
-    if (event === 'webrtc:ice-candidate') this.pending.push(item);
+    if (event === 'webrtc:ice-candidate') lanePending.push(item);
     else {
-      const firstCandidate = this.pending.findIndex(entry => entry.event === 'webrtc:ice-candidate');
-      if (firstCandidate === -1) this.pending.push(item);
-      else this.pending.splice(firstCandidate, 0, item);
+      const firstCandidate = lanePending.findIndex(entry => entry.event === 'webrtc:ice-candidate');
+      if (firstCandidate === -1) lanePending.push(item);
+      else lanePending.splice(firstCandidate, 0, item);
     }
-    void this.drain();
+    this.pending.set(lane, lanePending);
+    void this.drain(lane);
   }
 
   close() {
     this.closed = true;
-    this.pending = [];
+    this.pending.clear();
   }
 
-  private async drain() {
-    if (this.running) return;
-    this.running = true;
+  private async drain(lane: string) {
+    if (this.running.has(lane)) return;
+    this.running.add(lane);
     try {
-      while (!this.closed && this.pending.length) {
+      while (!this.closed && (this.pending.get(lane)?.length ?? 0) > 0) {
         // Keep the in-flight event out of the mutable queue: coalescing states or
         // prioritizing a description must never remove the next unsent event.
-        const item = this.pending.shift()!;
+        const item = this.pending.get(lane)!.shift()!;
         let delivered = false;
         for (let attempt = 0; attempt < 10 && !this.closed; attempt++) {
           let response: Ack;
@@ -63,7 +69,7 @@ export class MediaSignalQueue {
         if (!delivered) this.onFailure();
       }
     } finally {
-      this.running = false;
+      this.running.delete(lane);
     }
   }
 

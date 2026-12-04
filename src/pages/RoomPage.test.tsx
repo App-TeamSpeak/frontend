@@ -44,6 +44,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it('obtiene la credencial Socket.IO en cada handshake de conexión', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.io).toHaveBeenCalled());
+    const auth = mocks.io.mock.calls[0][1].auth as (callback: (value: { token?: string }) => void) => void;
+    const requestToken = () => new Promise<{ token?: string }>(resolve => auth(resolve));
+    await expect(requestToken()).resolves.toEqual({ token: 'token' });
+    await expect(requestToken()).resolves.toEqual({ token: 'token' });
+  });
+
   it('muestra gestión solo al anfitrión y sincroniza el nombre por realtime', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
@@ -141,6 +153,7 @@ describe('RoomPage', () => {
       localDescription: RTCSessionDescriptionInit | null = null;
       remoteDescription: RTCSessionDescriptionInit | null = null;
       connectionState = 'new';
+      signalingState = 'stable';
       onicecandidate?: (event: { candidate: null }) => void;
       ontrack?: (event: unknown) => void;
       onconnectionstatechange?: () => void;
@@ -160,8 +173,16 @@ describe('RoomPage', () => {
       getTransceivers() { return this.transceivers; }
       createOffer() { return Promise.resolve({ type: 'offer', sdp: 'local-offer' }); }
       createAnswer() { return Promise.resolve({ type: 'answer', sdp: 'local-answer' }); }
-      setLocalDescription(description: RTCSessionDescriptionInit) { this.localDescription = description; return Promise.resolve(); }
-      setRemoteDescription(description: RTCSessionDescriptionInit) { this.remoteDescription = description; return Promise.resolve(); }
+      setLocalDescription(description: RTCSessionDescriptionInit) {
+        this.localDescription = description;
+        this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
+        return Promise.resolve();
+      }
+      setRemoteDescription(description: RTCSessionDescriptionInit) {
+        this.remoteDescription = description;
+        this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable';
+        return Promise.resolve();
+      }
       addIceCandidate(candidate: RTCIceCandidateInit) { this.candidates.push(candidate); return Promise.resolve(); }
       close() {}
     }
@@ -377,6 +398,48 @@ describe('RoomPage', () => {
     return { view, listeners };
   }
 
+  it('BUG-002: ofrece reintentar WebRTC tras agotar la negociación inicial', async () => {
+    class StalledPeer {
+      connectionState = 'new';
+      iceConnectionState = 'new';
+      signalingState = 'stable';
+      localDescription: RTCSessionDescriptionInit | null = null;
+      private readonly transceivers: Array<{ sender: { replaceTrack: () => Promise<void> } }> = [];
+      addTransceiver() {
+        const transceiver = { sender: { replaceTrack: async () => {} } };
+        this.transceivers.push(transceiver);
+        return transceiver;
+      }
+      getTransceivers() { return this.transceivers; }
+      createOffer() { return Promise.resolve({ type: 'offer' as const, sdp: 'initial-offer' }); }
+      setLocalDescription(description: RTCSessionDescriptionInit) {
+        this.localDescription = description.type === 'rollback' ? null : description;
+        this.signalingState = description.type === 'rollback' ? 'stable' : 'have-local-offer';
+        return Promise.resolve();
+      }
+      close() {}
+    }
+    vi.stubGlobal('RTCPeerConnection', StalledPeer);
+    const { listeners, view } = await setupRealtime();
+    vi.useFakeTimers();
+    act(() => {
+      listeners.connect();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
+      acknowledgeJoin();
+      listeners['webrtc:config']({ iceServers: [] });
+    });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_001); });
+      expect(screen.getByRole('button', { name: 'Reintentar' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(5);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('permite al invitado reintentar una cámara ocupada sin detener el micrófono ni etiquetarla sin permiso', async () => {
     const { listeners } = await setupRealtime('host');
     const microphone = Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', stop: vi.fn() });
@@ -588,6 +651,170 @@ describe('RoomPage', () => {
     expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
     act(acknowledgeJoin);
     expect(screen.getByText('EN VIVO')).toBeVisible();
+  });
+
+  it('BUG-005: recupera más de una página tras reconectar, sin alterar el cursor antiguo', async () => {
+    const message = (n: number) => ({ id: `m${n}`, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${n}`, createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString() });
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages
+      .mockResolvedValueOnce({ messages: [message(0)], nextCursor: 'older-cursor' })
+      .mockResolvedValueOnce({ messages: [message(0)], nextCursor: 'older-cursor' })
+      .mockResolvedValueOnce({ messages: Array.from({ length: 50 }, (_, i) => message(i + 2)), nextCursor: 'catchup-cursor' })
+      .mockResolvedValueOnce({ messages: [message(0), message(1)], nextCursor: 'older-cursor' });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje 0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      acknowledgeJoin();
+    });
+    await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledTimes(2));
+    const list = document.querySelector('.room-chat-messages') as HTMLElement;
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
+    list.scrollTop = 40;
+    fireEvent.scroll(list);
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    act(() => {
+      mocks.socket.connected = true;
+      listeners.connect();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      acknowledgeJoin();
+    });
+    await screen.findByText('Mensaje 51');
+    expect(screen.getAllByText('Mensaje 0')).toHaveLength(1);
+    expect(document.querySelectorAll('.room-chat-message')).toHaveLength(52);
+    expect(screen.getByRole('button', { name: 'Ver más antiguos' })).toBeVisible();
+    expect(list.scrollTop).toBe(40);
+    expect(screen.getByRole('button', { name: 'Mensajes nuevos (51) · Ir al final' })).toBeVisible();
+  });
+
+  it.each([0, 1, 51, 120])('BUG-005: reconcilia %i mensajes durante una desconexión', async count => {
+    const message = (n: number) => ({ id: `m${String(n).padStart(3, '0')}`, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${n}`, createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString() });
+    let persisted = 0;
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockImplementation(async (_id: string, options?: { cursor?: string }) => {
+      const all = Array.from({ length: persisted + 1 }, (_, n) => message(n));
+      const end = options?.cursor ? Number(options.cursor) : all.length;
+      const start = Math.max(0, end - 50);
+      return { messages: all.slice(start, end), nextCursor: start ? String(start) : null };
+    });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje 0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(screen.queryByText('Sincronizando historial de mensajes…')).not.toBeInTheDocument());
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    persisted = count;
+    act(() => { mocks.socket.connected = true; listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(document.querySelectorAll('.room-chat-message')).toHaveLength(count + 1));
+    expect(screen.getAllByText(`Mensaje ${count}`)).toHaveLength(1);
+    expect(screen.queryByText('Sincronizando historial de mensajes…')).not.toBeInTheDocument();
+    expect(mocks.listMessages.mock.calls.length).toBeGreaterThanOrEqual(3 + Math.floor(count / 50));
+  });
+
+  it('BUG-005: cubre el intervalo entre GET inicial y el primer ingreso', async () => {
+    const message = (n: number) => ({ id: `m${n}`, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${n}`, createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString() });
+    let persisted = 0;
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockImplementation(async () => ({ messages: Array.from({ length: persisted + 1 }, (_, n) => message(n)), nextCursor: null }));
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje 0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    persisted = 1;
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    expect(await screen.findByText('Mensaje 1')).toBeVisible();
+  });
+
+  it('BUG-005: fusiona una respuesta REST con eventos Socket simultáneos sin duplicados', async () => {
+    const message = (id: string) => ({ id, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${id}`, createdAt: id === 'm0' ? '2026-01-01T11:59:00Z' : '2026-01-01T12:00:00Z' });
+    let resolveRecovery!: (value: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages
+      .mockResolvedValueOnce({ messages: [message('m0')], nextCursor: null })
+      .mockResolvedValueOnce({ messages: [message('m0')], nextCursor: null })
+      .mockImplementationOnce(() => new Promise(resolve => { resolveRecovery = resolve; }));
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje m0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledTimes(2));
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    act(() => { mocks.socket.connected = true; listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledTimes(3));
+    expect(screen.getByText('Sincronizando historial de mensajes…')).toBeVisible();
+    expect(screen.queryByText('Los mensajes son visibles para quienes están en esta sala.')).not.toBeInTheDocument();
+    act(() => listeners['chat:message']({ messageId: 'm2', roomId: 'room-1', authorId: 'u2', text: 'Mensaje m2', createdAt: message('m2').createdAt }));
+    await act(async () => resolveRecovery({ messages: [message('m0'), message('m1'), message('m2')], nextCursor: null }));
+    expect(Array.from(document.querySelectorAll('.room-chat-message p')).map(item => item.textContent)).toEqual(['Mensaje m0', 'Mensaje m1', 'Mensaje m2']);
+  });
+
+  it('BUG-005: informa una página fallida y recupera el intervalo completo al reintentar', async () => {
+    const message = (n: number) => ({ id: `m${n}`, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${n}`, createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString() });
+    let persisted = 0;
+    let failPage = true;
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockImplementation(async (_id: string, options?: { cursor?: string }) => {
+      if (persisted && options?.cursor === 'older' && failPage) {
+        failPage = false;
+        throw new Error('503');
+      }
+      if (!persisted) return { messages: [message(0)], nextCursor: null };
+      return options?.cursor === 'older'
+        ? { messages: [message(0), message(1)], nextCursor: null }
+        : { messages: Array.from({ length: 50 }, (_, i) => message(i + 2)), nextCursor: 'older' };
+    });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje 0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(screen.queryByText('Sincronizando historial de mensajes…')).not.toBeInTheDocument());
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    persisted = 51;
+    act(() => { mocks.socket.connected = true; listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    expect(await screen.findByText('El historial tiene mensajes pendientes de recuperar.')).toBeVisible();
+    expect(screen.queryByText('Mensaje 51')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar recuperación del chat' }));
+    await waitFor(() => expect(document.querySelectorAll('.room-chat-message')).toHaveLength(52));
+    expect(screen.queryByText('El historial tiene mensajes pendientes de recuperar.')).not.toBeInTheDocument();
+  });
+
+  it('BUG-005: descarta la respuesta de una recuperación interrumpida por otra desconexión', async () => {
+    const message = (n: number) => ({ id: `m${n}`, roomId: 'room-1', authorId: 'u2', text: `Mensaje ${n}`, createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, n)).toISOString() });
+    let resolveStale!: (value: { messages: ReturnType<typeof message>[]; nextCursor: null }) => void;
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages
+      .mockResolvedValueOnce({ messages: [message(0)], nextCursor: null })
+      .mockResolvedValueOnce({ messages: [message(0)], nextCursor: null })
+      .mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve; }))
+      .mockResolvedValueOnce({ messages: [message(0), message(1), message(2)], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByText('Mensaje 0');
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledTimes(2));
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    act(() => { mocks.socket.connected = true; listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await waitFor(() => expect(mocks.listMessages).toHaveBeenCalledTimes(3));
+    act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+    await act(async () => resolveStale({ messages: [message(0), message(99)], nextCursor: null }));
+    expect(screen.queryByText('Mensaje 99')).not.toBeInTheDocument();
+    act(() => { mocks.socket.connected = true; listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    expect(await screen.findByText('Mensaje 2')).toBeVisible();
+    expect(screen.queryByText('Mensaje 99')).not.toBeInTheDocument();
   });
 
   it('muestra error de handshake no recuperable y ofrece un nuevo intento', async () => {
@@ -886,6 +1113,10 @@ describe('RoomPage', () => {
     let resolveOlder2!: (v: { messages: unknown[]; nextCursor: string | null }) => void;
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages
+      .mockResolvedValueOnce({
+        messages: [{ id: 'm3', roomId: 'room-1', authorId: 'u2', text: 'M3', createdAt: '2026-01-01T12:03:00Z' }],
+        nextCursor: 'c1',
+      })
       .mockResolvedValueOnce({
         messages: [{ id: 'm3', roomId: 'room-1', authorId: 'u2', text: 'M3', createdAt: '2026-01-01T12:03:00Z' }],
         nextCursor: 'c1',

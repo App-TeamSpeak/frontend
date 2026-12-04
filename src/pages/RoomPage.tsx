@@ -60,6 +60,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
+  const [catchupStatus, setCatchupStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -77,8 +78,11 @@ function RoomView({ roomId }: { roomId: string }) {
   const [localTracks, setLocalTracks] = useState<MediaTracks>({});
   const [remoteTracks, setRemoteTracks] = useState<Record<string, MediaTracks>>({});
   const [connectionStates, setConnectionStates] = useState<Record<string, RTCPeerConnectionState>>({});
+  const connectionStatesRef = useRef<Record<string, RTCPeerConnectionState>>({});
+  const [degradedPeers, setDegradedPeers] = useState<string[]>([]);
   const [mediaNotice, setMediaNotice] = useState<{ kind: 'capture' | 'connection'; text: string } | null>(null);
   const roomMediaRef = useRef<RoomMedia | null>(null);
+  const retainedTracksRef = useRef<MediaTracks>({});
   const [showChat, setShowChat] = useState(false);
   const [avChoice, setAvChoice] = useState<'chat' | 'media' | null>(null);
   const [avDialog, setAvDialog] = useState<RoomAvDialogKind | null>(null);
@@ -99,6 +103,10 @@ function RoomView({ roomId }: { roomId: string }) {
   const initialHistoryStartedRef = useRef(false);
   const historyAbortRef = useRef<AbortController | null>(null);
   const historyGenRef = useRef(0);
+  const catchupAbortRef = useRef<AbortController | null>(null);
+  const catchupGenRef = useRef(0);
+  const catchupBaselineRef = useRef<Set<string> | null>(null);
+  const retryCatchupRef = useRef<(() => void) | null>(null);
   const messagesListRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
@@ -200,6 +208,8 @@ function RoomView({ roomId }: { roomId: string }) {
       mountedRef.current = false;
       historyGenRef.current++;
       historyAbortRef.current?.abort();
+      catchupGenRef.current++;
+      catchupAbortRef.current?.abort();
     };
   }, []);
 
@@ -279,7 +289,58 @@ function RoomView({ roomId }: { roomId: string }) {
     const identity = firebaseAuth.currentUser;
     const valid = () => active && firebaseAuth.currentUser === identity;
 
-    function resetJoin() {
+    function startCatchup() {
+      if (!valid() || !joined || !socketRef.current?.connected) return;
+      if (!catchupBaselineRef.current) catchupBaselineRef.current = new Set(seenMessageIdsRef.current);
+      const baseline = catchupBaselineRef.current;
+      catchupAbortRef.current?.abort();
+      const controller = new AbortController();
+      catchupAbortRef.current = controller;
+      const gen = ++catchupGenRef.current;
+      setCatchupStatus('loading');
+      void (async () => {
+        try {
+          let cursor: string | null = null;
+          const visited = new Set<string>();
+          const pages: Message[][] = [];
+          while (true) {
+            const raw = await api.listMessages(roomId, cursor
+              ? { cursor, signal: controller.signal }
+              : { signal: controller.signal });
+            if (controller.signal.aborted || !valid() || gen !== catchupGenRef.current || !joined) return;
+            const page = normalizeHistoryResult(raw);
+            pages.push(page.messages);
+            if (page.messages.some(message => baseline.has(message.id)) || !page.nextCursor) break;
+            if (visited.has(page.nextCursor)) throw new Error('Cursor de historial repetido');
+            visited.add(page.nextCursor);
+            cursor = page.nextCursor;
+          }
+          const mapped = pages.reverse().flat().map(message => fromMessage(message, currentUserId));
+          const newCount = new Set(mapped.filter(message => !seenMessageIdsRef.current.has(message.id)).map(message => message.id)).size;
+          if (newCount > 0 && userScrolledUpRef.current) {
+            setUnreadCount(count => count + newCount);
+          } else if (newCount > 0 && (!olderPendingRef.current || !messagesListRef.current || isNearBottom(messagesListRef.current))) {
+            pendingScrollActionRef.current = { type: 'to-bottom' };
+            setUnreadCount(0);
+          }
+          for (const message of mapped) seenMessageIdsRef.current.add(message.id);
+          setMessages(current => mergeHistoryPage(current, mapped, 'catchup'));
+          catchupBaselineRef.current = null;
+          setCatchupStatus('ready');
+        } catch {
+          if (controller.signal.aborted || !valid() || gen !== catchupGenRef.current || !joined) return;
+          setCatchupStatus('error');
+        } finally {
+          if (gen === catchupGenRef.current) catchupAbortRef.current = null;
+        }
+      })();
+    }
+    retryCatchupRef.current = startCatchup;
+
+    function resetJoin(preserveLocalMedia = false) {
+      catchupGenRef.current++;
+      catchupAbortRef.current?.abort();
+      setCatchupStatus('idle');
       mediaSignals?.close();
       mediaSignals = undefined;
       clearTimeout(joinTimer);
@@ -296,11 +357,19 @@ function RoomView({ roomId }: { roomId: string }) {
       participantProfilesRetry = undefined;
       iceServers = undefined;
       pendingMediaEvents.length = 0;
+      if (preserveLocalMedia && roomMediaRef.current) {
+        retainedTracksRef.current = roomMediaRef.current.takeLocalTracks();
+      } else {
+        for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+        retainedTracksRef.current = {};
+      }
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
       setLocalTracks({});
       setRemoteTracks({});
       setConnectionStates({});
+      connectionStatesRef.current = {};
+      setDegradedPeers([]);
       setMediaNotice(null);
       avRequest.current++;
       setAvBusy(false);
@@ -375,11 +444,12 @@ function RoomView({ roomId }: { roomId: string }) {
       }
 
       try {
-        const token = await identity?.getIdToken();
         if (!valid()) return;
-        if (!identity || !token) { failRealtime('Tu sesión expiró. Vuelve a iniciar sesión.', true); return; }
+        if (!identity) { failRealtime('Tu sesión expiró. Vuelve a iniciar sesión.', true); return; }
         const authenticatedId = identity.uid;
-        const socket = io(realtimeUrl, { auth: { token }, reconnection: true, reconnectionAttempts: 3, autoConnect: false });
+        const socket = io(realtimeUrl, { auth: callback => {
+          void identity.getIdToken().then(token => callback({ token }), () => callback({}));
+        }, reconnection: true, reconnectionAttempts: 3, autoConnect: false });
         socketRef.current = socket;
         function denyOrFail(code: string | undefined, fallback: string) {
           const denied = code !== undefined && authorizationCodes.has(code);
@@ -397,6 +467,7 @@ function RoomView({ roomId }: { roomId: string }) {
           joining = false;
           joined = true;
           setRealtime('joined');
+          startCatchup();
           setNotice('');
           setParticipants([]);
           const local: MediaTracks = {};
@@ -436,12 +507,23 @@ function RoomView({ roomId }: { roomId: string }) {
                 const next = { ...current };
                 if (connection === 'closed') delete next[id];
                 else next[id] = connection;
+                connectionStatesRef.current = next;
+                if (connection === 'connected') {
+                  const expected = (confirmedParticipants ?? []).filter(uid => uid !== authenticatedId);
+                  if (expected.every(uid => (uid === id ? connection : next[uid]) === 'connected')) {
+                    setMediaNotice(currentNotice => currentNotice?.kind === 'connection' ? null : currentNotice);
+                  }
+                }
                 return next;
               });
-              if (connection === 'connected') setMediaNotice(current => current?.kind === 'connection' ? null : current);
             },
             onDiagnostic: (diagnostic: PeerDiagnostic) => {
-              if (diagnostic.event === 'error') console.warn('[WebRTC] Fallo de negociación', diagnostic);
+              if (diagnostic.event === 'error') {
+                console.warn('[WebRTC] Fallo de negociación', diagnostic);
+                if (diagnostic.operation === 'replace-track' && diagnostic.peerId) {
+                  setDegradedPeers(current => current.includes(diagnostic.peerId!) ? current : [...current, diagnostic.peerId!]);
+                }
+              }
               else console.info('[WebRTC] Diagnóstico de medios', diagnostic);
               if (diagnostic.event === 'ice-stats' && diagnostic.connectionState === 'failed' && !diagnostic.selectedPair) {
                 setMediaNotice(current => current?.kind === 'capture' ? current : {
@@ -453,6 +535,8 @@ function RoomView({ roomId }: { roomId: string }) {
             onConnectionError: () => setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video con todos los participantes. El chat sigue disponible; revisa la conexión y vuelve a intentarlo.' }),
           });
           roomMediaRef.current = media;
+          media.adoptLocalTracks(retainedTracksRef.current);
+          retainedTracksRef.current = {};
           if (iceServers) media.setIceServers(iceServers);
           for (const uid of confirmedParticipants) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
           drainPendingMediaEvents();
@@ -521,7 +605,7 @@ function RoomView({ roomId }: { roomId: string }) {
         });
         socket.on('disconnect', () => {
           if (!valid()) return;
-          resetJoin();
+          resetJoin(true);
           if (socket.active && !authorizationFailed) {
             setRealtime('reconnecting');
             setCanRetry(false);
@@ -688,6 +772,9 @@ function RoomView({ roomId }: { roomId: string }) {
     void load();
     return () => {
       active = false;
+      retryCatchupRef.current = null;
+      catchupGenRef.current++;
+      catchupAbortRef.current?.abort();
       if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
       noticeTimeoutRef.current = null;
       participantProfilesRequest++;
@@ -696,6 +783,8 @@ function RoomView({ roomId }: { roomId: string }) {
       mediaSignals?.close();
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
+      for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+      retainedTracksRef.current = {};
       clearTimeout(joinTimer);
       const socket = socketRef.current;
       if (socket) {
@@ -785,12 +874,15 @@ function RoomView({ roomId }: { roomId: string }) {
     avRequest.current++;
     roomMediaRef.current?.close();
     roomMediaRef.current = null;
+    for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+    retainedTracksRef.current = {};
     navigate('/dashboard', { state: { exitedRoom: { id: room.id, name: room.name } } });
   }
 
   function retryMediaConnections() {
     setMediaNotice(null);
-    roomMediaRef.current?.retryConnections();
+    const retried = roomMediaRef.current?.retryConnections() ?? 0;
+    if (retried) setDegradedPeers([]);
   }
 
   async function toggleMedia(kind: MediaKind) {
@@ -832,6 +924,10 @@ function RoomView({ roomId }: { roomId: string }) {
       ? { text: 'Restableciendo conexión con la sala…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
       : realtime === 'error'
         ? { text: 'Sin conexión. No es posible enviar mensajes.', className: 'mt-2 text-xs text-error' }
+        : catchupStatus === 'loading'
+          ? { text: 'Sincronizando historial de mensajes…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
+          : catchupStatus === 'error'
+            ? { text: 'El historial tiene mensajes pendientes de recuperar.', className: 'mt-2 text-xs text-error', role: 'status' as const }
         : { text: 'Los mensajes son visibles para quienes están en esta sala.', className: 'mt-2 text-xs text-muted' };
   const microphoneTracks = useMemo(() => {
     const tracks = new Map<string, MediaStreamTrack>();
@@ -850,8 +946,9 @@ function RoomView({ roomId }: { roomId: string }) {
   if (status === 'loading') return <section className={screenCenter} role="status" aria-live="polite"><div className={screenCard}><div className="mx-auto mb-5 grid h-12 w-12 place-items-center rounded-[14px] bg-primary font-['Inter_Variable',sans-serif] text-[22px] leading-none font-semibold text-text" aria-hidden="true">S</div><p className="font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold tracking-[0.14em] text-link uppercase">TeamSpeak · Sala</p><h1 className="mt-3 text-[26px] leading-[1.2]">Preparando tu sala</h1><p className="mx-auto mt-2.5 max-w-[320px] text-[15px] leading-[22px] text-muted">Estamos verificando el acceso a la sala.</p><div className="relative mt-7 h-1.5 w-full overflow-hidden rounded-full bg-subtle" aria-hidden="true"><span className="block h-full w-[38%] animate-[room-loading-progress_1.4s_ease-in-out_infinite] rounded-[inherit] bg-link motion-reduce:w-full motion-reduce:animate-none" /></div><p className="mt-3 text-[13px] text-muted">Cargando sala…</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   const peerStates = Object.values(connectionStates);
-  const recoveringAv = peerStates.some(state => state === 'disconnected' || state === 'failed');
-  const activeAv = peerStates.includes('connected');
+  const recoveringAv = peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
+  const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);
+  const activeAv = expectedPeerIds.length > 0 && expectedPeerIds.every(id => connectionStates[id] === 'connected' && !degradedPeers.includes(id));
   const avLabel = recoveringAv ? 'Reconectando A/V…'
     : blockedDevices.length === 2 ? 'Solo chat · A/V sin permiso'
     : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
@@ -968,5 +1065,5 @@ function RoomView({ roomId }: { roomId: string }) {
           </li>
         ))}
       </ul>
-    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p><div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={handleMessagesScroll}>{nextCursor && historyStatus === 'ready' && !historyError && <button ref={loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{historyError}</p><button ref={retryRef} className={chatSecondaryBtn} type="button" disabled={loadingOlder} onClick={() => historyStatus === 'error' ? loadInitialHistory(true) : void loadOlderMessages(true)}>Reintentar</button></div>}{historyStatus === 'ready' && !historyError && messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={jumpToLatest}>{formatNewMessagesLabel(unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={sendMessage}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !draft.trim()}>↑</button></form>{chatError && <p role="alert" className={chatAlertBanner}>{chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
+    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p>{catchupStatus === 'error' && realtime === 'joined' && <button className={chatSecondaryBtn} type="button" onClick={() => retryCatchupRef.current?.()}>Reintentar recuperación del chat</button>}<div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={handleMessagesScroll}>{nextCursor && historyStatus === 'ready' && !historyError && <button ref={loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{historyError}</p><button ref={retryRef} className={chatSecondaryBtn} type="button" disabled={loadingOlder} onClick={() => historyStatus === 'error' ? loadInitialHistory(true) : void loadOlderMessages(true)}>Reintentar</button></div>}{historyStatus === 'ready' && catchupStatus !== 'loading' && catchupStatus !== 'error' && !historyError && messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={jumpToLatest}>{formatNewMessagesLabel(unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={sendMessage}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !draft.trim()}>↑</button></form>{chatError && <p role="alert" className={chatAlertBanner}>{chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
 }
