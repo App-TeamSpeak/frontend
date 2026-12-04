@@ -4,10 +4,14 @@ export type MediaTracks = Partial<Record<MediaKind, MediaStreamTrack>>;
 export type SignalEvent = 'webrtc:offer' | 'webrtc:answer' | 'webrtc:ice-candidate' | 'webrtc:ice-restart-request';
 
 export type PeerDiagnostic = {
-  event: 'state' | 'ice-stats' | 'track' | 'error';
+  event: 'config' | 'state' | 'ice-stats' | 'track' | 'error';
+  peerId?: string;
   connectionState: RTCPeerConnectionState;
   iceConnectionState: RTCIceConnectionState;
   signalingState: RTCSignalingState;
+  stunServerCount?: number;
+  turnServerCount?: number;
+  turnSchemes?: string[];
   mediaKind?: MediaKind;
   trackKind?: string;
   localCandidateTypes?: string[];
@@ -72,6 +76,17 @@ export class RoomMedia {
       return;
     }
     this.iceServers = iceServers;
+    const urls = iceServers.flatMap(server => typeof server.urls === 'string' ? [server.urls] : server.urls ?? []);
+    const turnUrls = urls.filter(url => /^turns?:/i.test(url));
+    this.options.onDiagnostic?.({
+      event: 'config',
+      connectionState: 'new',
+      iceConnectionState: 'new',
+      signalingState: 'stable',
+      stunServerCount: urls.filter(url => /^stun:/i.test(url)).length,
+      turnServerCount: turnUrls.length,
+      turnSchemes: [...new Set(turnUrls.map(url => url.toLowerCase().startsWith('turns:') ? 'turns' : 'turn'))],
+    });
     for (const id of this.members) this.startOffer(id);
   }
 
@@ -231,7 +246,7 @@ export class RoomMedia {
     connection.onicecandidate = ({ candidate }) => {
       if (candidate && this.isCurrent(id, peer)) {
         this.options.send('webrtc:ice-candidate', { toUserId: id, candidate: candidate.toJSON() });
-        void this.reportIceStats(peer);
+        void this.reportIceStats(id, peer);
       }
     };
     connection.ontrack = ({ transceiver, track }) => {
@@ -247,6 +262,7 @@ export class RoomMedia {
       track.addEventListener?.('ended', updateTrack, { once: true });
       this.options.onDiagnostic?.({
         event: 'track',
+        peerId: id,
         connectionState: connection.connectionState,
         iceConnectionState: connection.iceConnectionState,
         signalingState: connection.signalingState,
@@ -259,8 +275,8 @@ export class RoomMedia {
       if (!this.isCurrent(id, peer)) return;
       const state = connection.connectionState;
       this.options.onConnectionState?.(id, state);
-      this.reportState(peer);
-      void this.reportIceStats(peer);
+      this.reportState(id, peer);
+      void this.reportIceStats(id, peer);
       if (state === 'connected') {
         peer.restarts = 0;
         peer.connectionErrorReported = false;
@@ -271,8 +287,8 @@ export class RoomMedia {
     };
     connection.oniceconnectionstatechange = () => {
       if (!this.isCurrent(id, peer)) return;
-      this.reportState(peer);
-      void this.reportIceStats(peer);
+      this.reportState(id, peer);
+      void this.reportIceStats(id, peer);
       if (connection.iceConnectionState === 'connected' || connection.iceConnectionState === 'completed') {
         peer.restarts = 0;
         peer.connectionErrorReported = false;
@@ -358,6 +374,7 @@ export class RoomMedia {
       if (!this.isCurrent(id, peer)) return;
       this.options.onDiagnostic?.({
         event: 'error',
+        peerId: id,
         connectionState: peer.connection.connectionState,
         iceConnectionState: peer.connection.iceConnectionState,
         signalingState: peer.connection.signalingState,
@@ -368,16 +385,17 @@ export class RoomMedia {
     });
   }
 
-  private reportState(peer: Peer) {
+  private reportState(id: string, peer: Peer) {
     this.options.onDiagnostic?.({
       event: 'state',
+      peerId: id,
       connectionState: peer.connection.connectionState,
       iceConnectionState: peer.connection.iceConnectionState,
       signalingState: peer.connection.signalingState,
     });
   }
 
-  private async reportIceStats(peer: Peer) {
+  private async reportIceStats(id: string, peer: Peer) {
     if (!this.options.onDiagnostic || typeof peer.connection.getStats !== 'function') return;
     try {
       const stats = await peer.connection.getStats();
@@ -397,6 +415,7 @@ export class RoomMedia {
       const remoteType = remoteCandidate && 'candidateType' in remoteCandidate ? remoteCandidate.candidateType : undefined;
       this.options.onDiagnostic({
         event: 'ice-stats',
+        peerId: id,
         connectionState: peer.connection.connectionState,
         iceConnectionState: peer.connection.iceConnectionState,
         signalingState: peer.connection.signalingState,

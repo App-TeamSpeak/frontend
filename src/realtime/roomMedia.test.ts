@@ -27,6 +27,23 @@ afterEach(() => {
 });
 
 describe('RoomMedia', () => {
+  it('diagnostica cuántos servidores STUN y TURN recibe sin registrar credenciales', () => {
+    vi.stubGlobal('RTCPeerConnection', vi.fn());
+    const diagnostics = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send: vi.fn(), onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn(), onDiagnostic: diagnostics });
+    media.setIceServers([
+      { urls: 'stun:stun.example.test:3478' },
+      { urls: ['turn:relay.example.test:3478?transport=udp', 'turns:relay.example.test:5349'], username: 'private-user', credential: 'private-token' },
+    ]);
+
+    expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'config', stunServerCount: 1, turnServerCount: 2, turnSchemes: ['turn', 'turns'],
+    }));
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('private-token');
+    media.close();
+    vi.unstubAllGlobals();
+  });
+
   it('detiene una pista obtenida después de cerrar la sala', async () => {
     const { media, onLocal } = createMedia();
     const { track, stream } = microphone();
@@ -372,6 +389,7 @@ describe('señalización de sala', () => {
 
     await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({
       event: 'ice-stats',
+      peerId: 'bob',
       localCandidateTypes: ['host', 'relay'],
       remoteCandidateTypes: ['srflx'],
       selectedPair: { localType: 'host', remoteType: 'srflx', protocol: 'udp' },
