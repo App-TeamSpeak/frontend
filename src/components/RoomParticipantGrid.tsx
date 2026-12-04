@@ -116,7 +116,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           return (
             <article
               key={participant.id ?? participant.name}
-              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} ${!condensed && (count === 3 || count === 4) && !(count === 3 && index === 2) ? 'max-md:min-h-[224px]' : ''}`}
+              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
               aria-label={participant.name}
               data-speaking={participant.speaking || undefined}
               data-recently-joined={participant.recentlyJoined || undefined}
