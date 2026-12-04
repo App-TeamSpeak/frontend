@@ -1105,6 +1105,10 @@ describe('media reception monitoring', () => {
       connection.ontrack?.({ transceiver: connection.getTransceivers()[index], track });
       media.expectMedia('bob', (['microphone', 'camera', 'screen'] as const)[index], true);
     }
+    connection.connectionState = 'connected';
+    connection.iceConnectionState = 'connected';
+    connection.onconnectionstatechange?.();
+    connection.oniceconnectionstatechange?.();
     const counts = new Map<string, number>();
     connection.getStats.mockImplementation(async (track: { mediaKind?: string; kind?: string }) => {
       const kind = track.mediaKind ?? track.kind ?? 'audio';
