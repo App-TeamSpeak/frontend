@@ -1075,3 +1075,56 @@ describe('negotiation generations', () => {
     media.close();
   });
 });
+
+describe('media reception monitoring', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it('tracks audio, camera and screen progress independently and recovers a muted camera', async () => {
+    vi.useFakeTimers();
+    const connection = fakeConnection();
+    const send = vi.fn();
+    const onReception = vi.fn();
+    const onConnectionState = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(),
+      onConnectionError: vi.fn(), onConnectionState, onReception, publishState: vi.fn() });
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    media.setIceServers([]);
+    await vi.advanceTimersByTimeAsync(0);
+    const offer = latestSignal(send);
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { toUserId: 'alice', fromSessionId: 'bob:1',
+      toSessionId: 'alice:1', connectionId: offer.connectionId, negotiationId: offer.negotiationId,
+      description: { type: 'answer', sdp: 'answer' } } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const tracks = [
+      Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', muted: false }),
+      Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false, mediaKind: 'camera' }),
+      Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false, mediaKind: 'screen' }),
+    ];
+    for (const [index, track] of tracks.entries()) {
+      connection.ontrack?.({ transceiver: connection.getTransceivers()[index], track });
+      media.expectMedia('bob', (['microphone', 'camera', 'screen'] as const)[index], true);
+    }
+    const counts = new Map<string, number>();
+    connection.getStats.mockImplementation(async (track: { mediaKind?: string; kind?: string }) => {
+      const kind = track.mediaKind ?? track.kind ?? 'audio';
+      const previous = counts.get(kind) ?? 0;
+      const next = kind === 'camera' && tracks[1].muted ? previous : previous + 1;
+      counts.set(kind, next);
+      return new Map([['inbound', { type: 'inbound-rtp', bytesReceived: next, framesDecoded: next }]]);
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onReception).toHaveBeenCalledWith('bob', 'microphone', 'receiving');
+    expect(onReception).toHaveBeenCalledWith('bob', 'camera', 'receiving');
+    expect(onReception).toHaveBeenCalledWith('bob', 'screen', 'receiving');
+    tracks[1].muted = true;
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(onReception).toHaveBeenCalledWith('bob', 'camera', 'degraded');
+    expect(onConnectionState).toHaveBeenCalledWith('bob', 'disconnected');
+    media.expectMedia('bob', 'screen', false);
+    expect(onReception).toHaveBeenLastCalledWith('bob', 'screen', 'off');
+    media.close();
+  });
+});
