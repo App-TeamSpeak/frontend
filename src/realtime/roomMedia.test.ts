@@ -1006,3 +1006,58 @@ describe('señalización de sala', () => {
     expect(connection.close).toHaveBeenCalledOnce();
   });
 });
+
+
+describe('authoritative media sessions', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('replaces only the peer whose media session changed and ignores its stale answer', async () => {
+    const oldPeer = fakeConnection();
+    const nextPeer = fakeConnection();
+    vi.stubGlobal('RTCPeerConnection', vi.fn().mockImplementationOnce(function () { return oldPeer; })
+      .mockImplementation(function () { return nextPeer; }));
+    const { media } = createMedia();
+    media.setIceServers([]);
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    await Promise.resolve();
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:2' }, 'alice:1');
+    expect(oldPeer.close).toHaveBeenCalledOnce();
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: {
+      toUserId: 'alice', fromSessionId: 'bob:1', toSessionId: 'alice:1',
+      description: { type: 'answer', sdp: 'old-answer' },
+    } });
+    expect(nextPeer.setRemoteDescription).not.toHaveBeenCalled();
+    media.close();
+  });
+
+  it('keeps a second tab out of media ownership until the authoritative snapshot elects it', () => {
+    const constructor = vi.fn();
+    vi.stubGlobal('RTCPeerConnection', constructor);
+    const { media } = createMedia();
+    media.setIceServers([]);
+    media.reconcileSessions({ alice: 'alice:first', bob: 'bob:1' }, 'alice:second');
+    media.addParticipant('bob');
+    expect(constructor).not.toHaveBeenCalled();
+    media.close();
+  });
+});
+
+
+describe('negotiation generations', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('tags descriptions with a connection and negotiation and rejects a late answer', async () => {
+    const connection = fakeConnection();
+    vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return connection; }));
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(), onConnectionError: vi.fn(), publishState: vi.fn() });
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.objectContaining({ negotiationId: 1, fromSessionId: 'alice:1', toSessionId: 'bob:1' })));
+    const offer = send.mock.calls.find(([event]) => event === 'webrtc:offer')![1];
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { ...offer, toUserId: 'alice', fromSessionId: 'bob:1', toSessionId: 'alice:1', negotiationId: 0, description: { type: 'answer', sdp: 'stale' } } });
+    await Promise.resolve();
+    expect(connection.setRemoteDescription).not.toHaveBeenCalled();
+    media.close();
+  });
+});

@@ -11,7 +11,7 @@ export class MediaSignalQueue {
   private readonly running = new Set<string>();
   private closed = false;
 
-  constructor(private readonly socket: Socket, private readonly onFailure: () => void) {}
+  constructor(private readonly socket: Socket, private readonly onFailure: (target?: string, payload?: unknown) => void) {}
 
   send(event: MediaEvent, payload: unknown) {
     if (this.closed) return;
@@ -66,7 +66,7 @@ export class MediaSignalQueue {
           await new Promise(resolve => setTimeout(resolve, Math.min(80 * 2 ** attempt, 640)));
         }
         if (this.closed) break;
-        if (!delivered) this.onFailure();
+        if (!delivered) this.onFailure(lane.startsWith('peer:') ? lane.slice(5) : undefined, item.payload);
       }
     } finally {
       this.running.delete(lane);
