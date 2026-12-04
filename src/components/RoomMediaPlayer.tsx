@@ -20,7 +20,7 @@ export function RoomMediaPlayer({ track, muted = false, label, className }: Prop
     setBlocked(false);
     const play = () => {
       if (!current || track.readyState === 'ended') return;
-      void player.play().then(
+      void Promise.resolve(player.play()).then(
         () => { if (current) setBlocked(false); },
         () => { if (current) setBlocked(true); },
       );

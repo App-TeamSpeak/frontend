@@ -330,11 +330,14 @@ export class RoomMedia {
       || payload.fromSessionId !== this.sessions.get(fromUserId)
       || this.sessions.get(this.options.userId) !== this.sessionId)) return;
     if (payload.connectionId && this.retiredConnections.has(payload.connectionId)) return;
+    const hadPeer = this.peers.has(fromUserId);
     let peer = this.getPeer(fromUserId);
     if (event === 'webrtc:offer' && payload.connectionId && payload.connectionId !== peer.connectionId) {
-      this.removeParticipant(fromUserId);
-      this.members.add(fromUserId);
-      peer = this.getPeer(fromUserId);
+      if (hadPeer || peer.connection.localDescription || peer.connection.remoteDescription) {
+        this.removeParticipant(fromUserId);
+        this.members.add(fromUserId);
+        peer = this.getPeer(fromUserId);
+      }
       peer.connectionId = payload.connectionId;
     } else if (payload.connectionId && payload.connectionId !== peer.connectionId
       && event !== 'webrtc:ice-restart-request') return;
