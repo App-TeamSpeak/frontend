@@ -443,7 +443,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     expect(offers()).toHaveLength(5);
     expect(vi.getTimerCount()).toBe(1);
 
-    const answer = { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId, description: { type: 'answer' as const, sdp: 'answer' } } };
+    const recoveryOffer = latestSignal(send);
+    const answer = { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: recoveryOffer.connectionId, negotiationId: recoveryOffer.negotiationId, description: { type: 'answer' as const, sdp: 'answer' } } };
     media.receive('webrtc:answer', answer);
     await vi.advanceTimersByTimeAsync(0);
     media.receive('webrtc:answer', answer);
@@ -744,7 +745,7 @@ describe('señalización de sala', () => {
     const send = vi.fn();
     const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]); media.addParticipant('alice');
-    const message = { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer', sdp: 'same-offer' } } };
+    const message = { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'repeated-offer-connection', negotiationId: 1, description: { type: 'offer', sdp: 'same-offer' } } };
     media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
     media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send.mock.calls.filter(([event]) => event === 'webrtc:answer')).toHaveLength(2));
     media.close();
@@ -830,6 +831,7 @@ describe('señalización de sala', () => {
     media.addParticipant('bob');
     await Promise.resolve();
     await Promise.resolve();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.any(Object)));
     connection.connectionState = 'failed';
     connection.iceConnectionState = 'failed';
     connection.onconnectionstatechange?.();
