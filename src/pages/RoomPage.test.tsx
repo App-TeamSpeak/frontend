@@ -7,6 +7,8 @@ import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPrese
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
   getRoom: vi.fn(),
+  getMediaProvider: vi.fn(),
+  getMeteredMediaToken: vi.fn(),
   listRoomParticipants: vi.fn(),
   listMessages: vi.fn(),
   createMessage: vi.fn(),
@@ -14,11 +16,30 @@ const mocks = vi.hoisted(() => ({
   deleteRoom: vi.fn(),
   socket: { on: vi.fn(), emit: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), removeAllListeners: vi.fn(), connected: true, active: true, io: { on: vi.fn(), off: vi.fn() } },
   io: vi.fn(),
+  meteredPeers: [] as Array<{ options: { tokenProvider: () => Promise<string> }; close: ReturnType<typeof vi.fn> }>,
 }));
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('../firebase', () => ({ firebaseAuth: { currentUser: { uid: 'u1', getIdToken: vi.fn().mockResolvedValue('token') } } }));
 vi.mock('../services/api', () => ({ api: mocks, ApiError: class ApiError extends Error { code = ""; } }));
 vi.mock('socket.io-client', () => ({ io: mocks.io }));
+vi.mock('@metered-ca/realtime', () => ({
+  MeteredPeer: class {
+    private listeners = new Map<string, Array<(payload: unknown) => void>>();
+    readonly remotePeers: unknown[] = [];
+    state = 'joined';
+    close = vi.fn(async () => { this.state = 'closed'; });
+    constructor(readonly options: { tokenProvider: () => Promise<string> }) { mocks.meteredPeers.push(this); }
+    on(event: string, handler: (payload: unknown) => void) {
+      const handlers = this.listeners.get(event) ?? [];
+      handlers.push(handler);
+      this.listeners.set(event, handlers);
+      return this;
+    }
+    async join() { await this.options.tokenProvider(); }
+    addStream() {}
+    removeStream() {}
+  },
+}));
 
 function renderRoom() { return render(<MemoryRouter initialEntries={['/salas/room-1']}><Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes></MemoryRouter>); }
 function ExitState() {
@@ -33,6 +54,9 @@ function acknowledgeJoin() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('VITE_MEDIA_PROVIDER', 'legacy');
+  mocks.meteredPeers.length = 0;
+  mocks.getMediaProvider.mockResolvedValue({ provider: 'legacy', ready: true });
   mocks.listRoomParticipants.mockResolvedValue([]);
   mocks.user.id = 'u1';
   mocks.socket.connected = true;
@@ -41,9 +65,85 @@ beforeEach(() => {
     if (['media:state', 'screen:state', 'webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate'].includes(event)) ack?.({ ok: true });
   });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it('mantiene Metered activo durante la caída de Socket.IO y renueva la sesión al reingresar', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockImplementation(async (_roomId: string, sessionId: string) => ({
+      token: `signed-${sessionId}`, channel: 'room', expiresInSeconds: 300,
+    }));
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+    expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:1', expect.stringMatching(/^[a-f0-9]{64}$/));
+
+    act(() => listeners.disconnect());
+    expect(mocks.meteredPeers[0]?.close).not.toHaveBeenCalled();
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:2',
+        sessions: { u1: 'u1:2' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(2));
+    expect(mocks.meteredPeers[0]?.close).toHaveBeenCalledOnce();
+    expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:2', expect.stringMatching(/^[a-f0-9]{64}$/));
+  });
+
+  it('no selecciona legacy cuando el valor de proveedor está mal escrito', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'meterred-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
+    expect(await screen.findByText(/VITE_MEDIA_PROVIDER debe ser legacy o metered-peer/)).toBeInTheDocument();
+    expect(mocks.getMediaProvider).not.toHaveBeenCalled();
+  });
+
+  it('no selecciona legacy silenciosamente cuando falta VITE_MEDIA_PROVIDER', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', '');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
+    expect(await screen.findByText(/VITE_MEDIA_PROVIDER debe ser legacy o metered-peer/)).toBeInTheDocument();
+    expect(mocks.getMediaProvider).not.toHaveBeenCalled();
+  });
+
+  it('desactiva A/V y muestra ambos proveedores cuando la configuración coordinada no coincide', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'legacy', ready: true });
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+
+    expect(await screen.findByText(/frontend=metered-peer, backend=legacy/)).toBeInTheDocument();
+    expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
+    expect(mocks.meteredPeers).toHaveLength(0);
+  });
+
   it('obtiene la credencial Socket.IO en cada handshake de conexión', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
