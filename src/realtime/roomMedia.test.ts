@@ -1060,6 +1060,27 @@ describe('authoritative media sessions', () => {
 describe('negotiation generations', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('ignora errores de señalización obsoletos y deduplica la recuperación vigente', async () => {
+    const connection = fakeConnection();
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(),
+      onConnectionError: vi.fn(), publishState: vi.fn() });
+    media.setIceServers([]);
+    media.addParticipant('bob');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.any(Object)));
+    const offer = latestSignal(send);
+
+    media.signalFailed('bob', { connectionId: 'retired-connection', negotiationId: offer.negotiationId });
+    expect(connection.createOffer).toHaveBeenCalledTimes(1);
+    media.signalFailed('bob', offer);
+    await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
+    const recoveryCalls = connection.createOffer.mock.calls.length;
+    media.signalFailed('bob', offer);
+    await Promise.resolve();
+    expect(connection.createOffer).toHaveBeenCalledTimes(recoveryCalls);
+    media.close();
+  });
+
   it('tags descriptions with a connection and negotiation and rejects a late answer', async () => {
     const connection = fakeConnection();
     vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return connection; }));
