@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RoomMedia, type MediaKind, type SignalEvent } from './roomMedia';
 
+function latestSignal(send: ReturnType<typeof vi.fn>, event = 'webrtc:offer') {
+  return send.mock.calls.filter(([name]) => name === event).at(-1)?.[1] as { connectionId: string; negotiationId: number };
+}
+
 function createMedia() {
   const onLocal = vi.fn();
   const onRemote = vi.fn();
@@ -411,7 +415,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     const offersBefore = send.mock.calls.filter(([event]) => event === 'webrtc:offer');
     const lastSdp = offersBefore.at(-1)?.[1].description.sdp;
 
-    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice' } });
+    const offer = latestSignal(send);
+    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } });
     await vi.advanceTimersByTimeAsync(0);
 
     const offersAfter = send.mock.calls.filter(([event]) => event === 'webrtc:offer');
@@ -429,7 +434,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     media.setIceServers([]);
     media.addParticipant('bob');
     await vi.advanceTimersByTimeAsync(20_001);
-    const request = { fromUserId: 'bob', payload: { toUserId: 'alice' } };
+    const offer = latestSignal(send);
+    const request = { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } };
     media.receive('webrtc:ice-restart-request', request);
     media.receive('webrtc:ice-restart-request', request);
     await vi.advanceTimersByTimeAsync(0);
@@ -437,7 +443,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     expect(offers()).toHaveLength(5);
     expect(vi.getTimerCount()).toBe(1);
 
-    const answer = { fromUserId: 'bob', payload: { toUserId: 'alice', description: { type: 'answer' as const, sdp: 'answer' } } };
+    const recoveryOffer = latestSignal(send);
+    const answer = { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: recoveryOffer.connectionId, negotiationId: recoveryOffer.negotiationId, description: { type: 'answer' as const, sdp: 'answer' } } };
     media.receive('webrtc:answer', answer);
     await vi.advanceTimersByTimeAsync(0);
     media.receive('webrtc:answer', answer);
@@ -460,7 +467,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(), onConnectionError, publishState: vi.fn() });
     media.setIceServers([]); media.addParticipant('bob');
     await vi.advanceTimersByTimeAsync(20_001);
-    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice' } });
+    const offer = latestSignal(send);
+    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } });
     await vi.advanceTimersByTimeAsync(0);
     const offers = () => send.mock.calls.filter(([event]) => event === 'webrtc:offer');
     const firstRecoveryOffer = offers().length;
@@ -485,7 +493,8 @@ describe('BUG-008: recuperación solicitada por el receptor', () => {
     await vi.advanceTimersByTimeAsync(20_001);
     let finishRollback!: () => void;
     connection.setLocalDescription.mockImplementationOnce(() => new Promise<void>(resolve => { finishRollback = resolve; }));
-    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice' } });
+    const offer = latestSignal(send);
+    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } });
     await vi.advanceTimersByTimeAsync(0);
     const count = send.mock.calls.length;
     media.removeParticipant('bob');
@@ -644,20 +653,21 @@ describe('señalización de sala', () => {
     media.setIceServers([server]);
     expect(RTCPeerConnection).toHaveBeenCalledWith({ iceServers: [server] });
 
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', {
-      toUserId: 'bob', description: { type: 'offer', sdp: 'offer' },
-    }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.objectContaining({
+      toUserId: 'bob', description: { type: 'offer', sdp: 'offer' }, connectionId: expect.any(String), negotiationId: 1,
+    })));
     expect(connection.addTransceiver.mock.calls.map(([kind]) => kind)).toEqual(['audio', 'video', 'video']);
     connection.onicecandidate?.({ candidate: { toJSON: () => ({ candidate: 'local' }) } });
-    expect(send).toHaveBeenLastCalledWith('webrtc:ice-candidate', { toUserId: 'bob', candidate: { candidate: 'local' } });
+    expect(send).toHaveBeenLastCalledWith('webrtc:ice-candidate', expect.objectContaining({ toUserId: 'bob', connectionId: expect.any(String), negotiationId: 1, candidate: { candidate: 'local' } }));
 
     media.receive('webrtc:answer', { fromUserId: 'mallory', payload: { toUserId: 'alice', description: { type: 'answer' } } });
     media.receive('webrtc:answer', { fromUserId: 'bob', payload: { toUserId: 'carol', description: { type: 'answer' } } });
     const candidate = { candidate: 'remote' };
     media.receive('webrtc:ice-candidate', { fromUserId: 'bob', payload: { toUserId: 'alice', candidate } });
+    const offer = latestSignal(send);
     const description = { type: 'answer', sdp: 'answer' };
     connection.signalingState = 'have-local-offer';
-    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { toUserId: 'alice', description } });
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId, description } });
     await vi.waitFor(() => expect(connection.addIceCandidate).toHaveBeenCalledWith(candidate));
     expect(connection.setRemoteDescription).toHaveBeenCalledExactlyOnceWith(description);
 
@@ -701,13 +711,13 @@ describe('señalización de sala', () => {
     const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]);
     media.addParticipant('alice');
-    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer' } } });
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'initial-connection', negotiationId: 1, description: { type: 'offer' } } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
 
     connection.connectionState = 'failed';
     connection.iceConnectionState = 'failed';
     connection.onconnectionstatechange?.();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:ice-restart-request', { toUserId: 'alice' }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:ice-restart-request', expect.objectContaining({ toUserId: 'alice', connectionId: 'initial-connection', negotiationId: 1 })));
     expect(send).not.toHaveBeenCalledWith('webrtc:offer', expect.anything());
     media.close();
   });
@@ -723,7 +733,8 @@ describe('señalización de sala', () => {
     connection.connectionState = 'connected';
     connection.iceConnectionState = 'connected';
     connection.onconnectionstatechange?.();
-    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice' } });
+    const offer = latestSignal(send);
+    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } });
     await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
     media.close();
   });
@@ -734,7 +745,7 @@ describe('señalización de sala', () => {
     const send = vi.fn();
     const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]); media.addParticipant('alice');
-    const message = { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer', sdp: 'same-offer' } } };
+    const message = { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'repeated-offer-connection', negotiationId: 1, description: { type: 'offer', sdp: 'same-offer' } } };
     media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
     media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send.mock.calls.filter(([event]) => event === 'webrtc:answer')).toHaveLength(2));
     media.close();
@@ -763,7 +774,7 @@ describe('señalización de sala', () => {
     const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]); media.addParticipant('alice');
     media.receive('webrtc:ice-candidate', { fromUserId: 'alice', payload: { toUserId: 'bob', candidate: { candidate: 'stale' } } });
-    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer', sdp: 'valid' } } });
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'initial-connection', negotiationId: 1, description: { type: 'offer', sdp: 'valid' } } });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
     media.close();
   });
@@ -795,7 +806,7 @@ describe('señalización de sala', () => {
     const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]);
     media.addParticipant('alice');
-    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer' } } });
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'initial-connection', negotiationId: 1, description: { type: 'offer' } } });
     await Promise.resolve();
     await Promise.resolve();
 
@@ -820,12 +831,14 @@ describe('señalización de sala', () => {
     media.addParticipant('bob');
     await Promise.resolve();
     await Promise.resolve();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.any(Object)));
     connection.connectionState = 'failed';
     connection.iceConnectionState = 'failed';
     connection.onconnectionstatechange?.();
     connection.signalingState = 'stable';
 
-    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice' } });
+    const offer = latestSignal(send);
+    media.receive('webrtc:ice-restart-request', { fromUserId: 'bob', payload: { toUserId: 'alice', connectionId: offer.connectionId, negotiationId: offer.negotiationId } });
     await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
     const initialOfferCount = send.mock.calls.filter(([event]) => event === 'webrtc:offer').length;
     connection.signalingState = 'have-local-offer';
@@ -993,10 +1006,11 @@ describe('señalización de sala', () => {
     await media.toggle('microphone');
     media.announceLocalState();
     expect(publishState).toHaveBeenCalledWith({ microphone: track });
-    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', description: { type: 'offer' } } });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', {
-      toUserId: 'alice', description: { type: 'answer', sdp: 'answer' },
-    }));
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'initial-connection', negotiationId: 1, description: { type: 'offer' } } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.objectContaining({
+      toUserId: 'alice', connectionId: 'initial-connection', negotiationId: 1,
+      description: { type: 'answer', sdp: 'answer' },
+    })));
     const sender = connection.getTransceivers()[0].sender;
     expect(sender.replaceTrack).toHaveBeenCalledWith(track);
     track.dispatchEvent(new Event('ended'));
@@ -1004,5 +1018,138 @@ describe('señalización de sala', () => {
     expect(onLocal).toHaveBeenLastCalledWith('microphone', undefined);
     media.close();
     expect(connection.close).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('authoritative media sessions', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('replaces only the peer whose media session changed and ignores its stale answer', async () => {
+    const oldPeer = fakeConnection();
+    const nextPeer = fakeConnection();
+    vi.stubGlobal('RTCPeerConnection', vi.fn().mockImplementationOnce(function () { return oldPeer; })
+      .mockImplementation(function () { return nextPeer; }));
+    const { media } = createMedia();
+    media.setIceServers([]);
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    await Promise.resolve();
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:2' }, 'alice:1');
+    expect(oldPeer.close).toHaveBeenCalledOnce();
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: {
+      toUserId: 'alice', fromSessionId: 'bob:1', toSessionId: 'alice:1',
+      description: { type: 'answer', sdp: 'old-answer' },
+    } });
+    expect(nextPeer.setRemoteDescription).not.toHaveBeenCalled();
+    media.close();
+  });
+
+  it('keeps a second tab out of media ownership until the authoritative snapshot elects it', () => {
+    const constructor = vi.fn();
+    vi.stubGlobal('RTCPeerConnection', constructor);
+    const { media } = createMedia();
+    media.setIceServers([]);
+    media.reconcileSessions({ alice: 'alice:first', bob: 'bob:1' }, 'alice:second');
+    media.addParticipant('bob');
+    expect(constructor).not.toHaveBeenCalled();
+    media.close();
+  });
+});
+
+
+describe('negotiation generations', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('ignora errores de señalización obsoletos y deduplica la recuperación vigente', async () => {
+    const connection = fakeConnection();
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(),
+      onConnectionError: vi.fn(), publishState: vi.fn() });
+    media.setIceServers([]);
+    media.addParticipant('bob');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.any(Object)));
+    const offer = latestSignal(send);
+
+    media.signalFailed('bob', { connectionId: 'retired-connection', negotiationId: offer.negotiationId });
+    expect(connection.createOffer).toHaveBeenCalledTimes(1);
+    media.signalFailed('bob', offer);
+    await vi.waitFor(() => expect(connection.createOffer).toHaveBeenCalledWith({ iceRestart: true }));
+    const recoveryCalls = connection.createOffer.mock.calls.length;
+    media.signalFailed('bob', offer);
+    await Promise.resolve();
+    expect(connection.createOffer).toHaveBeenCalledTimes(recoveryCalls);
+    media.close();
+  });
+
+  it('tags descriptions with a connection and negotiation and rejects a late answer', async () => {
+    const connection = fakeConnection();
+    vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return connection; }));
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(), onConnectionError: vi.fn(), publishState: vi.fn() });
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    media.setIceServers([]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:offer', expect.objectContaining({ negotiationId: 1, fromSessionId: 'alice:1', toSessionId: 'bob:1' })));
+    const offer = send.mock.calls.find(([event]) => event === 'webrtc:offer')![1];
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { ...offer, toUserId: 'alice', fromSessionId: 'bob:1', toSessionId: 'alice:1', negotiationId: 0, description: { type: 'answer', sdp: 'stale' } } });
+    await Promise.resolve();
+    expect(connection.setRemoteDescription).not.toHaveBeenCalled();
+    media.close();
+  });
+});
+
+describe('media reception monitoring', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it('tracks audio, camera and screen progress independently and recovers a muted camera', async () => {
+    vi.useFakeTimers();
+    const connection = fakeConnection();
+    const send = vi.fn();
+    const onReception = vi.fn();
+    const onConnectionState = vi.fn();
+    const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onLocal: vi.fn(),
+      onConnectionError: vi.fn(), onConnectionState, onReception, publishState: vi.fn() });
+    media.reconcileSessions({ alice: 'alice:1', bob: 'bob:1' }, 'alice:1');
+    media.setIceServers([]);
+    await vi.advanceTimersByTimeAsync(0);
+    const offer = latestSignal(send);
+    media.receive('webrtc:answer', { fromUserId: 'bob', payload: { toUserId: 'alice', fromSessionId: 'bob:1',
+      toSessionId: 'alice:1', connectionId: offer.connectionId, negotiationId: offer.negotiationId,
+      description: { type: 'answer', sdp: 'answer' } } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const tracks = [
+      Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', muted: false }),
+      Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false, mediaKind: 'camera' }),
+      Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false, mediaKind: 'screen' }),
+    ];
+    for (const [index, track] of tracks.entries()) {
+      connection.ontrack?.({ transceiver: connection.getTransceivers()[index], track });
+      media.expectMedia('bob', (['microphone', 'camera', 'screen'] as const)[index], true);
+    }
+    connection.connectionState = 'connected';
+    connection.iceConnectionState = 'connected';
+    connection.onconnectionstatechange?.();
+    connection.oniceconnectionstatechange?.();
+    const counts = new Map<string, number>();
+    connection.getStats.mockImplementation(async (track: { mediaKind?: string; kind?: string }) => {
+      const kind = track.mediaKind ?? track.kind ?? 'audio';
+      const previous = counts.get(kind) ?? 0;
+      const next = kind === 'camera' && tracks[1].muted ? previous : previous + 1;
+      counts.set(kind, next);
+      return new Map([['inbound', { type: 'inbound-rtp', bytesReceived: next, framesDecoded: next }]]);
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onReception).toHaveBeenCalledWith('bob', 'microphone', 'receiving');
+    expect(onReception).toHaveBeenCalledWith('bob', 'camera', 'receiving');
+    expect(onReception).toHaveBeenCalledWith('bob', 'screen', 'receiving');
+    tracks[1].muted = true;
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(onReception).toHaveBeenCalledWith('bob', 'camera', 'degraded');
+    expect(onConnectionState).toHaveBeenCalledWith('bob', 'disconnected');
+    media.expectMedia('bob', 'screen', false);
+    expect(onReception).toHaveBeenLastCalledWith('bob', 'screen', 'off');
+    media.close();
   });
 });

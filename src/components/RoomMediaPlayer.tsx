@@ -17,17 +17,29 @@ export function RoomMediaPlayer({ track, muted = false, label, className }: Prop
     if (!player) return;
     player.srcObject = new MediaStream([track]);
     let current = true;
-    if (track.kind === 'audio') {
-      void player.play().then(
+    setBlocked(false);
+    const play = () => {
+      if (!current || track.readyState === 'ended') return;
+      void Promise.resolve(player.play()).then(
         () => { if (current) setBlocked(false); },
         () => { if (current) setBlocked(true); },
       );
-    }
-    return () => { current = false; player.srcObject = null; };
+    };
+    const ended = () => { player.pause(); };
+    player.addEventListener('playing', playSucceeded);
+    function playSucceeded() { if (current) setBlocked(false); }
+    track.addEventListener('unmute', play);
+    track.addEventListener('ended', ended);
+    play();
+    return () => {
+      current = false; player.removeEventListener('playing', playSucceeded);
+      track.removeEventListener('unmute', play); track.removeEventListener('ended', ended);
+      player.pause(); player.srcObject = null;
+    };
   }, [track]);
 
   if (track.kind === 'audio') {
     return <audio ref={element => { ref.current = element; }} autoPlay controls={blocked} aria-label={label} />;
   }
-  return <video ref={element => { ref.current = element; }} autoPlay playsInline muted={muted} aria-label={label} className={className} />;
+  return <video controls={blocked} ref={element => { ref.current = element; }} autoPlay playsInline muted={muted} aria-label={label} className={className} />;
 }

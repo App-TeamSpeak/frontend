@@ -72,6 +72,8 @@ function RoomView({ roomId }: { roomId: string }) {
   const [retry, setRetry] = useState(0);
   const [canRetry, setCanRetry] = useState(false);
   const [realtime, setRealtime] = useState<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>('connecting');
+  const [mediaOwner, setMediaOwner] = useState(true);
+  const [reception, setReception] = useState<Record<string, Record<string, string>>>({});
   const [mic, setMic] = useState(false);
   const [camera, setCamera] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -269,6 +271,7 @@ function RoomView({ roomId }: { roomId: string }) {
     let authorizationFailed = false;
     let detachReconnect: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
+    let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     const authorizationCodes = new Set([
       'AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE',
       'PROFILE_INCONSISTENT', 'ACCOUNT_UNAVAILABLE', 'ACCOUNT_DELETION_PENDING',
@@ -368,6 +371,7 @@ function RoomView({ roomId }: { roomId: string }) {
       setLocalTracks({});
       setRemoteTracks({});
       setConnectionStates({});
+      setReception({}); setMediaOwner(true);
       connectionStatesRef.current = {};
       setDegradedPeers([]);
       setMediaNotice(null);
@@ -471,14 +475,19 @@ function RoomView({ roomId }: { roomId: string }) {
           setNotice('');
           setParticipants([]);
           const local: MediaTracks = {};
-          mediaSignals = new MediaSignalQueue(socket, () => {
+          mediaSignals = new MediaSignalQueue(socket, (target, payload) => {
+            if (target) roomMediaRef.current?.signalFailed(target, payload as { connectionId?: string; negotiationId?: number });
             if (valid() && joined) setMediaNotice({ kind: 'connection', text: 'No se pudo enviar una señal de audio o video. Revisa la conexión e inténtalo de nuevo.' });
           });
-          const sendMediaState = () => mediaSignals?.send('media:state', {
-            microphone: Boolean(local.microphone), camera: Boolean(local.camera),
-          });
+          const sendMediaState = () => {
+            if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) return;
+            mediaSignals?.send('media:state', { microphone: Boolean(local.microphone), camera: Boolean(local.camera) });
+          };
           const media = new RoomMedia({
             userId: authenticatedId,
+            onReception: (id, kind, state) => {
+              if (valid() && joined) setReception(current => ({ ...current, [id]: { ...current[id], [kind]: state } }));
+            },
             send: (event, payload) => mediaSignals?.send(event, payload),
             onRemote: (id, tracks) => setRemoteTracks(current => {
               const next = { ...current };
@@ -491,7 +500,7 @@ function RoomView({ roomId }: { roomId: string }) {
               setLocalTracks({ ...local });
               if (kind === 'screen') {
                 setSharing(Boolean(track));
-                mediaSignals?.send('screen:state', { sharing: Boolean(track) });
+                if (!latestMediaSessions || latestMediaSessions[authenticatedId] === ownMediaSession) mediaSignals?.send('screen:state', { sharing: Boolean(track) });
               } else {
                 setMic(Boolean(local.microphone));
                 setCamera(Boolean(local.camera));
@@ -535,6 +544,11 @@ function RoomView({ roomId }: { roomId: string }) {
             onConnectionError: () => setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video con todos los participantes. El chat sigue disponible; revisa la conexión y vuelve a intentarlo.' }),
           });
           roomMediaRef.current = media;
+          if (latestMediaSessions && ownMediaSession) media.reconcileSessions(latestMediaSessions, ownMediaSession);
+          if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) {
+            for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+            retainedTracksRef.current = {};
+          }
           media.adoptLocalTracks(retainedTracksRef.current);
           retainedTracksRef.current = {};
           if (iceServers) media.setIceServers(iceServers);
@@ -542,6 +556,7 @@ function RoomView({ roomId }: { roomId: string }) {
           drainPendingMediaEvents();
           sendMediaState();
           refreshParticipantProfiles();
+          reconcileMedia();
         }
 
         socket.on('connect', () => {
@@ -567,6 +582,50 @@ function RoomView({ roomId }: { roomId: string }) {
             }
           });
         });
+        let latestMediaSessions: Record<string, string> | undefined;
+        let latestMediaStates: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> = {};
+        let ownMediaSession = '';
+        let mediaSnapshotRevision = 0;
+        const reconcileMedia = () => {
+          if (!valid() || !joined || !latestMediaSessions || !ownMediaSession) return;
+          const owner = latestMediaSessions[authenticatedId] === ownMediaSession;
+          setMediaOwner(owner);
+          const media = roomMediaRef.current;
+          media?.reconcileSessions(latestMediaSessions, ownMediaSession);
+          if (!owner && media) {
+            const tracks = media.takeLocalTracks();
+            for (const track of Object.values(tracks)) track?.stop();
+            setLocalTracks({}); setMic(false); setCamera(false); setSharing(false);
+          }
+          for (const [id, state] of Object.entries(latestMediaStates)) {
+            media?.expectMedia(id, 'microphone', state.microphone);
+            media?.expectMedia(id, 'camera', state.camera);
+            media?.expectMedia(id, 'screen', state.sharing);
+          }
+          const ids = Object.keys(latestMediaSessions);
+          confirmedParticipants = ids;
+          for (const uid of ids) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
+          setParticipants(current => current.filter(item => item.id && ids.includes(item.id)).map(item => {
+            const state = latestMediaStates[item.id!];
+            return state && !item.active ? { ...item, microphone: state.microphone ? 'on' : 'off', camera: state.camera ? 'on' : 'off', sharing: state.sharing, mediaStateKnown: true } : item;
+          }));
+        };
+        socket.on('room:media-snapshot', (snapshot: { roomId: string; sessions: Record<string, string>; selfSessionId: string; revision: number; media: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> }) => {
+          if (!valid() || snapshot.roomId !== roomId || (!joining && !joined)) return;
+          if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision <= mediaSnapshotRevision) return;
+          mediaSnapshotRevision = snapshot.revision;
+          latestMediaSessions = snapshot.sessions;
+          latestMediaStates = snapshot.media;
+          if (!snapshot.media) return;
+          ownMediaSession = snapshot.selfSessionId;
+          if (!ownMediaSession) return;
+          reconcileMedia();
+        });
+        mediaSyncTimer = setInterval(() => {
+          if (valid() && joined && socket.connected) socket.emit('room:media-sync');
+        }, 5000);
+        socket.on('disconnect', () => { latestMediaSessions = undefined; ownMediaSession = ''; mediaSnapshotRevision = 0; });
+
         socket.on('webrtc:config', (message: { iceServers?: RTCIceServer[] } | undefined) => {
           if (!valid() || (!joining && !joined) || !Array.isArray(message?.iceServers)) return;
           iceServers = message.iceServers;
@@ -727,6 +786,7 @@ function RoomView({ roomId }: { roomId: string }) {
           }).catch(() => undefined);
         }
         socket.on('room:participant-joined', ({ userId, authorName, avatarUrl }: { userId: string; authorName?: string | null; avatarUrl?: string | null }) => { if (valid() && joined) {
+          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
           if (confirmedParticipants && !confirmedParticipants.includes(userId)) confirmedParticipants = [...confirmedParticipants, userId];
           addParticipant(userId, authorName, avatarUrl, true);
           roomMediaRef.current?.announceLocalState();
@@ -734,6 +794,7 @@ function RoomView({ roomId }: { roomId: string }) {
         } });
         socket.on('room:participant-left', ({ userId }: { userId: string }) => {
           if (!valid() || !joined) return;
+          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
           if (confirmedParticipants) confirmedParticipants = confirmedParticipants.filter(id => id !== userId);
           clearTimeout(joinHighlights.get(userId));
           joinHighlights.delete(userId);
@@ -751,6 +812,8 @@ function RoomView({ roomId }: { roomId: string }) {
             if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'media-state', fromUserId, payload });
             return;
           }
+          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
+          if (fromUserId) roomMediaRef.current?.expectVideo(fromUserId, Boolean(payload?.camera));
           setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off', mediaStateKnown: true } : item));
         });
         socket.on('screen:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { sharing?: boolean } }) => {
@@ -759,6 +822,7 @@ function RoomView({ roomId }: { roomId: string }) {
             if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'screen-state', fromUserId, payload });
             return;
           }
+          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
           if (!fromUserId || fromUserId === currentUserId || typeof payload?.sharing !== 'boolean') return;
           setParticipants(current => current.map(item =>
             item.id === fromUserId ? { ...item, sharing: payload.sharing } : item
@@ -772,6 +836,7 @@ function RoomView({ roomId }: { roomId: string }) {
     void load();
     return () => {
       active = false;
+      clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       catchupGenRef.current++;
       catchupAbortRef.current?.abort();
@@ -949,7 +1014,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const recoveringAv = peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
   const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);
   const activeAv = expectedPeerIds.length > 0 && expectedPeerIds.every(id => connectionStates[id] === 'connected' && !degradedPeers.includes(id));
-  const avLabel = recoveringAv ? 'Reconectando A/V…'
+  const avLabel = !mediaOwner ? 'Audio y vídeo activos en otra pestaña' : recoveringAv ? 'Reconectando A/V…'
     : blockedDevices.length === 2 ? 'Solo chat · A/V sin permiso'
     : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
     : activeAv ? 'WebRTC activo'
@@ -961,7 +1026,7 @@ function RoomView({ roomId }: { roomId: string }) {
     : cameraBlocked
       ? `Cámara sin permiso del navegador.${mic ? ' Sigues transmitiendo audio.' : ''}`
       : `Micrófono sin permiso del navegador.${camera ? ' Sigues transmitiendo video.' : ''}`;
-  const visibleAvDialog = avDialog ?? (connected && avChoice === null ? 'permission' : null);
+  const visibleAvDialog = avDialog ?? (connected && mediaOwner && avChoice === null ? 'permission' : null);
   const liveBadgeTone = realtime === 'error'
     ? 'border border-[rgb(252_165_165_/_35%)] bg-danger-surface text-error'
     : realtime === 'connecting' || realtime === 'joining' || realtime === 'reconnecting'
@@ -1051,7 +1116,8 @@ function RoomView({ roomId }: { roomId: string }) {
         onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
       />}
       {mediaNotice && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice.text}</p>}
-      <div className={`${roomMediaToolbarClass}`} aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${micBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={micBlocked ? 'Micrófono sin permiso, configurar' : mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{micBlocked ? 'Micrófono · Sin permiso' : mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${cameraBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={cameraBlocked ? 'Cámara sin permiso, configurar' : camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{cameraBlocked ? 'Cámara · Sin permiso' : camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><button type="button" className={`${mediaControlBase} hidden flex-1 border-border bg-subtle text-text ${presenter ? 'max-md:flex' : 'max-md:hidden'} max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} aria-label="Chat" aria-controls="room-side-panel" aria-expanded={showChat} onClick={() => setShowChat(open => !open)}><svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5.5h16v11H9l-5 3v-14Z" /></svg><span>Chat</span></button><button type="button" className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} onClick={() => setAvDialog('leave')}>
+      <p className="sr-only" role="status">{Object.entries(reception).flatMap(([id, media]) => Object.entries(media).map(([kind, state]) => `${id} ${kind}: ${state}`)).join('. ')}</p>
+      <div className={`${roomMediaToolbarClass}`} aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${micBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={micBlocked ? 'Micrófono sin permiso, configurar' : mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected || !mediaOwner} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{micBlocked ? 'Micrófono · Sin permiso' : mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${cameraBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={cameraBlocked ? 'Cámara sin permiso, configurar' : camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected || !mediaOwner} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{cameraBlocked ? 'Cámara · Sin permiso' : camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected || !mediaOwner} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><button type="button" className={`${mediaControlBase} hidden flex-1 border-border bg-subtle text-text ${presenter ? 'max-md:flex' : 'max-md:hidden'} max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} aria-label="Chat" aria-controls="room-side-panel" aria-expanded={showChat} onClick={() => setShowChat(open => !open)}><svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5.5h16v11H9l-5 3v-14Z" /></svg><span>Chat</span></button><button type="button" className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} onClick={() => setAvDialog('leave')}>
         <img src="/assets/figma/exit.svg" alt="" />
         <span>Salir</span>
       </button></div></div><aside className={`room-side-panel flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface ${showChat ? '' : 'hidden'}`} id="room-side-panel" aria-label="Chat de sala"><section aria-label="Participantes conectados" className="mb-3 max-h-[32dvh] shrink-0 overflow-auto border-b border-border pb-3">

@@ -142,6 +142,35 @@ describe('RoomPage', () => {
     expect(screen.getByRole('status', { name: 'Anuncios del chat' })).toHaveTextContent('Nuevo mensaje de Luis Gómez');
   });
 
+  it('reconcilia snapshots multimedia por revisión y desactiva medios en una pestaña secundaria', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: true, camera: true, sharing: false } } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+      listeners['room:media-snapshot']({ roomId: 'another-room', revision: 2, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: {} });
+    });
+    expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false }, expect.any(Function));
+
+    act(() => listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1',
+      sessions: { u1: 'u1:2' }, media: { u1: { microphone: true, camera: true, sharing: true } } }));
+    expect(screen.getByRole('button', { name: 'Micrófono silenciado' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cámara apagada' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
+  });
+
   it('reproduce señales y estados A/V recibidos antes de confirmar el ingreso', async () => {
     const connections: Array<{
       remoteDescription: RTCSessionDescriptionInit | null;
