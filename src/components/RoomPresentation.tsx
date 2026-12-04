@@ -10,7 +10,7 @@ export function PictureInPictureStrip({ participants }: { participants: Particip
   const [showAll, setShowAll] = useState(false);
 
   return (
-    <aside className="relative flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface p-2.5 max-md:h-auto max-md:border-0 max-md:bg-transparent max-md:p-0" aria-label="Participantes de la presentación">
+    <aside className="relative flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface p-2.5 max-md:border-0 max-md:bg-transparent max-md:p-0" aria-label="Participantes de la presentación">
       <div className="room-pip-grid">
         {visible.map((participant, index) => (
           <article
@@ -78,13 +78,10 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
 
   return (
     <div className={`room-presentation-layout ${showParticipants ? '' : 'room-presentation-layout--solo'}`}>
-      <h3 id={titleId} className="col-start-1 row-start-1 mb-0 text-sm font-semibold max-md:hidden">
+      <h3 id={titleId} className="mb-0 text-sm font-semibold max-md:hidden">
           {presenter.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${presenter.name}`}
       </h3>
-      {showParticipants && <h3 className={`col-start-2 row-start-1 mb-0 text-sm text-muted max-md:col-start-1 max-md:row-start-2 ${panelOpen ? 'max-md:hidden' : ''}`}>
-        Participantes en sesión ({participants.length})
-      </h3>}
-      <section className="col-start-1 row-start-2 min-w-0 max-md:row-start-1" aria-labelledby={titleId}>
+      <section className="min-w-0" aria-labelledby={titleId}>
         <div className="room-presentation-frame">
           {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${presenter.name}`} className="absolute inset-0 size-full object-contain" /> : <div className="flex flex-col items-center gap-2">
             <img className="size-6" src="/assets/figma/share.svg" alt="" />
@@ -92,7 +89,8 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
           </div>}
         </div>
       </section>
-      {showParticipants && <div className={`col-start-2 row-start-2 min-h-0 max-md:col-start-1 max-md:row-start-3 ${panelOpen ? 'max-md:hidden' : ''}`}>
+      {showParticipants && <div className={`room-presentation-participants ${panelOpen ? 'max-md:hidden' : ''}`}>
+        <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
         <PictureInPictureStrip participants={thumbnails} />
       </div>}
     </div>

@@ -1,9 +1,7 @@
 @layer components {
   .room-page {
     display: flex;
-    height: 100dvh;
     flex-direction: column;
-    overflow: hidden;
   }
 
   .room-header {
@@ -13,13 +11,9 @@
   .room-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    align-items: stretch;
+    align-items: start;
     gap: clamp(0.75rem, 1.6vw, 1.5rem);
-    height: auto;
-    flex: 1 1 auto;
-    min-height: 0;
     padding: clamp(0.75rem, 1.6vw, 1.5rem);
-    overflow: hidden;
   }
 
   .room-content--chat-open {
@@ -27,23 +21,21 @@
   }
 
   .room-stage {
-    height: 100%;
-    padding: clamp(1rem, 2vw, 2rem) clamp(1rem, 2vw, 2rem) 6.75rem;
+    container: room-stage / inline-size;
+    gap: clamp(0.75rem, 1.6vw, 1.5rem);
+    padding: clamp(1rem, 2vw, 2rem);
   }
 
   .room-media-toolbar {
-    position: absolute;
     z-index: 2;
-    right: 50%;
-    bottom: 1rem;
     display: flex;
-    width: min(61.625rem, calc(100% - 2rem));
+    width: min(61.625rem, 100%);
+    align-self: center;
     min-height: 4.25rem;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     padding: 0.5rem;
-    transform: translateX(50%);
     border: 1px solid rgb(191 219 254 / 22%);
     border-radius: 1rem;
     background: rgb(27 38 56 / 82%);
@@ -51,8 +43,7 @@
   }
 
   .room-side-panel {
-    width: auto;
-    height: 100%;
+    height: clamp(32rem, 78dvh, 52rem);
     min-width: 0;
     padding: 1rem clamp(1rem, 1.6vw, 1.5rem) 1.5rem;
   }
@@ -61,23 +52,35 @@
     display: grid;
     min-width: 0;
     min-height: 0;
-    flex: 1 1 auto;
-    grid-template-columns: minmax(0, 1fr) minmax(13.75rem, clamp(13.75rem, 21vw, 19rem));
-    grid-template-rows: auto minmax(0, 1fr);
-    align-items: stretch;
-    column-gap: clamp(0.75rem, 1.6vw, 1.5rem);
-    row-gap: 0.5rem;
-    margin-top: 1rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem clamp(0.75rem, 1.6vw, 1.5rem);
   }
 
-  .room-presentation-layout--solo {
-    grid-template-columns: minmax(0, 1fr);
+  .room-presentation-participants {
+    min-width: 0;
+  }
+
+  @container room-stage (min-width: 44rem) {
+    .room-presentation-layout:not(.room-presentation-layout--solo) {
+      grid-template-columns: minmax(0, 1fr) clamp(10rem, 24cqw, 16rem);
+    }
+
+    .room-presentation-layout > .room-presentation-participants {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+
+    .room-presentation-participants .room-pip-grid {
+      grid-template-columns: minmax(0, 1fr);
+      max-height: 24rem;
+      overflow-y: auto;
+    }
   }
 
   .room-presentation-frame {
     position: relative;
     display: grid;
-    width: min(100%, calc((100dvh - 19rem) * 16 / 9));
+    width: 100%;
     aspect-ratio: 16 / 9;
     min-width: 0;
     place-items: center;
@@ -100,11 +103,14 @@
   .room-pip-grid {
     display: grid;
     min-height: 0;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
     align-content: start;
     align-items: start;
     gap: 0.5rem;
-    overflow-y: auto;
+  }
+
+  .room-pip-card:only-child {
+    max-width: 16rem;
   }
 
   .room-pip-card {
@@ -122,48 +128,8 @@
     padding: 0.5rem;
   }
 
-  @media (max-width: 1279px) {
-    .room-page {
-      height: auto;
-      min-height: 100dvh;
-      overflow: visible;
-    }
-
-    .room-content,
+  @media (width < 64rem) {
     .room-content--chat-open {
-      display: flex;
-      height: auto;
-      min-height: calc(100dvh - 72px);
-      flex-direction: column;
-      overflow: visible;
-    }
-
-    .room-content--chat-open {
-      min-height: 0;
-    }
-
-    .room-stage {
-      height: auto;
-      min-height: clamp(25rem, calc(100dvh - 8rem), 52rem);
-      flex: 0 0 auto;
-    }
-
-    .room-presentation-layout {
-      flex: 0 0 auto;
-      grid-template-rows: auto auto;
-    }
-
-    .room-side-panel {
-      height: max(32rem, min(68dvh, 44rem));
-      min-height: 0;
-      flex: 0 0 auto;
-    }
-
-    .room-presentation-layout {
-      grid-template-columns: minmax(0, 1fr) minmax(13rem, 17rem);
-    }
-
-    .room-presentation-layout--solo {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -171,13 +137,12 @@
   @media (max-width: 767px) {
     .room-content,
     .room-content--chat-open {
-      min-height: calc(100dvh - 72px);
       gap: 0.75rem;
       padding: 0.75rem 1rem calc(5.5rem + env(safe-area-inset-bottom));
     }
 
     .room-stage {
-      min-height: 0;
+      container-type: normal;
       overflow: visible;
       border: 0;
       background: transparent;
@@ -193,31 +158,16 @@
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 0.5rem;
       padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
-      transform: none;
       border-radius: 0;
       background: var(--color-surface);
     }
 
     .room-side-panel {
-      width: 100%;
-      height: max(32rem, min(68dvh, 44rem));
-      min-height: 0;
       padding: 1rem;
     }
 
-    .room-presentation-layout,
-    .room-presentation-layout--solo {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
     .room-presentation-frame {
-      width: min(100%, calc((100dvh - 17rem) * 16 / 9));
       padding: 0.5rem;
-    }
-
-    .room-pip-grid {
-      grid-template-columns: minmax(0, 1fr);
-      overflow: visible;
     }
   }
 }

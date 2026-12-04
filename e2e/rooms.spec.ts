@@ -813,7 +813,7 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
     camButton.boundingBox(),
     shareButton.boundingBox(),
   ]);
-  expect(controlsStyle.position).toBe(mobile ? 'fixed' : 'absolute');
+  expect(controlsStyle.position).toBe(mobile ? 'fixed' : 'static');
   if (mobile) {
     expect(controlsStyle.flexWrap).toBe('nowrap');
   } else {
@@ -881,9 +881,45 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   }
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-pantalla-compartida.png`, fullPage: true, scale: 'css' });
 
+  const chatToggle = page.getByRole('button', { name: 'Chat', exact: true });
+  for (const [width, height] of [[1920, 600], [1280, 720], [1024, 768], [820, 1180], [390, 844], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    if (await chatPanel.isVisible()) await chatToggle.click();
+    for (const card of await page.locator('.room-presentation-frame, .room-pip-card').all()) {
+      const box = (await card.boundingBox())!;
+      expect(Math.abs(box.height - box.width * 9 / 16), `16:9 at ${width}×${height}`).toBeLessThan(1);
+    }
+
+    if (width >= 768) {
+      const [presentationBox, toolbarBox] = await Promise.all([
+        page.locator('.room-presentation-layout').boundingBox(),
+        controls.boundingBox(),
+      ]);
+      const toolbarGap = toolbarBox!.y - (presentationBox!.y + presentationBox!.height);
+      expect(toolbarGap).toBeGreaterThanOrEqual(0);
+      expect(toolbarGap).toBeLessThanOrEqual(24);
+    }
+
+    await chatToggle.click();
+    const [frameBox, panelBox] = await Promise.all([
+      page.locator('.room-presentation-frame').boundingBox(),
+      chatPanel.boundingBox(),
+    ]);
+    expect(Math.abs(frameBox!.height - frameBox!.width * 9 / 16)).toBeLessThan(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (width >= 1024) {
+      expect(panelBox!.x).toBeGreaterThan(frameBox!.x + frameBox!.width);
+    } else {
+      const stageBox = (await stage.boundingBox())!;
+      expect(panelBox!.y - (stageBox.y + stageBox.height)).toBeGreaterThanOrEqual(0);
+      expect(panelBox!.y - (stageBox.y + stageBox.height)).toBeLessThanOrEqual(24);
+    }
+    await chatToggle.click();
+  }
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+
   await controls.getByRole('button', { name: 'Dejar de compartir' }).click();
   await expect(surface).toHaveCount(0);
-  const chatToggle = page.getByRole('button', { name: 'Chat', exact: true });
   if (!(await chatPanel.isVisible())) await chatToggle.click();
   await expect(chatPanel).toBeVisible();
   await chatToggle.click();
@@ -945,17 +981,18 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
 
   const [panelBox, panelStyle, avatarBox] = await Promise.all([
     panel.boundingBox(),
-    panel.evaluate(el => ({ minHeight: getComputedStyle(el).minHeight, paddingLeft: getComputedStyle(el).paddingLeft })),
+    panel.evaluate(el => ({ paddingLeft: getComputedStyle(el).paddingLeft })),
     avatar.boundingBox(),
   ]);
 
   expect(Math.round(avatarBox!.width)).toBe(30);
   expect(Math.round(avatarBox!.height)).toBe(30);
   if (mobile) {
-    expect(Number.parseFloat(panelStyle.minHeight)).toBeGreaterThanOrEqual(420);
+    expect(panelBox!.height).toBeGreaterThanOrEqual(420);
     expect(panelStyle.paddingLeft).toBe('16px');
   } else {
-    expect(Math.round(panelBox!.width)).toBe(await page.evaluate(() => window.innerWidth - 48));
+    const stageBox = await page.locator('.room-stage').boundingBox();
+    expect(panelBox!.x).toBeGreaterThan(stageBox!.x + stageBox!.width);
     expect(panelBox!.height).toBeGreaterThanOrEqual(540);
   }
 });
