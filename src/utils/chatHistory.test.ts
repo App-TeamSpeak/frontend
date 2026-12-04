@@ -73,6 +73,36 @@ describe('chatHistory', () => {
     ]);
   });
 
+  it('BUG-005: ordena por timestamp e ID aunque REST y Socket lleguen en distinto orden', () => {
+    const a = { id: 'a', createdAt: '2026-01-01T12:00:00Z' };
+    const b = { id: 'b', createdAt: a.createdAt };
+    const c = { id: 'c', createdAt: a.createdAt };
+    expect(appendLiveMessage([c, a], b)).toEqual([a, b, c]);
+    expect(mergeHistoryPage([c, a], [b, a], 'catchup')).toEqual([a, b, c]);
+  });
+
+  it('BUG-005: propiedad de idempotencia y orden para 32 intervalos y llegadas intercaladas', () => {
+    for (let seed = 0; seed < 32; seed += 1) {
+      const count = (seed * 37) % 121;
+      const items = Array.from({ length: count }, (_, index) => ({
+        id: `m${String(index).padStart(3, '0')}`,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, index % 4)).toISOString(),
+      }));
+      let state = seed + 1;
+      const shuffled = [...items];
+      for (let index = shuffled.length - 1; index > 0; index -= 1) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        const other = state % (index + 1);
+        [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
+      }
+      let current = shuffled.slice(0, Math.floor(count / 2)).reduce((messages, item) => appendLiveMessage(messages, item), [] as typeof items);
+      current = mergeHistoryPage(current, shuffled, 'catchup');
+      current = mergeHistoryPage(current, shuffled, 'catchup');
+      const expected = [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      expect(current.map(item => item.id), `seed=${seed}`).toEqual(expected.map(item => item.id));
+    }
+  });
+
   it('normaliza resultados paginados y arreglos heredados', () => {
     const msg = { id: 'm1', roomId: 'r1', authorId: 'u1', text: 'Hola', createdAt: '2026-01-01T00:00:00Z' };
     expect(normalizeHistoryResult({ messages: [msg], nextCursor: 'abc' })).toEqual({

@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { browserLocalPersistence, browserPopupRedirectResolver, browserSessionPersistence, connectAuthEmulator, indexedDBLocalPersistence, initializeAuth } from 'firebase/auth';
 
 const providedConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -21,7 +21,22 @@ const firebaseConfig = Object.values(providedConfig).every(Boolean) ? providedCo
 };
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const firebaseAuth = getAuth(firebaseApp);
+// Bind Auth's storage listener to the persistence used by configureAuth from the start.
+// Keep the existing fallbacks so the SDK can migrate an older persisted session.
+export const firebaseAuth = initializeAuth(firebaseApp, {
+  persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+  // The Node SDK exports an unsupported-operation object instead of a browser resolver.
+  popupRedirectResolver: typeof browserPopupRedirectResolver === 'function' ? browserPopupRedirectResolver : undefined,
+});
+
+if (import.meta.env.VITE_LAB_MODE === 'true') {
+  const url = import.meta.env.VITE_LAB_AUTH_URL;
+  if (!import.meta.env.DEV || providedConfig.projectId !== 'demo-teamspeak-tests'
+    || typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(url)) {
+    throw new Error('LAB_AUTH_CONFIGURATION_INVALID');
+  }
+  connectAuthEmulator(firebaseAuth, url, { disableWarnings: true });
+}
 
 export function assertFirebaseConfiguration() {
   const missing = Object.entries(providedConfig)

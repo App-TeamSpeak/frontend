@@ -85,4 +85,16 @@ describe('MediaSignalQueue', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(emit).toHaveBeenCalledTimes(2);
   });
+
+  it('mantiene una demora de estado aislada del intercambio SDP de otro peer', async () => {
+    const { emit, queue } = setup();
+    queue.send('media:state', { microphone: true, camera: true });
+    queue.send('webrtc:offer', { toUserId: 'peer-b', description: { type: 'offer', sdp: 'offer' } });
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(emit.mock.calls.map(([event]) => event)).toEqual(['media:state', 'webrtc:offer']);
+    emit.mock.calls[1][2]({ ok: true });
+    emit.mock.calls[0][2]({ ok: true });
+    await vi.waitFor(() => expect(queue).toBeDefined());
+    queue.close();
+  });
 });

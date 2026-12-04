@@ -77,7 +77,9 @@ async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, 
         disconnect() { window.removeEventListener('team-room-relay', forward); },
         emit(event, payload, ack) {
           if (event === 'room:join') joinAck = ack;
-          void window.emitRoomSocket({ event, payload });
+          void window.emitRoomSocket({ event, payload }).then(() => {
+            if (event !== 'room:join') ack?.({ ok: true });
+          });
         },
       };
     }`,
@@ -128,6 +130,16 @@ test('la sala real renderiza y transmite medios entre participantes de dos sesio
     });
     await expect.poll(() => player.evaluate(element => (element as HTMLMediaElement).currentTime)).toBeGreaterThan(0);
   }
+
+  await receiver.getByRole('button', { name: 'Cámara apagada' }).click();
+  const reciprocalCamera = sender.getByLabel('Cámara de Luis Herrera', { exact: true });
+  await expect(reciprocalCamera).toBeAttached();
+  await expect.poll(() => reciprocalCamera.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+
+  await receiver.getByRole('button', { name: 'Compartir pantalla' }).click();
+  const reciprocalScreen = sender.getByLabel('Pantalla de Luis Herrera', { exact: true });
+  await expect(reciprocalScreen).toBeAttached();
+  await expect.poll(() => reciprocalScreen.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
 
   const capture = await sender.getByLabel('Pantalla de Ana Martínez · Tú').evaluateHandle(element =>
     ((element as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]
