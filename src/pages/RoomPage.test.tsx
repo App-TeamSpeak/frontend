@@ -108,6 +108,33 @@ describe('RoomPage', () => {
     expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:2', expect.stringMatching(/^[a-f0-9]{64}$/));
   });
 
+  it('reconcilia snapshots repetidos sin crear proveedores Metered duplicados', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: true, camera: false, sharing: false } } });
+    });
+
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+    expect(mocks.getMeteredMediaToken).toHaveBeenCalledOnce();
+    expect(mocks.meteredPeers[0]?.close).not.toHaveBeenCalled();
+  });
+
   it('ignora perfiles pendientes durante una desconexión temporal de Metered', async () => {
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });

@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import { firebaseAuth } from '../../../firebase';
+import { api, type Room } from '../../../services/api';
+import type { AuthUser } from '../../../services/auth';
+import type { RoomAvDialogKind } from '../../../components/RoomAvDialog';
+import { roomError } from '../../../utils/roomError';
+import { RoomMedia, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
+import { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
+import { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
+import { useRoomParticipants } from './useRoomParticipants';
+import { bindRoomParticipantEvents } from '../realtime/participantEvents';
+import { bindRoomChatEvents } from '../realtime/chatEvents';
+import { useRoomChat } from './useRoomChat';
+import { useRoomMediaControls } from './useRoomMediaControls';
+import { startRoomSession } from '../session/roomSessionRuntime';
+import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
+
+function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
+const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
+
+export function useRoomSession({ roomId, account }: { roomId: string; account: AuthUser | null }) {
+  const configuredMediaProvider = import.meta.env.VITE_MEDIA_PROVIDER as string | undefined;
+  const mediaProviderValid = configuredMediaProvider === 'legacy' || configuredMediaProvider === 'metered-peer';
+  const mediaProvider = configuredMediaProvider === 'metered-peer' ? 'metered-peer' : 'legacy';
+  const user = account;
+  const [room, setRoom] = useState<Room | null>(null);
+  const roster = useRoomParticipants(roomId, user?.id, user?.name);
+  const { participants } = roster;
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [notice, setNotice] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [canRetry, setCanRetry] = useState(false);
+  const [realtime, setRealtime] = useState<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>('connecting');
+  const [mediaOwner, setMediaOwner] = useState(true);
+  const [mediaProviderReady, setMediaProviderReady] = useState(false);
+  const [reception, setReception] = useState<Record<string, Record<string, string>>>({});
+  const [mic, setMic] = useState(false);
+  const [camera, setCamera] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [localTracks, setLocalTracks] = useState<MediaTracks>({});
+  const [remoteTracks, setRemoteTracks] = useState<Record<string, MediaTracks>>({});
+  const [connectionStates, setConnectionStates] = useState<Record<string, RTCPeerConnectionState>>({});
+  const [meteredRetryAvailable, setMeteredRetryAvailable] = useState(false);
+  const connectionStatesRef = useRef<Record<string, RTCPeerConnectionState>>({});
+  const [degradedPeers, setDegradedPeers] = useState<string[]>([]);
+  const [mediaNotice, setMediaNotice] = useState<{ kind: 'capture' | 'connection'; text: string } | null>(null);
+  const roomMediaRef = useRef<RoomMedia | null>(null);
+  const meteredMediaRef = useRef<MeteredRoomMedia | null>(null);
+  const meteredSessionIdRef = useRef<string | null>(null);
+  const retainedTracksRef = useRef<MediaTracks>({});
+  const [showChat, setShowChat] = useState(false);
+  const [avChoice, setAvChoice] = useState<'chat' | 'media' | null>(null);
+  const [avDialog, setAvDialog] = useState<RoomAvDialogKind | null>(null);
+  const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+  const retryCatchupRef = useRef<(() => void) | null>(null);
+  const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentUserId = user?.id;
+  const getSocket = useCallback(() => socketRef.current, []);
+  const getCurrentMediaSession = useCallback(() => mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current, [mediaProvider]);
+  const onMeteredRetryStart = useCallback(() => setMeteredRetryAvailable(false), []);
+  const onMeteredRetryFinish = useCallback((session: MeteredRoomMedia, retried: boolean) => {
+    if (!retried) {
+      setMeteredRetryAvailable(session.canRetry);
+      return;
+    }
+    if (!Object.keys(retainedTracksRef.current).length) return;
+    const retained = retainedTracksRef.current;
+    void session.adoptLocalTracks(retained).then(() => {
+      if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
+    }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+  }, []);
+  const onLegacyRetry = useCallback((retried: number) => { if (retried) setDegradedPeers([]); }, []);
+  const mediaControls = useRoomMediaControls({
+    provider: mediaProvider,
+    isConnected: () => realtime === 'joined',
+    currentSession: getCurrentMediaSession,
+    setNotice: setMediaNotice,
+    setDialog: setAvDialog,
+    setChoice: setAvChoice,
+    onMeteredRetryStart,
+    onMeteredRetryFinish,
+    onLegacyRetry,
+  });
+  const { busy: avBusy, blockedDevices } = mediaControls;
+  const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
+  useEffect(() => startRoomSession({
+    roomId, currentUserId, user, retry, mediaProvider, mediaProviderValid, chat, roster,
+    state: { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setMediaOwner, setMediaProviderReady,
+      setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
+      setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
+    resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
+      socketRef, retryCatchupRef, noticeTimeoutRef, mediaControls },
+  }), [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory,
+    chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup,
+    roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile, mediaControls.cancelPendingCapture,
+    roster.remove, roster.cancelProfileRefresh, roster.applyMediaState, roster.applyScreenState,
+    roster.applyRemoteTracks, roster.refreshProfiles]);
+
+  const connected = realtime === 'joined';
+  const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime];
+  function useChatOnly() {
+    mediaControls.cancelPendingCapture();
+    setAvChoice('chat');
+    setAvDialog(null);
+    setShowChat(true);
+  }
+
+  function leaveRoom() {
+    if (!room) return null;
+    mediaControls.cancelPendingCapture();
+    roomMediaRef.current?.close();
+    roomMediaRef.current = null;
+    if (meteredMediaRef.current) void meteredMediaRef.current.close();
+    meteredMediaRef.current = null;
+    meteredSessionIdRef.current = null;
+    for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+    retainedTracksRef.current = {};
+    return { id: room.id, name: room.name };
+  }
+
+  const requestDevices = mediaControls.requestDevices;
+  const retryMediaConnections = mediaControls.retryConnections;
+  const toggleMedia = mediaControls.toggle;
+  async function saveRoomName(name: string) {
+    if (!room) return;
+    const updated = await api.updateRoom(room.id, { name });
+    setRoom(updated);
+    setManagementDialog(null);
+  }
+  async function deleteCurrentRoom() {
+    if (!room) return;
+    await api.deleteRoom(room.id);
+  }
+
+  return {
+    account: user,
+    room: { room, status, notice, currentUserId },
+    connection: { realtime, realtimeLabel: { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime], connected: realtime === 'joined', canRetry, retryJoin: () => setRetry(value => value + 1) },
+    presence: { roster, participants },
+    media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
+    chat,
+    ui: { showChat, setShowChat, managementDialog, setManagementDialog },
+    actions: { useChatOnly, leaveRoom, saveRoomName, deleteCurrentRoom, retryCatchup: () => retryCatchupRef.current?.() },
+  };
+}
