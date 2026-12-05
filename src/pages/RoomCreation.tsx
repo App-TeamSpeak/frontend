@@ -1,13 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { firebaseAuth } from '../firebase';
 import { api, ApiError, type Room } from '../services/api';
 import { roomError } from '../utils/roomError';
 import {
-  createRoomOperation, RoomOperationContext, useRoomOperation, withRoomDeadline,
+  RoomOperationContext, useRoomOperation, withRoomDeadline,
   RoomRequestTimeout, ROOM_CREATION_TIMEOUT_MS, ROOM_REVIEW_TIMEOUT_MS,
 } from './roomCreationState';
+import type { createRoomOperation } from './roomCreationState';
+
+export { RoomCreationSession } from './RoomCreationSession';
 
 export function CopyRoomId({ id, compact = false }: { id: string; compact?: boolean }) {
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -56,20 +59,6 @@ export function CopyRoomId({ id, compact = false }: { id: string; compact?: bool
       {feedback?.text ?? ''}
     </span>
   </div>;
-}
-
-export function RoomCreationSession({ children }: { children: ReactNode }) {
-  const uid = useOptionalAuth()?.user?.id;
-  const identity = firebaseAuth.currentUser;
-  const [session, setSession] = useState(() => ({ uid, identity, operation: createRoomOperation() }));
-  if (session.uid !== uid || session.identity !== identity) {
-    setSession({ uid, identity, operation: createRoomOperation() });
-  }
-  useLayoutEffect(() => {
-    session.operation.setActive(true);
-    return () => session.operation.setActive(false);
-  }, [session]);
-  return <RoomOperationContext.Provider value={session.operation}>{children}</RoomOperationContext.Provider>;
 }
 
 function CreationNavigation({ operation }: { operation: ReturnType<typeof createRoomOperation> }) {

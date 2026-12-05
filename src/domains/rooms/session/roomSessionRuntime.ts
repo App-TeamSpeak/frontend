@@ -5,10 +5,11 @@ import { firebaseAuth } from '../../../firebase';
 import { api } from '../../../services/api';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
-import { RoomMedia, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
+import type { RoomMedia, PeerDiagnostic, SignalEvent } from '../../../realtime/roomMedia';
 import type { MediaTracks } from '../../../realtime/mediaTypes';
-import { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
-import { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
+import type { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
+import type { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
+import { loadMediaProviderForSession, type LoadedMediaProvider } from '../../../realtime/mediaProviderLoader';
 import { bindRoomParticipantEvents } from '../realtime/participantEvents';
 import { bindRoomChatEvents } from '../realtime/chatEvents';
 import type { useRoomChat } from '../hooks/useRoomChat';
@@ -107,6 +108,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     let detachParticipantEvents: (() => void) | undefined;
     let detachChatEvents: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
+    let loadedMediaProvider: LoadedMediaProvider | null = null;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     let mediaProviderCompatible = false;
     const authorizationCodes = new Set([
@@ -223,7 +225,6 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             const backendProvider = await api.getMediaProvider();
             if (valid() && backendProvider.ready && backendProvider.provider === mediaProvider) {
               mediaProviderCompatible = true;
-              setMediaProviderReady(true);
             } else if (valid()) {
               setMediaNotice({ kind: 'connection', text: `Proveedores multimedia incompatibles: frontend=${mediaProvider}, backend=${backendProvider.provider}. Configura ambos con el mismo valor.` });
             }
@@ -234,6 +235,20 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         if (!mediaProviderCompatible) {
           if (!mediaProviderValid) setMediaNotice({ kind: 'connection', text: 'VITE_MEDIA_PROVIDER debe ser legacy o metered-peer. El audio y video están desactivados.' });
         }
+        if (mediaProviderCompatible) {
+          try {
+            loadedMediaProvider = await loadMediaProviderForSession(mediaProvider, valid);
+            if (!valid()) return;
+            if (loadedMediaProvider) setMediaProviderReady(true);
+          } catch {
+            if (valid()) {
+              mediaProviderCompatible = false;
+              setMediaProviderReady(false);
+              setMediaNotice({ kind: 'connection', text: 'No se pudo cargar el proveedor multimedia. El chat seguirá disponible y A/V permanecerá desactivado.' });
+            }
+          }
+        }
+        if (!valid()) return;
         const authenticatedId = identity.uid;
         const socket = io(realtimeUrl, { auth: callback => {
           void identity.getIdToken().then(token => callback({ token }), () => callback({}));
@@ -259,7 +274,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setNotice('');
           roster.clear();
           const local: MediaTracks = {};
-          if (mediaProviderCompatible && mediaProvider === 'legacy') mediaSignals = new MediaSignalQueue(socket, (target, payload) => {
+          const legacyProvider = loadedMediaProvider?.kind === 'legacy' ? loadedMediaProvider : null;
+          if (mediaProviderCompatible && legacyProvider) mediaSignals = new legacyProvider.MediaSignalQueue(socket, (target, payload) => {
             if (target) roomMediaRef.current?.signalFailed(target, payload as { connectionId?: string; negotiationId?: number });
             if (valid() && joined) setMediaNotice({ kind: 'connection', text: 'No se pudo enviar una señal de audio o video. Revisa la conexión e inténtalo de nuevo.' });
           });
@@ -267,7 +283,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) return;
             mediaSignals?.send('media:state', { microphone: Boolean(local.microphone), camera: Boolean(local.camera) });
           };
-          const media = mediaProviderCompatible && mediaProvider === 'legacy' ? new RoomMedia({
+          const media = mediaProviderCompatible && legacyProvider ? new legacyProvider.RoomMedia({
             userId: authenticatedId,
             onReception: (id, kind, state) => {
               if (valid() && joined) setReception(current => ({ ...current, [id]: { ...current[id], [kind]: state } }));
@@ -378,24 +394,25 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         const reconcileMedia = () => {
           if (!valid() || !joined || !latestMediaSessions || !ownMediaSession) return;
           const owner = latestMediaSessions[authenticatedId] === ownMediaSession;
+          const meteredProvider = loadedMediaProvider?.kind === 'metered-peer' ? loadedMediaProvider : null;
           setMediaOwner(owner);
           const media = roomMediaRef.current;
           media?.reconcileSessions(latestMediaSessions, ownMediaSession);
-          if (mediaProviderCompatible && mediaProvider === 'metered-peer' && owner && meteredMediaRef.current
+          if (mediaProviderCompatible && meteredProvider && owner && meteredMediaRef.current
             && meteredSessionIdRef.current !== ownMediaSession) {
             retainedTracksRef.current = meteredMediaRef.current.takeLocalTracks();
             void meteredMediaRef.current.close();
             meteredMediaRef.current = null;
             meteredSessionIdRef.current = null;
           }
-          if (mediaProviderCompatible && mediaProvider === 'metered-peer' && owner && !meteredMediaRef.current) {
+          if (mediaProviderCompatible && meteredProvider && owner && !meteredMediaRef.current) {
             const sessionProofBytes = crypto.getRandomValues(new Uint8Array(32));
             const sessionProof = Array.from(sessionProofBytes, byte => byte.toString(16).padStart(2, '0')).join('');
             let manager: MeteredRoomMedia | null = null;
             const isCurrentManager = () => manager !== null
               && meteredMediaRef.current === manager
               && meteredSessionIdRef.current === ownMediaSession;
-            manager = new MeteredRoomMedia({
+            manager = new meteredProvider.MeteredRoomMedia({
               token: () => api.getMeteredMediaToken(roomId, ownMediaSession, sessionProof),
               onLocal: (kind, track) => {
                 if (!isCurrentManager()) return;
