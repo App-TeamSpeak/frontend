@@ -1,23 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
-import { firebaseAuth } from '../../../firebase';
+import type { Socket } from 'socket.io-client';
 import { api, type Room } from '../../../services/api';
 import type { AuthUser } from '../../../services/auth';
 import type { RoomAvDialogKind } from '../../../components/RoomAvDialog';
-import { roomError } from '../../../utils/roomError';
-import { RoomMedia, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
-import { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
+import { RoomMedia, type MediaTracks } from '../../../realtime/roomMedia';
 import { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
 import { useRoomParticipants } from './useRoomParticipants';
-import { bindRoomParticipantEvents } from '../realtime/participantEvents';
-import { bindRoomChatEvents } from '../realtime/chatEvents';
 import { useRoomChat } from './useRoomChat';
 import { useRoomMediaControls } from './useRoomMediaControls';
 import { startRoomSession } from '../session/roomSessionRuntime';
 import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
-
-function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
-const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 
 export function useRoomSession({ roomId, account }: { roomId: string; account: AuthUser | null }) {
   const configuredMediaProvider = import.meta.env.VITE_MEDIA_PROVIDER as string | undefined;
