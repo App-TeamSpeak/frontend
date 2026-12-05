@@ -1,5 +1,5 @@
 import { roomError } from '../utils/roomError';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { firebaseAuth } from '../firebase';
@@ -22,7 +22,7 @@ import { bindRoomParticipantEvents } from '../domains/rooms/realtime/participant
 import { bindRoomChatEvents } from '../domains/rooms/realtime/chatEvents';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { formatNewMessagesLabel } from '../utils/chatScroll';
-import { useRoomChatHistory } from '../domains/rooms/hooks/useRoomChatHistory';
+import { useRoomChat } from '../domains/rooms/hooks/useRoomChat';
 import { mediaCaptureErrorMessage } from '../utils/mediaCaptureError';
 function errorIsPermission(error: unknown) {
   return ['NotAllowedError', 'PermissionDeniedError'].includes(mediaErrorName(error));
@@ -57,9 +57,6 @@ function RoomView({ roomId }: { roomId: string }) {
   const [room, setRoom] = useState<Room | null>(null);
   const roster = useRoomParticipants(roomId, user?.id, user?.name);
   const { participants } = roster;
-  const [sendingCount, setSendingCount] = useState(0);
-  const [chatError, setChatError] = useState('');
-  const [draft, setDraft] = useState('');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
@@ -92,14 +89,10 @@ function RoomView({ roomId }: { roomId: string }) {
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
-  const sendingCountRef = useRef(0);
-  const sendSeqRef = useRef(0);
-  const failedSendIdRef = useRef<number | null>(null);
-  const inFlightSendsRef = useRef<Map<number, string>>(new Map());
-  const chatErrorCooldownRef = useRef(false);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
-  const chat = useRoomChatHistory(roomId, currentUserId, { chatError, notice, realtime });
+  const getSocket = useCallback(() => socketRef.current, []);
+  const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
   useEffect(() => {
     let active = true;
     let joined = false;
@@ -177,15 +170,7 @@ function RoomView({ roomId }: { roomId: string }) {
       setMic(false);
       setCamera(false);
       setSharing(false);
-      sendingCountRef.current = 0;
-      setSendingCount(0);
       chat.outgoing.resetPendingSends();
-      if (inFlightSendsRef.current.size > 0) {
-        const unsent = Array.from(inFlightSendsRef.current.values()).join('\n');
-        inFlightSendsRef.current.clear();
-        setDraft(current => current || unsent);
-        setChatError('No pudimos enviar el mensaje por pérdida de conexión.');
-      }
     }
 
     function failRealtime(message: string, denied = false) {
@@ -584,15 +569,10 @@ function RoomView({ roomId }: { roomId: string }) {
         detachReconnect = () => socket.io.off('reconnect_failed', reconnectFailed);
         socket.on('error:message', ({ code }: { code?: string } = {}) => {
           if (!valid()) return;
-          if (code === 'AUTHORIZATION_BUSY' && joined && sendingCountRef.current === 0) return;
+          if (chat.outgoing.shouldSuppressSocketError(code, joined)) return;
           if (authorizationCodes.has(code ?? '') || joining) {
             denyOrFail(code, 'No pudimos ingresar a la sala en tiempo real.');
           } else if (joined) {
-            const isChatScopedError = code === 'MESSAGE_INVALID' || code === 'AUTHORIZATION_BUSY' || code === 'EVENT_FAILED' || code === 'AUTHORIZATION_UNAVAILABLE';
-            if (isChatScopedError && (sendingCountRef.current > 0 || chatErrorCooldownRef.current)) {
-              chatErrorCooldownRef.current = false;
-              return;
-            }
             const message = 'No pudimos completar la operación en tiempo real.';
             if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
             setNotice(message);
@@ -658,48 +638,11 @@ function RoomView({ roomId }: { roomId: string }) {
         socketRef.current = null;
       }
     };
-  }, [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory, chat.outgoing.resetPendingSends, chat.history.startCatchup, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
+  }, [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory, chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
     roster.remove, roster.cancelProfileRefresh, roster.applyMediaState, roster.applyScreenState,
     roster.applyRemoteTracks, roster.refreshProfiles]);
   const connected = realtime === 'joined';
   const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime];
-  function sendMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = draft.trim();
-    const socket = socketRef.current;
-    const identity = firebaseAuth.currentUser;
-    if (!connected || !socket?.connected || !text || text.length > 2000) return;
-    const connectionId = socket.id;
-    const sendId = ++sendSeqRef.current;
-    failedSendIdRef.current = null;
-    chatErrorCooldownRef.current = false;
-    setChatError('');
-    setDraft('');
-    inFlightSendsRef.current.set(sendId, text);
-    chat.outgoing.markSendStarted();
-    sendingCountRef.current += 1;
-    setSendingCount(sendingCountRef.current);
-    socket.volatile.timeout(12_000).emit('chat:send', { text }, (error: Error | null, ack?: { ok: boolean }) => {
-      if (socketRef.current !== socket || firebaseAuth.currentUser !== identity ||
-        !socket.connected || socket.id !== connectionId) return;
-      inFlightSendsRef.current.delete(sendId);
-      sendingCountRef.current = Math.max(0, sendingCountRef.current - 1);
-      setSendingCount(sendingCountRef.current);
-      if (error) {
-        chat.outgoing.cancelPendingSend();
-        failedSendIdRef.current = sendId;
-        chatErrorCooldownRef.current = true;
-        setChatError('No pudimos confirmar el envío. Revisa el historial antes de volver a enviarlo.');
-      } else if (!ack?.ok) {
-        chat.outgoing.cancelPendingSend();
-        failedSendIdRef.current = sendId;
-        setChatError('No pudimos enviar el mensaje.');
-        setDraft(current => current || text);
-      } else if (failedSendIdRef.current === null) {
-        setChatError('');
-      }
-    });
-  }
   function useChatOnly() {
     avRequest.current++;
     setAvBusy(false);
@@ -812,7 +755,7 @@ function RoomView({ roomId }: { roomId: string }) {
     await api.deleteRoom(room.id);
     navigate('/dashboard', { replace: true });
   }
-  const chatStatus = sendingCount > 0
+  const chatStatus = chat.outgoing.sendingCount > 0
     ? { text: 'Enviando mensaje…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
     : realtime === 'reconnecting'
       ? { text: 'Restableciendo conexión con la sala…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
@@ -954,5 +897,5 @@ function RoomView({ roomId }: { roomId: string }) {
           </li>
         ))}
       </ul>
-    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p>{chat.state.catchupStatus === 'error' && realtime === 'joined' && <button className={chatSecondaryBtn} type="button" onClick={() => retryCatchupRef.current?.()}>Reintentar recuperación del chat</button>}<div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={chat.elements.messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={chat.scroll.handleMessagesScroll}>{chat.state.nextCursor && chat.state.historyStatus === 'ready' && !chat.state.historyError && <button ref={chat.elements.loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={chat.state.loadingOlder} onClick={() => void chat.history.loadOlderMessages()}>{chat.state.loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{chat.state.historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{chat.state.historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{chat.state.historyError}</p><button ref={chat.elements.retryRef} className={chatSecondaryBtn} type="button" disabled={chat.state.loadingOlder} onClick={() => chat.state.historyStatus === 'error' ? chat.history.loadInitialHistory(true) : void chat.history.loadOlderMessages(true)}>Reintentar</button></div>}{chat.state.historyStatus === 'ready' && chat.state.catchupStatus !== 'loading' && chat.state.catchupStatus !== 'error' && !chat.state.historyError && chat.state.messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{chat.state.messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{chat.state.unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={chat.scroll.jumpToLatest}>{formatNewMessagesLabel(chat.state.unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={sendMessage}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !draft.trim()}>↑</button></form>{chatError && <p role="alert" className={chatAlertBanner}>{chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
+    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p>{chat.state.catchupStatus === 'error' && realtime === 'joined' && <button className={chatSecondaryBtn} type="button" onClick={() => retryCatchupRef.current?.()}>Reintentar recuperación del chat</button>}<div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={chat.elements.messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={chat.scroll.handleMessagesScroll}>{chat.state.nextCursor && chat.state.historyStatus === 'ready' && !chat.state.historyError && <button ref={chat.elements.loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={chat.state.loadingOlder} onClick={() => void chat.history.loadOlderMessages()}>{chat.state.loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{chat.state.historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{chat.state.historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{chat.state.historyError}</p><button ref={chat.elements.retryRef} className={chatSecondaryBtn} type="button" disabled={chat.state.loadingOlder} onClick={() => chat.state.historyStatus === 'error' ? chat.history.loadInitialHistory(true) : void chat.history.loadOlderMessages(true)}>Reintentar</button></div>}{chat.state.historyStatus === 'ready' && chat.state.catchupStatus !== 'loading' && chat.state.catchupStatus !== 'error' && !chat.state.historyError && chat.state.messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{chat.state.messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{chat.state.unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={chat.scroll.jumpToLatest}>{formatNewMessagesLabel(chat.state.unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={event => chat.outgoing.sendMessage(event, connected)}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={chat.outgoing.draft} onChange={event => chat.outgoing.setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !chat.outgoing.draft.trim()}>↑</button></form>{chat.outgoing.chatError && <p role="alert" className={chatAlertBanner}>{chat.outgoing.chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
 }

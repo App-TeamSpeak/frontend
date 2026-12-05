@@ -6,7 +6,7 @@
 - `src/domains/profiles/model/`: profile draft, validation, avatar URL rules.
 - `src/domains/rooms/presentation/`: participant view projection and shared participant types.
 - `src/domains/rooms/model/`: shared room chat payload types.
-- `src/domains/rooms/hooks/`: participant membership state and chat history lifecycle.
+- `src/domains/rooms/hooks/`: participant membership state and chat lifecycle.
 - `src/domains/rooms/realtime/`: participant and chat Socket.IO event subscriptions with explicit cleanup.
 - `src/realtime/`: room media providers and realtime media transport. See [`docs/webrtc-media-sessions.md`](docs/webrtc-media-sessions.md).
 - `src/services/api.ts` and `src/firebase.ts`: REST and Firebase adapters.
@@ -16,8 +16,8 @@
 
 - Camera, microphone, and screen controls: `src/pages/RoomPage.tsx`; provider lifecycle: `src/realtime/roomMedia.ts` and `src/realtime/meteredRoomMedia.ts`.
 - Remote audio/video/screen playback: `src/components/RoomMediaPlayer.tsx`, `src/components/RoomPresentation.tsx`, `src/components/RoomParticipantGrid.tsx`.
-- Chat history, pagination, catch-up, and live-message projection: `src/domains/rooms/hooks/useRoomChatHistory.ts`; Socket.IO receipt and cleanup: `src/domains/rooms/realtime/chatEvents.ts`.
-- Chat composition and sending acknowledgements: `src/pages/RoomPage.tsx`; ordering and formatting rules: `src/utils/chatHistory.ts` and `src/utils/chatScroll.ts`; REST adapter: `src/services/api.ts`.
+- Chat state, pagination, catch-up, sending acknowledgements, and live-message projection: `src/domains/rooms/hooks/useRoomChat.ts`; Socket.IO receipt and cleanup: `src/domains/rooms/realtime/chatEvents.ts`.
+- Chat form composition and generic room access errors: `src/pages/RoomPage.tsx`; ordering and formatting rules: `src/utils/chatHistory.ts` and `src/utils/chatScroll.ts`; REST adapter: `src/services/api.ts`.
 - Participant presence: `src/domains/rooms/hooks/useRoomParticipants.ts`, `src/domains/rooms/realtime/participantEvents.ts`, and `src/realtime/roomMedia.ts`.
 - Room permissions and session events: `src/pages/RoomPage.tsx` and the Realtime Socket.IO contract; preserve the ordering documented in `docs/webrtc-media-sessions.md`.
 - Profile editing: `src/pages/ProfilePage.tsx`, `src/domains/profiles/model/profileDraft.ts`, and `src/services/auth.ts`.

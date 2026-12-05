@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type UIEvent } from 'react';
+import type { Socket } from 'socket.io-client';
 import { firebaseAuth } from '../../../firebase';
 import { api, type Message } from '../../../services/api';
 import type { LiveRoomMessage } from '../model/chatMessage';
@@ -35,7 +36,7 @@ function fromMessage(message: Message, currentUserId?: string): RoomMessage {
   };
 }
 
-export function useRoomChatHistory(roomId: string, currentUserId: string | undefined, footer: { chatError: string; notice: string; realtime: string }) {
+export function useRoomChat(roomId: string, currentUserId: string | undefined, footer: { notice: string; realtime: string }, getSocket: () => Socket | null) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
@@ -44,6 +45,9 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [announcement, setAnnouncement] = useState('');
+  const [draft, setDraft] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [sendingCount, setSendingCount] = useState(0);
   const initialHistoryStarted = useRef(false);
   const olderPending = useRef(false);
   const historyAbort = useRef<AbortController | null>(null);
@@ -59,6 +63,11 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
   const seenMessageIds = useRef(new Set<string>());
   const userScrolledUp = useRef(false);
   const ownSendPendingCount = useRef(0);
+  const sendingCountRef = useRef(0);
+  const sendSequence = useRef(0);
+  const failedSendId = useRef<number | null>(null);
+  const inFlightSends = useRef(new Map<number, string>());
+  const chatErrorCooldown = useRef(false);
   const previousFooterState = useRef<{ chatError: string; notice: string; realtime: string } | null>(null);
   const mounted = useRef(true);
 
@@ -218,11 +227,11 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
     const action = pendingScrollAction.current;
     const container = messagesListRef.current;
     const footerChanged = previousFooterState.current !== null && (
-      previousFooterState.current.chatError !== footer.chatError
+      previousFooterState.current.chatError !== chatError
       || previousFooterState.current.notice !== footer.notice
       || previousFooterState.current.realtime !== footer.realtime
     );
-    previousFooterState.current = footer;
+    previousFooterState.current = { chatError, ...footer };
     if (action && container) {
       pendingScrollAction.current = null;
       if (action.type === 'preserve-prepend') container.scrollTop = Math.max(0, action.scrollTop + (container.scrollHeight - action.scrollHeight));
@@ -236,7 +245,7 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
       if (target === 'older' && loadMoreRef.current && !loadMoreRef.current.disabled) loadMoreRef.current.focus({ preventScroll: true });
       else (retryRef.current ?? container)?.focus({ preventScroll: true });
     }
-  }, [messages, nextCursor, loadingOlder, historyError, footer.chatError, footer.notice, footer.realtime]);
+  }, [messages, nextCursor, loadingOlder, historyError, chatError, footer.notice, footer.realtime]);
 
   const handleMessagesScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const atBottom = isNearBottom(event.currentTarget);
@@ -253,9 +262,63 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
     container?.focus();
   }, []);
 
-  const markOwnSendStarted = useCallback(() => { ownSendPendingCount.current++; }, []);
-  const cancelOwnSendPending = useCallback(() => { ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1); }, []);
-  const resetOwnSendPending = useCallback(() => { ownSendPendingCount.current = 0; }, []);
+  const sendMessage = useCallback((event: FormEvent<HTMLFormElement>, canSend: boolean) => {
+    event.preventDefault();
+    const text = draft.trim();
+    const socket = getSocket();
+    const identity = firebaseAuth.currentUser;
+    if (!canSend || !socket?.connected || !text || text.length > 2000) return;
+    const connectionId = socket.id;
+    const sendId = ++sendSequence.current;
+    failedSendId.current = null;
+    chatErrorCooldown.current = false;
+    setChatError('');
+    setDraft('');
+    inFlightSends.current.set(sendId, text);
+    ownSendPendingCount.current++;
+    sendingCountRef.current++;
+    setSendingCount(sendingCountRef.current);
+    socket.volatile.timeout(12_000).emit('chat:send', { text }, (error: Error | null, ack?: { ok: boolean }) => {
+      if (getSocket() !== socket || firebaseAuth.currentUser !== identity || !socket.connected || socket.id !== connectionId) return;
+      inFlightSends.current.delete(sendId);
+      sendingCountRef.current = Math.max(0, sendingCountRef.current - 1);
+      setSendingCount(sendingCountRef.current);
+      if (error) {
+        ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1);
+        failedSendId.current = sendId;
+        chatErrorCooldown.current = true;
+        setChatError('No pudimos confirmar el envío. Revisa el historial antes de volver a enviarlo.');
+      } else if (!ack?.ok) {
+        ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1);
+        failedSendId.current = sendId;
+        setChatError('No pudimos enviar el mensaje.');
+        setDraft(current => current || text);
+      } else if (failedSendId.current === null) {
+        setChatError('');
+      }
+    });
+  }, [draft, getSocket]);
+  const resetPendingSends = useCallback(() => {
+    sendingCountRef.current = 0;
+    setSendingCount(0);
+    ownSendPendingCount.current = 0;
+    if (inFlightSends.current.size > 0) {
+      const unsent = Array.from(inFlightSends.current.values()).join('\n');
+      inFlightSends.current.clear();
+      setDraft(current => current || unsent);
+      setChatError('No pudimos enviar el mensaje por pérdida de conexión.');
+    }
+  }, []);
+  const shouldSuppressSocketError = useCallback((code: string | undefined, joined: boolean) => {
+    if (code === 'AUTHORIZATION_BUSY' && joined && sendingCountRef.current === 0) return true;
+    const isChatScopedError = code === 'MESSAGE_INVALID' || code === 'AUTHORIZATION_BUSY'
+      || code === 'EVENT_FAILED' || code === 'AUTHORIZATION_UNAVAILABLE';
+    if (joined && isChatScopedError && (sendingCountRef.current > 0 || chatErrorCooldown.current)) {
+      chatErrorCooldown.current = false;
+      return true;
+    }
+    return false;
+  }, []);
 
   return {
     state: { messages, historyStatus, historyError, catchupStatus, nextCursor, loadingOlder, unreadCount, announcement },
@@ -264,9 +327,13 @@ export function useRoomChatHistory(roomId: string, currentUserId: string | undef
     incoming: handleLiveMessage,
     scroll: { handleMessagesScroll, jumpToLatest },
     outgoing: {
-      markSendStarted: markOwnSendStarted,
-      cancelPendingSend: cancelOwnSendPending,
-      resetPendingSends: resetOwnSendPending,
+      draft,
+      setDraft,
+      chatError,
+      sendingCount,
+      sendMessage,
+      resetPendingSends,
+      shouldSuppressSocketError,
     },
   };
 }
