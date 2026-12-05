@@ -24,7 +24,7 @@ The route totals below are JavaScript only. They sum the entry chunk, the route'
 | Room create / join | 489.42 kB | 153.57 kB |
 | Public placeholder pages | 501.42 kB | 156.67 kB |
 | Room page, before selected provider | 592.75 kB | 185.61 kB |
-| Room + legacy provider | 615.08 kB | 191.85 kB |
+| Room + legacy provider | 615.08 kB | 191.86 kB |
 | Room + MeteredPeer provider | 655.37 kB | 202.36 kB |
 
 `roomMedia` and `mediaSignalQueue` are emitted as deferred legacy chunks; `meteredRoomMedia` is emitted separately and deferred. The provider loader imports only the selected provider. To reproduce: build `origin/main` and the feature branch with the same lockfile; enable Vite's manifest; for each route, add its manifest entry to `index.html`, recursively follow `imports` (not `dynamicImports`), resolving import strings first as manifest keys and then as emitted file paths, and sum emitted `.js` byte sizes and `gzipSync` sizes. For provider totals, also include the selected provider module and its static imports. Count deployment artifacts under `dist` while excluding `.vite/manifest.json`.
