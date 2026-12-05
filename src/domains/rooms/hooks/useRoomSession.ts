@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { api, type Room } from '../../../services/api';
 import type { AuthUser } from '../../../services/auth';
-import type { RoomAvDialogKind } from '../../../components/RoomAvDialog';
-import { RoomMedia, type MediaTracks } from '../../../realtime/roomMedia';
+import type { RoomAvDialogKind } from '../model/roomAvDialog';
+import { RoomMedia } from '../../../realtime/roomMedia';
+import type { MediaTracks } from '../../../realtime/mediaTypes';
 import { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
 import { useRoomParticipants } from './useRoomParticipants';
 import { useRoomChat } from './useRoomChat';
-import { useRoomMediaControls } from './useRoomMediaControls';
+import { useRoomMediaControls, type RoomMediaControlSession } from './useRoomMediaControls';
 import { startRoomSession } from '../session/roomSessionRuntime';
 import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
 
@@ -47,22 +48,15 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const releaseMediaRef = useRef<(() => void) | null>(null);
+  const meteredRetryFinishRef = useRef<((session: RoomMediaControlSession, retried: boolean) => void) | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
   const getSocket = useCallback(() => socketRef.current, []);
   const getCurrentMediaSession = useCallback(() => mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current, [mediaProvider]);
   const onMeteredRetryStart = useCallback(() => setMeteredRetryAvailable(false), []);
-  const onMeteredRetryFinish = useCallback((session: MeteredRoomMedia, retried: boolean) => {
-    if (!retried) {
-      setMeteredRetryAvailable(session.canRetry);
-      return;
-    }
-    if (!Object.keys(retainedTracksRef.current).length) return;
-    const retained = retainedTracksRef.current;
-    void session.adoptLocalTracks(retained).then(() => {
-      if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
-    }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+  const onMeteredRetryFinish = useCallback((session: RoomMediaControlSession, retried: boolean) => {
+    meteredRetryFinishRef.current?.(session, retried);
   }, []);
   const onLegacyRetry = useCallback((retried: number) => { if (retried) setDegradedPeers([]); }, []);
   const mediaControls = useRoomMediaControls({
@@ -84,7 +78,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
       setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
     resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
-      releaseMediaRef,
+      releaseMediaRef, meteredRetryFinishRef,
       socketRef, retryCatchupRef, noticeTimeoutRef, mediaControls },
   }), [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory,
     chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup,

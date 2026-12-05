@@ -1,6 +1,12 @@
 import type { Socket } from 'socket.io-client';
-import type { RoomMedia } from '../../../realtime/roomMedia';
 import type { useRoomParticipants } from '../hooks/useRoomParticipants';
+
+type LegacyParticipantMedia = {
+  addParticipant(userId: string): void;
+  removeParticipant(userId: string): void;
+  announceLocalState(): void;
+  expectVideo(userId: string, enabled: boolean): void;
+};
 
 type ParticipantRoster = Pick<ReturnType<typeof useRoomParticipants>,
   'add' | 'remove' | 'refreshProfiles' | 'applyMediaState' | 'applyScreenState'>;
@@ -20,7 +26,7 @@ type ParticipantEventContext = {
     requestSnapshot(): void;
   };
   legacyMedia: {
-    current(): RoomMedia | null;
+    current(): LegacyParticipantMedia | null;
   };
   roster: ParticipantRoster;
   queuePending: {

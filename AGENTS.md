@@ -14,12 +14,12 @@
 
 ## Change map
 
-- Camera, microphone, and screen controls: `src/pages/RoomPage.tsx`; provider lifecycle: `src/realtime/roomMedia.ts` and `src/realtime/meteredRoomMedia.ts`.
+- Camera, microphone, and screen controls: `src/domains/rooms/hooks/useRoomMediaControls.ts`; provider selection, session ownership, reconciliation, and lifecycle: `src/domains/rooms/session/roomSessionRuntime.ts`; provider adapters: `src/realtime/roomMedia.ts` and `src/realtime/meteredRoomMedia.ts`.
 - Remote audio/video/screen playback: `src/components/RoomMediaPlayer.tsx`, `src/components/RoomPresentation.tsx`, `src/components/RoomParticipantGrid.tsx`.
 - Chat state, pagination, catch-up, sending acknowledgements, and live-message projection: `src/domains/rooms/hooks/useRoomChat.ts`; Socket.IO receipt and cleanup: `src/domains/rooms/realtime/chatEvents.ts`.
 - Chat form composition and generic room access errors: `src/pages/RoomPage.tsx`; ordering and formatting rules: `src/utils/chatHistory.ts` and `src/utils/chatScroll.ts`; REST adapter: `src/services/api.ts`.
 - Participant presence: `src/domains/rooms/hooks/useRoomParticipants.ts`, `src/domains/rooms/realtime/participantEvents.ts`, and `src/realtime/roomMedia.ts`.
-- Room permissions and session events: `src/pages/RoomPage.tsx` and the Realtime Socket.IO contract; preserve the ordering documented in `docs/webrtc-media-sessions.md`.
+- Room permissions and session events: `src/domains/rooms/hooks/useRoomSession.ts` and `src/domains/rooms/session/roomSessionRuntime.ts`, plus the Realtime Socket.IO contract; preserve the ordering documented in `docs/webrtc-media-sessions.md`.
 - Profile editing: `src/pages/ProfilePage.tsx`, `src/domains/profiles/model/profileDraft.ts`, and `src/services/auth.ts`.
 - Room create/edit/delete: `src/pages/RoomCreation.tsx`, `src/pages/DashboardPage.tsx`, and `src/components/RoomManagementDialog.tsx`.
 

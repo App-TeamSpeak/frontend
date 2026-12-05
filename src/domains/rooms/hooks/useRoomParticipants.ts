@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../../services/api';
 import type { RoomParticipantView } from '../presentation/RoomParticipant';
-import type { MediaTracks } from '../../../realtime/roomMedia';
+import type { MediaTracks } from '../../../realtime/mediaTypes';
 
 export type RoomParticipant = RoomParticipantView & { mediaStateKnown?: boolean };
 export type ParticipantMediaState = { microphone?: boolean; camera?: boolean; sharing?: boolean };

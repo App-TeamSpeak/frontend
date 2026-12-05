@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import type { MediaKind } from '../../../realtime/roomMedia';
+import type { MediaKind } from '../../../realtime/mediaTypes';
+import type { RoomAvDialogKind } from '../model/roomAvDialog';
 import { mediaCaptureErrorMessage, mediaErrorName } from '../../../utils/mediaCaptureError';
 
-type MediaSession = {
+export type RoomMediaControlSession = {
   enable(kind: MediaKind): Promise<void>;
   toggle(kind: MediaKind): Promise<void>;
   retryConnections?(): number;
@@ -16,12 +17,12 @@ type MediaNotice = { kind: 'capture' | 'connection'; text: string } | null;
 type Options = {
   provider: 'legacy' | 'metered-peer';
   isConnected(): boolean;
-  currentSession(): MediaSession | null;
+  currentSession(): RoomMediaControlSession | null;
   setNotice(notice: MediaNotice): void;
-  setDialog(update: (current: 'permission' | 'guide' | 'leave' | null) => 'permission' | 'guide' | 'leave' | null): void;
+  setDialog(update: (current: RoomAvDialogKind | null) => RoomAvDialogKind | null): void;
   setChoice(choice: 'media'): void;
   onMeteredRetryStart(): void;
-  onMeteredRetryFinish(session: MediaSession, retried: boolean): void;
+  onMeteredRetryFinish(session: RoomMediaControlSession, retried: boolean): void;
   onLegacyRetry(count: number): void;
 };
 

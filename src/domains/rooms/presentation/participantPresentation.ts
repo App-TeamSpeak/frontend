@@ -1,4 +1,4 @@
-import type { MediaTracks } from '../../../realtime/roomMedia';
+import type { MediaTracks } from '../../../realtime/mediaTypes';
 import type { RoomParticipantView } from './RoomParticipant';
 
 export type RoomParticipant = RoomParticipantView & { mediaStateKnown?: boolean };

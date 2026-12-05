@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { RoomAvDialogKind } from '../domains/rooms/model/roomAvDialog';
 
-export type RoomAvDialogKind = 'permission' | 'guide' | 'leave';
+export type { RoomAvDialogKind } from '../domains/rooms/model/roomAvDialog';
 
 type Props = {
   kind: RoomAvDialogKind;

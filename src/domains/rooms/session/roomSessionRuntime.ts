@@ -5,7 +5,8 @@ import { firebaseAuth } from '../../../firebase';
 import { api } from '../../../services/api';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
-import { RoomMedia, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
+import { RoomMedia, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
+import type { MediaTracks } from '../../../realtime/mediaTypes';
 import { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
 import { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
 import { bindRoomParticipantEvents } from '../realtime/participantEvents';
@@ -13,7 +14,7 @@ import { bindRoomChatEvents } from '../realtime/chatEvents';
 import type { useRoomChat } from '../hooks/useRoomChat';
 import type { useRoomParticipants } from '../hooks/useRoomParticipants';
 import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
-import type { useRoomMediaControls } from '../hooks/useRoomMediaControls';
+import type { RoomMediaControlSession, useRoomMediaControls } from '../hooks/useRoomMediaControls';
 
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
@@ -54,6 +55,7 @@ type RoomSessionRuntimeContext = {
     retainedTracksRef: MutableRefObject<MediaTracks>;
     socketRef: MutableRefObject<Socket | null>;
     releaseMediaRef: MutableRefObject<(() => void) | null>;
+    meteredRetryFinishRef: MutableRefObject<((session: RoomMediaControlSession, retried: boolean) => void) | null>;
     retryCatchupRef: MutableRefObject<(() => void) | null>;
     noticeTimeoutRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
     mediaControls: Pick<ReturnType<typeof useRoomMediaControls>, 'cancelPendingCapture'>;
@@ -66,7 +68,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
   const { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
-    socketRef, releaseMediaRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
+    socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
 
     const releaseMedia = () => {
       mediaControls.cancelPendingCapture();
@@ -79,6 +81,19 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       retainedTracksRef.current = {};
     };
     releaseMediaRef.current = releaseMedia;
+
+    const finishMeteredRetry = (session: RoomMediaControlSession, retried: boolean) => {
+      if (!retried) {
+        setMeteredRetryAvailable(Boolean(session.canRetry));
+        return;
+      }
+      const retained = retainedTracksRef.current;
+      if (!session.adoptLocalTracks || !Object.keys(retained).length) return;
+      void Promise.resolve(session.adoptLocalTracks(retained)).then(() => {
+        if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
+      }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+    };
+    meteredRetryFinishRef.current = finishMeteredRetry;
 
     let joined = false;
     let joining = false;
@@ -376,9 +391,14 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           if (mediaProviderCompatible && mediaProvider === 'metered-peer' && owner && !meteredMediaRef.current) {
             const sessionProofBytes = crypto.getRandomValues(new Uint8Array(32));
             const sessionProof = Array.from(sessionProofBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-            const manager = new MeteredRoomMedia({
+            let manager: MeteredRoomMedia | null = null;
+            const isCurrentManager = () => manager !== null
+              && meteredMediaRef.current === manager
+              && meteredSessionIdRef.current === ownMediaSession;
+            manager = new MeteredRoomMedia({
               token: () => api.getMeteredMediaToken(roomId, ownMediaSession, sessionProof),
               onLocal: (kind, track) => {
+                if (!isCurrentManager()) return;
                 if (track) meteredLocalTracks[kind] = track;
                 else delete meteredLocalTracks[kind];
                 setLocalTracks({ ...meteredLocalTracks });
@@ -391,6 +411,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 currentSocket.emit('screen:state', { sharing: Boolean(meteredLocalTracks.screen) });
               },
               onRemote: (uid, tracks) => {
+                if (!isCurrentManager()) return;
                 setRemoteTracks(current => {
                   const next = { ...current };
                   if (Object.keys(tracks).length) next[uid] = tracks;
@@ -399,14 +420,18 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 });
                 roster.applyRemoteTracks(uid, tracks);
               },
-              onPeerState: (uid, state) => setConnectionStates(current => {
-                const next = { ...current };
-                if (state === 'closed') delete next[uid];
-                else next[uid] = state;
-                connectionStatesRef.current = next;
-                return next;
-              }),
+              onPeerState: (uid, state) => {
+                if (!isCurrentManager()) return;
+                setConnectionStates(current => {
+                  const next = { ...current };
+                  if (state === 'closed') delete next[uid];
+                  else next[uid] = state;
+                  connectionStatesRef.current = next;
+                  return next;
+                });
+              },
               onRoomState: state => {
+                if (!isCurrentManager()) return;
                 if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
                 else if (state === 'joined') {
                   setMeteredRetryAvailable(false);
@@ -414,6 +439,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 }
               },
               onError: (retryable, terminal) => {
+                if (!isCurrentManager()) return;
                 if (terminal) {
                   mediaProviderCompatible = false;
                   meteredMediaRef.current = null;
@@ -597,6 +623,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     return () => {
       lifecycle.close();
       if (releaseMediaRef.current === releaseMedia) releaseMediaRef.current = null;
+      if (meteredRetryFinishRef.current === finishMeteredRetry) meteredRetryFinishRef.current = null;
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       chat.history.cancelCatchup(false);
