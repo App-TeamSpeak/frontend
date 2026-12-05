@@ -79,7 +79,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const { busy: avBusy, blockedDevices } = mediaControls;
   const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
   useEffect(() => startRoomSession({
-    roomId, currentUserId, user, retry, mediaProvider, mediaProviderValid, chat, roster,
+    roomId, currentUserId, retry, mediaProvider, mediaProviderValid, chat, roster,
     state: { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setMediaOwner, setMediaProviderReady,
       setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },

@@ -3,7 +3,6 @@ import type { Socket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import { firebaseAuth } from '../../../firebase';
 import { api } from '../../../services/api';
-import type { AuthUser } from '../../../services/auth';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
 import { RoomMedia, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../../../realtime/roomMedia';
@@ -22,7 +21,6 @@ const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'ht
 type RoomSessionRuntimeContext = {
   roomId: string;
   currentUserId?: string;
-  user: AuthUser | null;
   retry: number;
   mediaProvider: 'legacy' | 'metered-peer';
   mediaProviderValid: boolean;
@@ -63,7 +61,7 @@ type RoomSessionRuntimeContext = {
 };
 
 export function startRoomSession(context: RoomSessionRuntimeContext): () => void {
-  const { roomId, currentUserId, user, retry, mediaProvider, mediaProviderValid, chat, roster } = context;
+  const { roomId, currentUserId, retry, mediaProvider, mediaProviderValid, chat, roster } = context;
   const { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setMediaOwner, setMediaProviderReady,
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
