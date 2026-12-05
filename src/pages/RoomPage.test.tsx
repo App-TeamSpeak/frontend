@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   createMessage: vi.fn(),
   updateRoom: vi.fn(),
   deleteRoom: vi.fn(),
-  socket: { on: vi.fn(), emit: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), removeAllListeners: vi.fn(), connected: true, active: true, io: { on: vi.fn(), off: vi.fn() } },
+  socket: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), removeAllListeners: vi.fn(), connected: true, active: true, io: { on: vi.fn(), off: vi.fn() } },
   io: vi.fn(),
   meteredPeers: [] as Array<{ options: { tokenProvider: () => Promise<string> }; close: ReturnType<typeof vi.fn>; emit: (event: string, payload: unknown) => void }>,
 }));
@@ -106,6 +106,98 @@ describe('RoomPage', () => {
     await waitFor(() => expect(mocks.meteredPeers).toHaveLength(2));
     expect(mocks.meteredPeers[0]?.close).toHaveBeenCalledOnce();
     expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:2', expect.stringMatching(/^[a-f0-9]{64}$/));
+  });
+
+  it('reconcilia snapshots repetidos sin crear proveedores Metered duplicados', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: true, camera: false, sharing: false } } });
+    });
+
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+    expect(mocks.getMeteredMediaToken).toHaveBeenCalledOnce();
+    expect(mocks.meteredPeers[0]?.close).not.toHaveBeenCalled();
+  });
+
+  it('ignora una revocación tardía del proveedor reemplazado', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+
+    let finishOldClose!: () => void;
+    mocks.meteredPeers[0]!.close.mockImplementationOnce(() => new Promise<void>(resolve => { finishOldClose = resolve; }));
+    act(() => mocks.meteredPeers[0]!.emit('error', { err: Object.assign(new Error('revoked'), { name: 'admin_disconnect' }) }));
+    await waitFor(() => expect(finishOldClose).toBeTypeOf('function'));
+    act(() => listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:2',
+      sessions: { u1: 'u1:2' }, media: { u1: { microphone: false, camera: false, sharing: false } } }));
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(2));
+
+    await act(async () => { finishOldClose(); });
+    expect(screen.queryByText(/El acceso multimedia fue revocado o expiró/)).not.toBeInTheDocument();
+    expect(mocks.meteredPeers[1]?.close).not.toHaveBeenCalled();
+  });
+
+  it('ignora perfiles pendientes durante una desconexión temporal de Metered', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.io.mockReturnValue(mocks.socket);
+    let resolveProfiles!: (profiles: Array<{ uid: string; name: string; avatarUrl: string | null }>) => void;
+    const profileResponse = new Promise<Array<{ uid: string; name: string; avatarUrl: string | null }>>(resolve => { resolveProfiles = resolve; });
+    mocks.listRoomParticipants.mockResolvedValueOnce([]).mockReturnValueOnce(profileResponse);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+    });
+    await waitFor(() => expect(mocks.listRoomParticipants).toHaveBeenCalledTimes(1));
+    act(() => listeners['room:participant-joined']({ userId: 'u2', authorName: 'Nombre declarado' }));
+    await waitFor(() => expect(mocks.listRoomParticipants).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText('Nombre declarado').length).toBeGreaterThan(0);
+
+    act(() => listeners.disconnect('transport close'));
+    await act(async () => {
+      resolveProfiles([{ uid: 'u2', name: 'Nombre actualizado', avatarUrl: null }]);
+      await profileResponse;
+    });
+    expect(screen.getAllByText('Nombre declarado').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Nombre actualizado')).not.toBeInTheDocument();
   });
 
   it('no selecciona legacy cuando el valor de proveedor está mal escrito', async () => {

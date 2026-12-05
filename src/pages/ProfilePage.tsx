@@ -1,4 +1,4 @@
-import { avatarUrlError, isAvatarUrl, ProfileAvatar, ProfileAvatarEditor } from '../components/ProfileAvatar';
+import { ProfileAvatar, ProfileAvatarEditor } from '../components/ProfileAvatar';
 import { ProfileEmailChange } from '../components/ProfileEmailChange';
 import { AccountDeletionDialog, AccountDeletionTrackingButton } from '../components/AccountDeletionDialog';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -7,39 +7,9 @@ import { useAuth } from '../auth/AuthContext';
 import { PageTitle } from '../components/PageTitle';
 import { ApiError, type UserProfile } from '../services/api';
 import { AuthError, refreshProfile, updateUserProfile } from '../services/auth';
-
-const fields = [
-  ['nombre', 'Nombre'],
-  ['apellido', 'Apellido'],
-  ['username', 'Nombre de usuario'],
-  ['avatarUrl', 'Avatar HTTPS (opcional)'],
-] as const;
-
-type Field = typeof fields[number][0];
-type Draft = Record<Field, string>;
-type FieldErrors = Partial<Record<Field, string>>;
+import { normalizeProfileDraft, profileDraftHasChanges, profileFields, profilePatchFromDraft, toProfileDraft, validateProfileDraft, type ProfileDraft, type ProfileDraftErrors } from '../domains/profiles/model/profileDraft';
 type Query = { status: 'loading' | 'incomplete' } | { status: 'error'; message: string } |
   { status: 'ready'; profile: UserProfile };
-
-function toDraft(profile: UserProfile): Draft {
-  return { nombre: profile.nombre, apellido: profile.apellido, username: profile.username, avatarUrl: profile.avatarUrl ?? '' };
-}
-
-function validate(draft: Draft): FieldErrors {
-  const errors: FieldErrors = {};
-  for (const field of ['nombre', 'apellido'] as const) {
-    if (!draft[field] || draft[field].length > 100) {
-      errors[field] = 'Escribe entre 1 y 100 caracteres.';
-    }
-  }
-  if (!/^[A-Za-z0-9_-]{8,30}$/.test(draft.username)) {
-    errors.username = 'Usa de 8 a 30 letras ASCII, números, guiones o guiones bajos.';
-  }
-  if (draft.avatarUrl && (!isAvatarUrl(draft.avatarUrl))) {
-    errors.avatarUrl = avatarUrlError;
-  }
-  return errors;
-}
 
 function errorMessage(error: unknown, action: 'cargar' | 'guardar') {
   const code = error instanceof ApiError || error instanceof AuthError ? error.code : '';
@@ -73,8 +43,8 @@ function ProfileContent({ uid }: { uid: string }) {
   const [emailBusy, setEmailBusy] = useState(false);
   const [query, setQuery] = useState<Query>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [errors, setErrors] = useState<ProfileDraftErrors>({});
   const [feedback, setFeedback] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -119,9 +89,7 @@ function ProfileContent({ uid }: { uid: string }) {
 
   const profile = query.status === 'ready' ? query.profile : null;
   const editing = draft !== null;
-  const changed = Boolean(profile && draft && fields.some(([field]) =>
-    toDraft(profile)[field] !== draft[field].trim(),
-  ));
+  const changed = Boolean(profile && draft && profileDraftHasChanges(profile, draft));
   const blocker = useBlocker(changed);
 
   useEffect(() => {
@@ -170,24 +138,17 @@ function ProfileContent({ uid }: { uid: string }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !profile || pending.current || saved || emailBusy) return;
-    const values: Draft = {
-      nombre: draft.nombre.trim(), apellido: draft.apellido.trim(),
-      username: draft.username.trim(), avatarUrl: draft.avatarUrl.trim(),
-    };
-    const invalid = validate(values);
+    const values = normalizeProfileDraft(draft);
+    const invalid = validateProfileDraft(values);
     setErrors(invalid);
     setFeedback('');
-    const firstInvalid = fields.find(([field]) => invalid[field]);
+    const firstInvalid = profileFields.find(([field]) => invalid[field]);
     if (firstInvalid) {
       const field = firstInvalid[0];
       document.getElementById(field === 'avatarUrl' ? 'profile-avatar-control' : `profile-${field}`)?.focus();
       return;
     }
-    const patch: Parameters<typeof updateUserProfile>[0] = {};
-    if (values.nombre !== profile.nombre) patch.nombre = values.nombre;
-    if (values.apellido !== profile.apellido) patch.apellido = values.apellido;
-    if (values.username !== profile.username) patch.username = values.username;
-    if ((values.avatarUrl || null) !== profile.avatarUrl) patch.avatarUrl = values.avatarUrl || null;
+    const patch = profilePatchFromDraft(profile, values);
     if (Object.keys(patch).length === 0) { endEditing(); return; }
 
     pending.current = true;
@@ -200,7 +161,7 @@ function ProfileContent({ uid }: { uid: string }) {
         return;
       }
       setQuery({ status: 'ready', profile: result.profile });
-      setDraft(toDraft(result.profile));
+      setDraft(toProfileDraft(result.profile));
       setUser(result.user);
       setSaved(true);
     } catch (error) {
@@ -210,9 +171,9 @@ function ProfileContent({ uid }: { uid: string }) {
       } else {
         setFeedback(errorMessage(error, 'guardar'));
         if (error instanceof ApiError && error.code === 'VALIDATION_ERROR' && Array.isArray(error.details)) {
-          const serverErrors: FieldErrors = {};
+          const serverErrors: ProfileDraftErrors = {};
           for (const issue of error.details) {
-            const field = fields.find(([key]) => key === issue?.path?.[0])?.[0];
+            const field = profileFields.find(([key]) => key === issue?.path?.[0])?.[0];
             if (field) serverErrors[field] = 'Revisa el valor de este campo.';
           }
           setErrors(serverErrors);
@@ -281,7 +242,7 @@ function ProfileContent({ uid }: { uid: string }) {
           {draft ? <form id="profile-edit-form" onSubmit={save} noValidate>
             <fieldset disabled={saving || saved} aria-busy={saving} className="grid min-w-0 grid-cols-2 gap-x-4 border-0 p-0 [&>*:nth-child(n+4)]:col-span-full">
               {identity}
-              {fields.slice(0, 3).map(([field, label]) => <div className="mb-3" key={field}>
+              {profileFields.slice(0, 3).map(([field, label]) => <div className="mb-3" key={field}>
                 <label className="mb-[7px] block text-sm font-medium" htmlFor={`profile-${field}`}>{label}</label>
                 <input className={inputClass} id={`profile-${field}`} value={draft[field]} required
                   autoComplete={field === 'nombre' ? 'given-name' : field === 'apellido' ? 'family-name' : 'username'}
@@ -309,7 +270,7 @@ function ProfileContent({ uid }: { uid: string }) {
             </>}
           </div>}
           {!draft && <button type="button" className={`${primaryBtn} absolute top-[130px] right-6 w-[calc((100%-26px)*364/1046-48px)] max-[900px]:static max-[900px]:mt-[26px] max-[900px]:w-full`} onClick={() => {
-            setDraft(toDraft(profile));
+            setDraft(toProfileDraft(profile));
             focusHeading();
           }}>Editar perfil</button>}
         </>}

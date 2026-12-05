@@ -1,6 +1,6 @@
 import { MeteredPeer, type RemotePeer, type StreamMetadata } from '@metered-ca/realtime';
 import type { MeteredMediaToken } from '../services/api';
-import type { MediaKind, MediaTracks } from './roomMedia';
+import type { MediaKind, MediaTracks } from './mediaTypes';
 
 type MediaState = 'connecting' | 'connected' | 'disconnected' | 'closed';
 type Callbacks = {

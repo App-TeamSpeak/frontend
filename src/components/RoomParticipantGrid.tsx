@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
-import type { Participant } from './RoomPresentation';
+import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
 const cardTones = ['bg-stage-active', 'bg-stage-card', 'bg-[#1d2d42]', 'bg-[#203447]'];
 const avatarTones = [

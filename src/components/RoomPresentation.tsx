@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
 import { ParticipantAvatar, ParticipantIndicators, participantBorder } from './RoomParticipantGrid';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
+import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
-export type Participant = { id?: string; name: string; initials: string; microphone: 'on' | 'off'; camera: 'on' | 'off'; active?: boolean; sharing?: boolean; cameraTrack?: MediaStreamTrack; avatarUrl?: string | null; reconnecting?: boolean; recentlyJoined?: boolean; speaking?: boolean };
+export type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
 export function PictureInPictureStrip({ participants }: { participants: Participant[] }) {
   const visible = participants.slice(0, 4);
