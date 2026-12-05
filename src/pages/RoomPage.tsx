@@ -17,6 +17,8 @@ import { MeteredRoomMedia } from '../realtime/meteredRoomMedia';
 import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 import { presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
+import { useRoomParticipants } from '../domains/rooms/hooks/useRoomParticipants';
+import { bindRoomParticipantEvents } from '../domains/rooms/realtime/participantEvents';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
 import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
@@ -35,7 +37,6 @@ type PendingScrollAction =
   | { type: 'to-bottom' }
   | null;
 type RoomMessage = { id: string; authorId: string; sender: string; initials: string; avatarTone: 0 | 1 | 2 | 3; time: string; createdAt: string; text: string };
-type RoomParticipant = Participant & { mediaStateKnown?: boolean };
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 function initials(value: string) { return value.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() || 'US'; }
@@ -62,7 +63,8 @@ function RoomView({ roomId }: { roomId: string }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [room, setRoom] = useState<Room | null>(null);
-  const [participants, setParticipants] = useState<RoomParticipant[]>([]);
+  const roster = useRoomParticipants(roomId, user?.id, user?.name);
+  const { participants } = roster;
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
@@ -103,12 +105,6 @@ function RoomView({ roomId }: { roomId: string }) {
   const avRequest = useRef(0);
   const chatToggleRef = useRef<HTMLButtonElement>(null);
   const [chatAnnouncement, setChatAnnouncement] = useState('');
-  const [participantAnnouncement, setParticipantAnnouncement] = useState<{ kind: 'join' | 'leave'; text: string } | null>(null);
-  useEffect(() => {
-    if (!participantAnnouncement) return;
-    const timer = window.setTimeout(() => setParticipantAnnouncement(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [participantAnnouncement]);
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const olderPendingRef = useRef(false);
@@ -275,11 +271,10 @@ function RoomView({ roomId }: { roomId: string }) {
     let confirmedParticipants: string[] | undefined;
     let confirmedParticipantNames: Record<string, string | null> = {};
     let confirmedParticipantAvatars: Record<string, string | null> = {};
-    let participantProfilesRequest = 0;
-    let participantProfilesRetry: ReturnType<typeof setTimeout> | undefined;
     let terminalMessage = '';
     let authorizationFailed = false;
     let detachReconnect: (() => void) | undefined;
+    let detachParticipantEvents: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     let mediaProviderCompatible = false;
@@ -288,16 +283,11 @@ function RoomView({ roomId }: { roomId: string }) {
       'PROFILE_INCONSISTENT', 'ACCOUNT_UNAVAILABLE', 'ACCOUNT_DELETION_PENDING',
       'ACCOUNT_DELETION_BLOCKED', 'ACCOUNT_DELETED', 'ROOM_NOT_FOUND', 'ROOM_ACCESS_DENIED',
     ]);
-    const joinHighlights = new Map<string, ReturnType<typeof setTimeout>>();
     const pendingMediaEvents: Array<
       | { type: 'signal'; event: SignalEvent; message: unknown }
       | { type: 'media-state'; fromUserId?: string; payload?: { microphone?: boolean; camera?: boolean } }
       | { type: 'screen-state'; fromUserId?: string; payload?: { sharing?: boolean } }
     > = [];
-    function clearJoinHighlights() {
-      for (const timer of joinHighlights.values()) clearTimeout(timer);
-      joinHighlights.clear();
-    }
     let iceServers: RTCIceServer[] | undefined;
     let joinTimer: ReturnType<typeof setTimeout> | undefined;
     let meteredLocalTracks: MediaTracks = {};
@@ -360,16 +350,13 @@ function RoomView({ roomId }: { roomId: string }) {
       mediaSignals = undefined;
       clearTimeout(joinTimer);
       generation++;
-      clearJoinHighlights();
+      roster.clear();
       joining = false;
       joined = false;
       acknowledged = false;
       confirmedParticipants = undefined;
       confirmedParticipantNames = {};
       confirmedParticipantAvatars = {};
-      participantProfilesRequest++;
-      clearTimeout(participantProfilesRetry);
-      participantProfilesRetry = undefined;
       iceServers = undefined;
       pendingMediaEvents.length = 0;
       if (preserveLocalMedia && mediaProvider === 'metered-peer' && meteredMediaRef.current) {
@@ -397,8 +384,6 @@ function RoomView({ roomId }: { roomId: string }) {
       avRequest.current++;
       setAvBusy(false);
       setAvDialog(current => current === 'leave' ? current : null);
-      setParticipants([]);
-      setParticipantAnnouncement(null);
       setMic(false);
       setCamera(false);
       setSharing(false);
@@ -429,17 +414,9 @@ function RoomView({ roomId }: { roomId: string }) {
         if (event.type === 'signal') {
           media.receive(event.event, event.message);
         } else if (event.type === 'media-state') {
-          setParticipants(current => current.map(item => item.id === event.fromUserId ? {
-            ...item,
-            microphone: event.payload?.microphone ? 'on' : 'off',
-            camera: event.payload?.camera ? 'on' : 'off',
-            mediaStateKnown: true,
-          } : item));
+          roster.applyMediaState(event.fromUserId, event.payload ?? {});
         } else if (event.fromUserId && event.fromUserId !== currentUserId && typeof event.payload?.sharing === 'boolean') {
-          const sharing = event.payload.sharing;
-          setParticipants(current => current.map(item => item.id === event.fromUserId
-            ? { ...item, sharing }
-            : item));
+          roster.applyScreenState(event.fromUserId, event.payload.sharing);
         }
       }
     }
@@ -509,7 +486,7 @@ function RoomView({ roomId }: { roomId: string }) {
           setRealtime('joined');
           startCatchup();
           setNotice('');
-          setParticipants([]);
+          roster.clear();
           const local: MediaTracks = {};
           if (mediaProviderCompatible && mediaProvider === 'legacy') mediaSignals = new MediaSignalQueue(socket, (target, payload) => {
             if (target) roomMediaRef.current?.signalFailed(target, payload as { connectionId?: string; negotiationId?: number });
@@ -580,7 +557,10 @@ function RoomView({ roomId }: { roomId: string }) {
             onConnectionError: () => setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video con todos los participantes. El chat sigue disponible; revisa la conexión y vuelve a intentarlo.' }),
           }) : null;
           roomMediaRef.current = media;
-          for (const uid of confirmedParticipants) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
+          for (const uid of confirmedParticipants) {
+            media?.addParticipant(uid);
+            roster.add(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
+          }
           if (media) {
             if (latestMediaSessions && ownMediaSession) media.reconcileSessions(latestMediaSessions, ownMediaSession);
             if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) {
@@ -593,7 +573,7 @@ function RoomView({ roomId }: { roomId: string }) {
             drainPendingMediaEvents();
             sendMediaState();
           }
-          refreshParticipantProfiles();
+          roster.refreshProfiles(confirmedParticipants ?? []);
           reconcileMedia();
         }
 
@@ -661,13 +641,7 @@ function RoomView({ roomId }: { roomId: string }) {
                   else delete next[uid];
                   return next;
                 });
-                setParticipants(current => current.map(item => item.id !== uid ? item : {
-                  ...item,
-                  microphone: tracks.microphone ? 'on' : 'off',
-                  camera: tracks.camera ? 'on' : 'off',
-                  sharing: Boolean(tracks.screen),
-                  mediaStateKnown: true,
-                }));
+                roster.applyRemoteTracks(uid, tracks);
               },
               onPeerState: (uid, state) => setConnectionStates(current => {
                 const next = { ...current };
@@ -727,11 +701,8 @@ function RoomView({ roomId }: { roomId: string }) {
           }
           const ids = Object.keys(latestMediaSessions);
           confirmedParticipants = ids;
-          for (const uid of ids) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
-          setParticipants(current => current.filter(item => item.id && ids.includes(item.id)).map(item => {
-            const state = latestMediaStates[item.id!];
-            return state && !item.active ? { ...item, microphone: state.microphone ? 'on' : 'off', camera: state.camera ? 'on' : 'off', sharing: state.sharing, mediaStateKnown: true } : item;
-          }));
+          for (const uid of ids) media?.addParticipant(uid);
+          roster.reconcile(ids, confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates);
         };
         socket.on('room:media-snapshot', (snapshot: { roomId: string; sessions: Record<string, string>; selfSessionId: string; revision: number; media: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> }) => {
           if (!valid() || snapshot.roomId !== roomId || (!joining && !joined)) return;
@@ -787,6 +758,7 @@ function RoomView({ roomId }: { roomId: string }) {
         });
         socket.on('disconnect', () => {
           if (!valid()) return;
+          roster.cancelProfileRefresh();
           if (mediaProvider === 'metered-peer' && socket.active && !authorizationFailed) {
             joined = false;
             joining = false;
@@ -867,101 +839,26 @@ function RoomView({ roomId }: { roomId: string }) {
           setMessages(current => appendLiveMessage(current, message));
           if (value.authorId !== currentUserId) setChatAnnouncement(`Nuevo mensaje de ${message.sender}, ${message.time}: ${message.text}`);
         });
-        function addParticipant(participantId: string, authorName?: string | null, avatarUrl?: string | null, announce = false) {
-          roomMediaRef.current?.addParticipant(participantId);
-          const isSelf = participantId === currentUserId;
-          const resolvedName = typeof authorName === 'string' ? authorName.trim() : '';
-          const name = isSelf
-            ? `${user?.name ?? 'Tú'} · Tú`
-            : resolvedName || `Usuario ${participantId.slice(0, 6)}`;
-          const participantInitials = isSelf
-            ? initials(user?.name ?? 'Tú')
-            : resolvedName ? initials(resolvedName) : 'US';
-          const highlight = announce && !isSelf;
-          if (highlight) {
-            clearTimeout(joinHighlights.get(participantId));
-            joinHighlights.set(participantId, setTimeout(() => {
-              joinHighlights.delete(participantId);
-              setParticipants(current => current.map(item =>
-                item.id === participantId ? { ...item, recentlyJoined: false } : item
-              ));
-            }, 3000));
-          }
-          setParticipants(current => {
-            const existing = current.some(item => item.id === participantId);
-            if (existing) return typeof avatarUrl === 'string'
-              ? current.map(item => item.id === participantId ? { ...item, avatarUrl } : item)
-              : current;
-            const next = [...current, { id: participantId, name, initials: participantInitials, microphone: 'off' as const, camera: 'off' as const, active: isSelf, recentlyJoined: highlight, avatarUrl: avatarUrl ?? undefined }];
-            if (highlight) setParticipantAnnouncement({ kind: 'join', text: `${name} se unió a la sala. ${next.length} participantes.` });
-            return next;
-          });
-        }
-        function refreshParticipantProfiles(retry = 0) {
-          clearTimeout(participantProfilesRetry);
-          participantProfilesRetry = undefined;
-          const requestId = ++participantProfilesRequest;
-          const expectedParticipants = [...(confirmedParticipants ?? [])];
-          void api.listRoomParticipants(roomId).then(profiles => {
-            if (!valid() || !joined || requestId !== participantProfilesRequest) return;
-            const byUid = new Map(profiles.map(profile => [profile.uid, profile]));
-            setParticipants(current => current.map(participant => {
-              const profile = participant.id ? byUid.get(participant.id) : undefined;
-              if (!profile) return participant;
-              return {
-                ...participant,
-                name: participant.active ? participant.name : profile.name,
-                initials: participant.active ? participant.initials : initials(profile.name),
-                avatarUrl: profile.avatarUrl,
-              };
-            }));
-            if (retry === 0 && expectedParticipants.some(uid => !byUid.has(uid))) {
-              participantProfilesRetry = setTimeout(() => refreshParticipantProfiles(1), 300);
-            }
-          }).catch(() => undefined);
-        }
-        socket.on('room:participant-joined', ({ userId, authorName, avatarUrl }: { userId: string; authorName?: string | null; avatarUrl?: string | null }) => { if (valid() && joined) {
-          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
-          if (confirmedParticipants && !confirmedParticipants.includes(userId)) confirmedParticipants = [...confirmedParticipants, userId];
-          addParticipant(userId, authorName, avatarUrl, true);
-          roomMediaRef.current?.announceLocalState();
-          refreshParticipantProfiles();
-        } });
-        socket.on('room:participant-left', ({ userId }: { userId: string }) => {
-          if (!valid() || !joined) return;
-          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
-          if (confirmedParticipants) confirmedParticipants = confirmedParticipants.filter(id => id !== userId);
-          clearTimeout(joinHighlights.get(userId));
-          joinHighlights.delete(userId);
-          roomMediaRef.current?.removeParticipant(userId);
-          setParticipants(current => {
-            const participant = current.find(item => item.id === userId);
-            const next = current.filter(item => item.id !== userId);
-            if (participant) setParticipantAnnouncement({ kind: 'leave', text: `${participant.name} salió de la sala. ${next.length} participantes.` });
-            return next;
-          });
-        });
-        socket.on('media:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { microphone?: boolean; camera?: boolean } }) => {
-          if (!valid()) return;
-          if (!joined) {
-            if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'media-state', fromUserId, payload });
-            return;
-          }
-          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
-          if (fromUserId) roomMediaRef.current?.expectVideo(fromUserId, Boolean(payload?.camera));
-          setParticipants(current => current.map(item => item.id === fromUserId ? { ...item, microphone: payload?.microphone ? 'on' : 'off', camera: payload?.camera ? 'on' : 'off', mediaStateKnown: true } : item));
-        });
-        socket.on('screen:state', ({ fromUserId, payload }: { fromUserId?: string; payload?: { sharing?: boolean } }) => {
-          if (!valid()) return;
-          if (!joined) {
-            if (joining && pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'screen-state', fromUserId, payload });
-            return;
-          }
-          if (ownMediaSession) { socket.emit('room:media-sync'); return; }
-          if (!fromUserId || fromUserId === currentUserId || typeof payload?.sharing !== 'boolean') return;
-          setParticipants(current => current.map(item =>
-            item.id === fromUserId ? { ...item, sharing: payload.sharing } : item
-          ));
+        detachParticipantEvents = bindRoomParticipantEvents(socket, {
+          currentUserId,
+          membership: {
+            isCurrent: valid,
+            isJoined: () => joined,
+            isJoining: () => joining,
+            ownsMediaSession: () => Boolean(ownMediaSession),
+          },
+          presence: {
+            addConfirmed: userId => { if (confirmedParticipants && !confirmedParticipants.includes(userId)) confirmedParticipants = [...confirmedParticipants, userId]; },
+            removeConfirmed: userId => { if (confirmedParticipants) confirmedParticipants = confirmedParticipants.filter(id => id !== userId); },
+            confirmedIds: () => confirmedParticipants ?? [],
+            requestSnapshot: () => socket.emit('room:media-sync'),
+          },
+          legacyMedia: { current: () => roomMediaRef.current },
+          roster,
+          queuePending: {
+            mediaState: (fromUserId, payload) => { if (pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'media-state', fromUserId, payload }); },
+            screenState: (fromUserId, payload) => { if (pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'screen-state', fromUserId, payload }); },
+          },
         });
         socket.connect();
       } catch {
@@ -977,9 +874,7 @@ function RoomView({ roomId }: { roomId: string }) {
       catchupAbortRef.current?.abort();
       if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
       noticeTimeoutRef.current = null;
-      participantProfilesRequest++;
-      clearTimeout(participantProfilesRetry);
-      clearJoinHighlights();
+      roster.clear();
       mediaSignals?.close();
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
@@ -992,13 +887,16 @@ function RoomView({ roomId }: { roomId: string }) {
       const socket = socketRef.current;
       if (socket) {
         if (joined) socket.emit('room:leave', { roomId });
+        detachParticipantEvents?.();
         socket.removeAllListeners();
         detachReconnect?.();
         socket.disconnect();
         socketRef.current = null;
       }
     };
-  }, [currentUserId, loadInitialHistory, roomId, user?.name, retry]);
+  }, [currentUserId, loadInitialHistory, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
+    roster.remove, roster.cancelProfileRefresh, roster.applyMediaState, roster.applyScreenState,
+    roster.applyRemoteTracks, roster.refreshProfiles]);
   const connected = realtime === 'joined';
   const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime];
   function sendMessage(event: FormEvent<HTMLFormElement>) {
@@ -1238,9 +1136,9 @@ function RoomView({ roomId }: { roomId: string }) {
         </div>
       </details>
     )}</div>{realtime === 'error' && notice && <p role="status" className="order-4 m-0 flex-[1_0_100%] pb-3 text-[13px] text-error">{notice}</p>}</header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chatAnnouncement}</p><div className={`${roomContentClass} ${showChat ? 'room-content--chat-open' : ''}`}><div className={roomStageClass} role="region" aria-labelledby="participants-title"><div className="-mx-2 flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes<span aria-hidden="true"> · {participants.length}</span></h2>
-      {connected && !presenter && !participantAnnouncement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
-      </div>{participantAnnouncement && <p className={`mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${participantAnnouncement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={participantAnnouncement.kind} aria-hidden="true">{participantAnnouncement.text}</p>}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{participantAnnouncement?.text}</p>{connected && !mic && !camera && !sharing && <p className="mx-auto my-2 flex w-fit max-w-full items-center gap-2 rounded-xl border border-border bg-subtle px-4 py-2 text-xs text-muted" role="status" aria-live="polite"><span aria-hidden="true" className="text-link">ⓘ</span><span>ARIA-LIVE · Micrófono silenciado y cámara apagada</span></p>}{presenters.length > 1 ? (
+      {connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
+      </div>{roster.announcement && <p className={`mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${roster.announcement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={roster.announcement.kind} aria-hidden="true">{roster.announcement.text}</p>}
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && !mic && !camera && !sharing && <p className="mx-auto my-2 flex w-fit max-w-full items-center gap-2 rounded-xl border border-border bg-subtle px-4 py-2 text-xs text-muted" role="status" aria-live="polite"><span aria-hidden="true" className="text-link">ⓘ</span><span>ARIA-LIVE · Micrófono silenciado y cámara apagada</span></p>}{presenters.length > 1 ? (
         <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2" role="region" aria-label="Pantallas compartidas">
           {presenters.map(activePresenter => <RoomPresentation
             key={activePresenter.id ?? activePresenter.name}
