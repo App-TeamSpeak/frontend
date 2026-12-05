@@ -177,6 +177,29 @@ describe('MeteredRoomMedia session stability', () => {
     expect(screen.track.stop).toHaveBeenCalledOnce();
   });
 
+  it('adopts existing live tracks and returns them without stopping during session replacement', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const local = stream();
+    const onLocal = vi.fn();
+    const session = manager(undefined, onLocal);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as {
+      added: Array<{ stream: MediaStream; metadata: unknown }>;
+      removed: MediaStream[];
+    };
+
+    await session.adoptLocalTracks({ camera: local.track });
+    expect(peer.added).toHaveLength(1);
+    expect(peer.added[0]?.metadata).toEqual({ role: 'camera', label: 'camera' });
+    expect(onLocal).toHaveBeenCalledWith('camera', local.track);
+
+    expect(session.takeLocalTracks()).toEqual({ camera: local.track });
+    expect(peer.removed).toEqual([peer.added[0]?.stream]);
+    expect(onLocal.mock.calls.at(-1)).toEqual(['camera']);
+    expect(local.track.stop).not.toHaveBeenCalled();
+    await session.close();
+  });
+
   it.each([1, 2, 3, 4, 5])('keeps only the state implied by %i rapid camera toggles', async count => {
     const firstCapture = deferred<MediaStream>();
     const first = stream();
