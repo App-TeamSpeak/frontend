@@ -7,6 +7,21 @@ export type RoomParticipant = RoomParticipantView & { mediaStateKnown?: boolean 
 export type ParticipantMediaState = { microphone?: boolean; camera?: boolean; sharing?: boolean };
 type ParticipantProfiles = Record<string, string | null | undefined>;
 
+function updateParticipant(
+  current: RoomParticipant[],
+  participantId: string,
+  update: (participant: RoomParticipant) => RoomParticipant,
+) {
+  const index = current.findIndex(participant => participant.id === participantId);
+  if (index < 0) return current;
+  const participant = current[index];
+  const updated = update(participant);
+  if (updated === participant) return current;
+  const next = current.slice();
+  next[index] = updated;
+  return next;
+}
+
 function initials(value: string) {
   return value.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() || 'US';
 }
@@ -21,11 +36,20 @@ function participantIdentity(participantId: string, currentUserId: string | unde
 
 export function useRoomParticipants(roomId: string, currentUserId?: string, currentUserName?: string) {
   const [participants, setParticipants] = useState<RoomParticipant[]>([]);
+  const participantsRef = useRef(participants);
   const [announcement, setAnnouncement] = useState<{ kind: 'join' | 'leave'; text: string } | null>(null);
   const joinHighlights = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const profileRequest = useRef(0);
   const profileRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sessionGeneration = useRef(0);
+
+  const updateParticipants = useCallback((update: (current: RoomParticipant[]) => RoomParticipant[]) => {
+    const current = participantsRef.current;
+    const next = update(current);
+    if (next === current) return;
+    participantsRef.current = next;
+    setParticipants(next);
+  }, []);
 
   const clear = useCallback(() => {
     sessionGeneration.current++;
@@ -34,9 +58,9 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
     profileRetry.current = undefined;
     for (const timer of joinHighlights.current.values()) clearTimeout(timer);
     joinHighlights.current.clear();
-    setParticipants([]);
+    updateParticipants(current => current.length ? [] : current);
     setAnnouncement(null);
-  }, []);
+  }, [updateParticipants]);
 
   const cancelProfileRefresh = useCallback(() => {
     profileRequest.current++;
@@ -58,30 +82,39 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
       clearTimeout(joinHighlights.current.get(participantId));
       joinHighlights.current.set(participantId, setTimeout(() => {
         joinHighlights.current.delete(participantId);
-        setParticipants(current => current.map(item => item.id === participantId ? { ...item, recentlyJoined: false } : item));
+        updateParticipants(current => updateParticipant(current, participantId, item => item.recentlyJoined
+          ? { ...item, recentlyJoined: false }
+          : item));
       }, 3000));
     }
-    setParticipants(current => {
-      const existing = current.some(item => item.id === participantId);
-      if (existing) return typeof avatarUrl === 'string'
-        ? current.map(item => item.id === participantId ? { ...item, avatarUrl } : item)
-        : current;
+    updateParticipants(current => {
+      const existingIndex = current.findIndex(item => item.id === participantId);
+      if (existingIndex >= 0) {
+        if (typeof avatarUrl !== 'string' || current[existingIndex]?.avatarUrl === avatarUrl) return current;
+        const next = current.slice();
+        next[existingIndex] = { ...current[existingIndex]!, avatarUrl };
+        return next;
+      }
+      const identity = participantIdentity(participantId, currentUserId, currentUserName, authorName);
       const next = [...current, { id: participantId, name: identity.name, initials: identity.initials, microphone: 'off' as const, camera: 'off' as const, active: identity.active, recentlyJoined: highlight, avatarUrl: avatarUrl ?? undefined }];
       if (highlight) setAnnouncement({ kind: 'join', text: `${identity.name} se unió a la sala. ${next.length} participantes.` });
       return next;
     });
-  }, [currentUserId, currentUserName]);
+  }, [currentUserId, currentUserName, updateParticipants]);
 
   const reconcile = useCallback((ids: string[], names: ParticipantProfiles, avatars: ParticipantProfiles, media: Record<string, ParticipantMediaState>) => {
     const nameFor = (id: string) => names[id];
-    setParticipants(current => {
+    updateParticipants(current => {
       const existing = new Map(current.map(participant => [participant.id, participant]));
-      return ids.map(id => {
+      let next: RoomParticipant[] | undefined = current.length === ids.length ? undefined : [];
+      for (let index = 0; index < ids.length; index++) {
+        const id = ids[index]!;
         const participant = existing.get(id);
-        const identity = participantIdentity(id, currentUserId, currentUserName, nameFor(id));
         if (!participant) {
+          next ??= current.slice(0, index);
           const state = media[id];
-          return {
+          const identity = participantIdentity(id, currentUserId, currentUserName, nameFor(id));
+          next.push({
             id,
             name: identity.name,
             initials: identity.initials,
@@ -89,59 +122,70 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
             camera: state?.camera ? 'on' as const : 'off' as const,
             sharing: state?.sharing,
             mediaStateKnown: Boolean(state),
-            active: identity.active,
+            active: id === currentUserId,
             avatarUrl: avatars[id] ?? undefined,
-          };
+          });
+          continue;
         }
         const state = media[id];
-        return {
-          ...participant,
-          avatarUrl: typeof avatars[id] === 'string' ? avatars[id] : participant.avatarUrl,
-          ...(state && !participant.active ? {
-            microphone: state.microphone ? 'on' as const : 'off' as const,
-            camera: state.camera ? 'on' as const : 'off' as const,
-            sharing: Boolean(state.sharing),
-            mediaStateKnown: true,
-          } : {}),
-        };
-      });
+        const microphone = state && !participant.active ? state.microphone ? 'on' as const : 'off' as const : participant.microphone;
+        const camera = state && !participant.active ? state.camera ? 'on' as const : 'off' as const : participant.camera;
+        const sharing = state && !participant.active ? Boolean(state.sharing) : participant.sharing;
+        const mediaStateKnown = state && !participant.active ? true : participant.mediaStateKnown;
+        const avatarUrl = typeof avatars[id] === 'string' ? avatars[id] : participant.avatarUrl;
+        const updated = participant.avatarUrl === avatarUrl
+          && participant.microphone === microphone
+          && participant.camera === camera
+          && participant.sharing === sharing
+          && participant.mediaStateKnown === mediaStateKnown
+          ? participant
+          : { ...participant, avatarUrl, microphone, camera, sharing, mediaStateKnown };
+        if (current[index] !== updated) next ??= current.slice(0, index);
+        next?.push(updated);
+      }
+      return next ?? current;
     });
-  }, [currentUserId, currentUserName]);
+  }, [currentUserId, currentUserName, updateParticipants]);
 
   const remove = useCallback((participantId: string) => {
     clearTimeout(joinHighlights.current.get(participantId));
     joinHighlights.current.delete(participantId);
-    setParticipants(current => {
-      const participant = current.find(item => item.id === participantId);
-      const next = current.filter(item => item.id !== participantId);
-      if (participant) setAnnouncement({ kind: 'leave', text: `${participant.name} salió de la sala. ${next.length} participantes.` });
+    updateParticipants(current => {
+      const index = current.findIndex(item => item.id === participantId);
+      if (index < 0) return current;
+      const participant = current[index]!;
+      const next = current.slice();
+      next.splice(index, 1);
+      setAnnouncement({ kind: 'leave', text: `${participant.name} salió de la sala. ${next.length} participantes.` });
       return next;
     });
-  }, []);
+  }, [updateParticipants]);
 
   const applyMediaState = useCallback((userId: string | undefined, state: ParticipantMediaState) => {
     if (!userId) return;
-    setParticipants(current => current.map(item => item.id === userId ? {
-      ...item,
-      microphone: state.microphone ? 'on' : 'off',
-      camera: state.camera ? 'on' : 'off',
-      mediaStateKnown: true,
-    } : item));
-  }, []);
+    updateParticipants(current => updateParticipant(current, userId, item => {
+      const microphone = state.microphone ? 'on' : 'off';
+      const camera = state.camera ? 'on' : 'off';
+      return item.microphone === microphone && item.camera === camera && item.mediaStateKnown
+        ? item
+        : { ...item, microphone, camera, mediaStateKnown: true };
+    }));
+  }, [updateParticipants]);
 
   const applyScreenState = useCallback((userId: string, sharing: boolean) => {
-    setParticipants(current => current.map(item => item.id === userId ? { ...item, sharing } : item));
-  }, []);
+    updateParticipants(current => updateParticipant(current, userId, item => item.sharing === sharing ? item : { ...item, sharing }));
+  }, [updateParticipants]);
 
   const applyRemoteTracks = useCallback((userId: string, tracks: MediaTracks) => {
-    setParticipants(current => current.map(item => item.id !== userId ? item : {
-      ...item,
-      microphone: tracks.microphone ? 'on' : 'off',
-      camera: tracks.camera ? 'on' : 'off',
-      sharing: Boolean(tracks.screen),
-      mediaStateKnown: true,
+    updateParticipants(current => updateParticipant(current, userId, item => {
+      const microphone = tracks.microphone ? 'on' : 'off';
+      const camera = tracks.camera ? 'on' : 'off';
+      const sharing = Boolean(tracks.screen);
+      return item.microphone === microphone && item.camera === camera && item.sharing === sharing && item.mediaStateKnown
+        ? item
+        : { ...item, microphone, camera, sharing, mediaStateKnown: true };
     }));
-  }, []);
+  }, [updateParticipants]);
 
   const refreshProfiles = useCallback((expectedParticipants: string[], retry = 0) => {
     clearTimeout(profileRetry.current);
@@ -151,21 +195,31 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
     void api.listRoomParticipants(roomId).then(profiles => {
       if (generation !== sessionGeneration.current || requestId !== profileRequest.current) return;
       const byUid = new Map(profiles.map(profile => [profile.uid, profile]));
-      setParticipants(current => current.map(participant => {
-        const profile = participant.id ? byUid.get(participant.id) : undefined;
-        if (!profile) return participant;
-        return {
-          ...participant,
-          name: participant.active ? participant.name : profile.name,
-          initials: participant.active ? participant.initials : initials(profile.name),
-          avatarUrl: profile.avatarUrl,
-        };
-      }));
+      updateParticipants(current => {
+        let next: RoomParticipant[] | undefined;
+        for (let index = 0; index < current.length; index++) {
+          const participant = current[index]!;
+          const profile = participant.id ? byUid.get(participant.id) : undefined;
+          if (!profile) {
+            next?.push(participant);
+            continue;
+          }
+          const name = participant.active ? participant.name : profile.name;
+          const profileInitials = participant.active ? participant.initials : initials(profile.name);
+          if (participant.name === name && participant.initials === profileInitials && participant.avatarUrl === profile.avatarUrl) {
+            next?.push(participant);
+            continue;
+          }
+          next ??= current.slice(0, index);
+          next.push({ ...participant, name, initials: profileInitials, avatarUrl: profile.avatarUrl });
+        }
+        return next ?? current;
+      });
       if (retry === 0 && expectedParticipants.some(uid => !byUid.has(uid))) {
         profileRetry.current = setTimeout(() => refreshProfiles(expectedParticipants, 1), 300);
       }
     }).catch(() => undefined);
-  }, [roomId]);
+  }, [roomId, updateParticipants]);
 
   useEffect(() => {
     if (!announcement) return;

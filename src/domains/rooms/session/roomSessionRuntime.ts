@@ -6,7 +6,7 @@ import { api } from '../../../services/api';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
 import type { RoomMedia, PeerDiagnostic, SignalEvent } from '../../../realtime/roomMedia';
-import type { MediaTracks } from '../../../realtime/mediaTypes';
+import { reconcileRemoteMediaTracks, type MediaTracks } from '../../../realtime/mediaTypes';
 import type { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
 import type { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
 import { loadMediaProviderForSession, type LoadedMediaProvider } from '../../../realtime/mediaProviderLoader';
@@ -286,15 +286,13 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           const media = mediaProviderCompatible && legacyProvider ? new legacyProvider.RoomMedia({
             userId: authenticatedId,
             onReception: (id, kind, state) => {
-              if (valid() && joined) setReception(current => ({ ...current, [id]: { ...current[id], [kind]: state } }));
+              if (valid() && joined) setReception(current => {
+                if (current[id]?.[kind] === state) return current;
+                return { ...current, [id]: { ...current[id], [kind]: state } };
+              });
             },
             send: (event, payload) => mediaSignals?.send(event, payload),
-            onRemote: (id, tracks) => setRemoteTracks(current => {
-              const next = { ...current };
-              if (Object.keys(tracks).length) next[id] = tracks;
-              else delete next[id];
-              return next;
-            }),
+            onRemote: (id, tracks) => setRemoteTracks(current => reconcileRemoteMediaTracks(current, id, tracks)),
             onLocal: (kind, track) => {
               local[kind] = track;
               setLocalTracks({ ...local });
@@ -313,9 +311,10 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             },
             onConnectionState: (id, connection) => {
               setConnectionStates(current => {
-                const next = { ...current };
-                if (connection === 'closed') delete next[id];
-                else next[id] = connection;
+                const unchanged = connection === 'closed' ? current[id] === undefined : current[id] === connection;
+                const next = unchanged ? current : { ...current };
+                if (!unchanged && connection === 'closed') delete next[id];
+                else if (!unchanged) next[id] = connection;
                 connectionStatesRef.current = next;
                 if (connection === 'connected') {
                   const expected = (confirmedParticipants ?? []).filter(uid => uid !== authenticatedId);
@@ -429,20 +428,16 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               },
               onRemote: (uid, tracks) => {
                 if (!isCurrentManager()) return;
-                setRemoteTracks(current => {
-                  const next = { ...current };
-                  if (Object.keys(tracks).length) next[uid] = tracks;
-                  else delete next[uid];
-                  return next;
-                });
+                setRemoteTracks(current => reconcileRemoteMediaTracks(current, uid, tracks));
                 roster.applyRemoteTracks(uid, tracks);
               },
               onPeerState: (uid, state) => {
                 if (!isCurrentManager()) return;
                 setConnectionStates(current => {
-                  const next = { ...current };
-                  if (state === 'closed') delete next[uid];
-                  else next[uid] = state;
+                  const unchanged = state === 'closed' ? current[uid] === undefined : current[uid] === state;
+                  const next = unchanged ? current : { ...current };
+                  if (!unchanged && state === 'closed') delete next[uid];
+                  else if (!unchanged) next[uid] = state;
                   connectionStatesRef.current = next;
                   return next;
                 });

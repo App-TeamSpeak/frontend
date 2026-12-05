@@ -45,4 +45,24 @@ describe('RoomMediaPlayer', () => {
     await waitFor(() => expect(player.controls).toBe(false));
     expect(play).toHaveBeenCalledOnce();
   });
+
+  it('updates its accessible label and stream when track props change', async () => {
+    const streams: Array<{ tracks: MediaStreamTrack[] }> = [];
+    class RecordingMediaStream {
+      constructor(readonly tracks: MediaStreamTrack[]) { streams.push(this); }
+    }
+    vi.stubGlobal('MediaStream', RecordingMediaStream);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    const firstTrack = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' }) as unknown as MediaStreamTrack;
+    const nextTrack = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' }) as unknown as MediaStreamTrack;
+    const { rerender } = render(<RoomMediaPlayer track={firstTrack} label="Cámara remota" />);
+    await waitFor(() => expect(streams).toHaveLength(1));
+
+    rerender(<RoomMediaPlayer track={nextTrack} label="Nueva cámara" />);
+
+    expect(screen.getByLabelText('Nueva cámara')).toBeInTheDocument();
+    await waitFor(() => expect(streams).toHaveLength(2));
+    expect(streams[1]?.tracks[0]).toBe(nextTrack);
+  });
 });
