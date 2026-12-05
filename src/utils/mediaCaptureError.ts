@@ -1,13 +1,13 @@
-import type { MediaKind } from '../realtime/roomMedia';
+import type { MediaKind } from '../realtime/mediaTypes';
 
-function errorName(error: unknown) {
+export function mediaErrorName(error: unknown) {
   return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
     ? error.name
-    : error instanceof Error ? error.name : '';
+    : error instanceof Error ? error.name : typeof error;
 }
 
 export function mediaCaptureErrorMessage(kind: MediaKind, error: unknown) {
-  const name = errorName(error);
+  const name = mediaErrorName(error);
   if (name === 'AbortError' && kind === 'screen') return '';
 
   const target = kind === 'screen' ? 'la pantalla' : kind === 'camera' ? 'la cámara' : 'el micrófono';

@@ -1,6 +1,7 @@
-const mediaKinds = ['microphone', 'camera', 'screen'] as const;
-export type MediaKind = typeof mediaKinds[number];
-export type MediaTracks = Partial<Record<MediaKind, MediaStreamTrack>>;
+import { mediaErrorName as errorName } from '../utils/mediaCaptureError';
+import { mediaKinds, type MediaKind, type MediaTracks } from './mediaTypes';
+
+export type { MediaKind, MediaTracks } from './mediaTypes';
 export type SignalEvent = 'webrtc:offer' | 'webrtc:answer' | 'webrtc:ice-candidate' | 'webrtc:ice-restart-request';
 
 export type PeerDiagnostic = {
@@ -20,12 +21,6 @@ export type PeerDiagnostic = {
   operation?: 'offer' | 'answer' | 'ice-candidate' | 'ice-restart' | 'replace-track';
   errorName?: string;
 };
-
-function errorName(error: unknown) {
-  return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
-    ? error.name
-    : error instanceof Error ? error.name : typeof error;
-}
 
 export type MediaReception = 'off' | 'waiting' | 'receiving' | 'quiet' | 'degraded';
 

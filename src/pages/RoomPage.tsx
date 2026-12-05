@@ -23,15 +23,8 @@ import { bindRoomChatEvents } from '../domains/rooms/realtime/chatEvents';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { formatNewMessagesLabel } from '../utils/chatScroll';
 import { useRoomChat } from '../domains/rooms/hooks/useRoomChat';
-import { mediaCaptureErrorMessage } from '../utils/mediaCaptureError';
-function errorIsPermission(error: unknown) {
-  return ['NotAllowedError', 'PermissionDeniedError'].includes(mediaErrorName(error));
-}
-function mediaErrorName(error: unknown) {
-  return error && typeof error === 'object' && 'name' in error && typeof error.name === 'string'
-    ? error.name
-    : error instanceof Error ? error.name : typeof error;
-}
+import { useRoomMediaControls } from '../domains/rooms/hooks/useRoomMediaControls';
+import { RoomLifecycleLease } from '../domains/rooms/lifecycle/roomLifecycleLease';
 
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
@@ -82,9 +75,6 @@ function RoomView({ roomId }: { roomId: string }) {
   const [showChat, setShowChat] = useState(false);
   const [avChoice, setAvChoice] = useState<'chat' | 'media' | null>(null);
   const [avDialog, setAvDialog] = useState<RoomAvDialogKind | null>(null);
-  const [avBusy, setAvBusy] = useState(false);
-  const [blockedDevices, setBlockedDevices] = useState<Array<'camera' | 'microphone'>>([]);
-  const avRequest = useRef(0);
   const chatToggleRef = useRef<HTMLButtonElement>(null);
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -92,12 +82,36 @@ function RoomView({ roomId }: { roomId: string }) {
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
   const getSocket = useCallback(() => socketRef.current, []);
+  const getCurrentMediaSession = useCallback(() => mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current, [mediaProvider]);
+  const onMeteredRetryStart = useCallback(() => setMeteredRetryAvailable(false), []);
+  const onMeteredRetryFinish = useCallback((session: MeteredRoomMedia, retried: boolean) => {
+    if (!retried) {
+      setMeteredRetryAvailable(session.canRetry);
+      return;
+    }
+    if (!Object.keys(retainedTracksRef.current).length) return;
+    const retained = retainedTracksRef.current;
+    void session.adoptLocalTracks(retained).then(() => {
+      if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
+    }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+  }, []);
+  const onLegacyRetry = useCallback((retried: number) => { if (retried) setDegradedPeers([]); }, []);
+  const mediaControls = useRoomMediaControls({
+    provider: mediaProvider,
+    isConnected: () => realtime === 'joined',
+    currentSession: getCurrentMediaSession,
+    setNotice: setMediaNotice,
+    setDialog: setAvDialog,
+    setChoice: setAvChoice,
+    onMeteredRetryStart,
+    onMeteredRetryFinish,
+    onLegacyRetry,
+  });
+  const { busy: avBusy, blockedDevices } = mediaControls;
   const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
   useEffect(() => {
-    let active = true;
     let joined = false;
     let joining = false;
-    let generation = 0;
     let acknowledged = false;
     let confirmedParticipants: string[] | undefined;
     let confirmedParticipantNames: Record<string, string | null> = {};
@@ -124,7 +138,8 @@ function RoomView({ roomId }: { roomId: string }) {
     let joinTimer: ReturnType<typeof setTimeout> | undefined;
     let meteredLocalTracks: MediaTracks = {};
     const identity = firebaseAuth.currentUser;
-    const valid = () => active && firebaseAuth.currentUser === identity;
+    const lifecycle = new RoomLifecycleLease(identity, () => firebaseAuth.currentUser);
+    const valid = () => lifecycle.isCurrent();
     retryCatchupRef.current = () => chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
 
     function resetJoin(preserveLocalMedia = false) {
@@ -132,7 +147,7 @@ function RoomView({ roomId }: { roomId: string }) {
       mediaSignals?.close();
       mediaSignals = undefined;
       clearTimeout(joinTimer);
-      generation++;
+      lifecycle.invalidateAttempt();
       roster.clear();
       joining = false;
       joined = false;
@@ -164,8 +179,7 @@ function RoomView({ roomId }: { roomId: string }) {
       connectionStatesRef.current = {};
       setDegradedPeers([]);
       setMediaNotice(null);
-      avRequest.current++;
-      setAvBusy(false);
+      mediaControls.cancelPendingCapture();
       setAvDialog(current => current === 'leave' ? current : null);
       setMic(false);
       setCamera(false);
@@ -353,17 +367,17 @@ function RoomView({ roomId }: { roomId: string }) {
           if (!valid() || authorizationFailed || joining || joined) return;
           terminalMessage = '';
           joining = true;
-          const attempt = ++generation;
+          const attempt = lifecycle.beginAttempt();
           setCanRetry(false);
           setRealtime('joining');
           setNotice('');
           joinTimer = setTimeout(() => {
-            if (valid() && joining && attempt === generation) {
+            if (valid() && joining && lifecycle.ownsAttempt(attempt)) {
               failRealtime('No pudimos confirmar el ingreso en tiempo real.');
             }
           }, 12000);
           socket.emit('room:join', { roomId }, (response: { ok?: boolean; error?: { code?: string } }) => {
-            if (!valid() || !joining || attempt !== generation) return;
+            if (!valid() || !joining || !lifecycle.ownsAttempt(attempt)) return;
             if (response?.ok === false) {
               denyOrFail(response.error?.code, 'No pudimos ingresar a la sala en tiempo real.');
             } else if (response?.ok === true) {
@@ -611,7 +625,7 @@ function RoomView({ roomId }: { roomId: string }) {
     }
     void load();
     return () => {
-      active = false;
+      lifecycle.close();
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       chat.history.cancelCatchup(false);
@@ -638,49 +652,21 @@ function RoomView({ roomId }: { roomId: string }) {
         socketRef.current = null;
       }
     };
-  }, [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory, chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
+  }, [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory, chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile, mediaControls.cancelPendingCapture,
     roster.remove, roster.cancelProfileRefresh, roster.applyMediaState, roster.applyScreenState,
     roster.applyRemoteTracks, roster.refreshProfiles]);
   const connected = realtime === 'joined';
   const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime];
   function useChatOnly() {
-    avRequest.current++;
-    setAvBusy(false);
+    mediaControls.cancelPendingCapture();
     setAvChoice('chat');
     setAvDialog(null);
     setShowChat(true);
   }
 
-  async function requestDevices() {
-    const media = mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current;
-    if (!media || avBusy) return;
-    const isCurrent = () => mediaProvider === 'metered-peer' ? meteredMediaRef.current === media : roomMediaRef.current === media;
-    const request = ++avRequest.current;
-    const devices = ['microphone', 'camera'] as const;
-    setAvDialog(current => current ?? 'permission');
-    setAvChoice('media');
-    setAvBusy(true);
-    setMediaNotice(null);
-    const results = await Promise.allSettled(devices.map(device => media.enable(device)));
-    if (!isCurrent() || avRequest.current !== request) return;
-    const denied = devices.filter((_, index) => {
-      const result = results[index];
-      return result.status === 'rejected' && errorIsPermission(result.reason);
-    });
-    const captureErrors = results.flatMap((result, index) => {
-      if (result.status !== 'rejected') return [];
-      console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: devices[index], errorName: mediaErrorName(result.reason) });
-      return errorIsPermission(result.reason) ? [] : [mediaCaptureErrorMessage(devices[index], result.reason)];
-    }).filter(Boolean);
-    setBlockedDevices(denied);
-    if (captureErrors.length) setMediaNotice({ kind: 'capture', text: captureErrors.join(' ') });
-    setAvBusy(false);
-    setAvDialog(denied.length === 2 ? 'guide' : null);
-  }
-
   function leaveRoom() {
     if (!room) return;
-    avRequest.current++;
+    mediaControls.cancelPendingCapture();
     roomMediaRef.current?.close();
     roomMediaRef.current = null;
     if (meteredMediaRef.current) void meteredMediaRef.current.close();
@@ -691,59 +677,9 @@ function RoomView({ roomId }: { roomId: string }) {
     navigate('/dashboard', { state: { exitedRoom: { id: room.id, name: room.name } } });
   }
 
-  function retryMediaConnections() {
-    setMediaNotice(null);
-    if (mediaProvider === 'metered-peer') {
-      const session = meteredMediaRef.current;
-      if (!session) {
-        setMediaNotice({ kind: 'connection', text: 'El audio y video se está preparando. Vuelve a intentarlo en unos segundos.' });
-        return;
-      }
-      setMeteredRetryAvailable(false);
-      void session.retry().then(retried => {
-        if (retried) setMediaNotice(null);
-        else {
-          setMeteredRetryAvailable(session.canRetry);
-          setMediaNotice({ kind: 'connection', text: session.canRetry
-            ? 'No se pudo recuperar audio y video. Puedes volver a intentarlo.'
-            : 'Metered continúa intentando recuperar la conexión multimedia.' });
-        }
-        if (retried && Object.keys(retainedTracksRef.current).length) {
-          const retained = retainedTracksRef.current;
-          void session.adoptLocalTracks(retained).then(() => {
-            if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
-          }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
-        }
-      });
-      return;
-    }
-    const retried = roomMediaRef.current?.retryConnections() ?? 0;
-    if (retried) setDegradedPeers([]);
-  }
-
-  async function toggleMedia(kind: MediaKind) {
-    const media = mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current;
-    if (!connected || !media) return;
-    const isCurrent = () => mediaProvider === 'metered-peer' ? meteredMediaRef.current === media : roomMediaRef.current === media;
-    setMediaNotice(null);
-    try {
-      await media.toggle(kind);
-      if (kind !== 'screen' && isCurrent()) {
-        setAvChoice('media');
-        setBlockedDevices(current => current.filter(device => device !== kind));
-      }
-    } catch (permissionsError) {
-      if (!isCurrent()) return;
-      console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: kind, errorName: mediaErrorName(permissionsError) });
-      if (kind !== 'screen' && errorIsPermission(permissionsError)) {
-        setBlockedDevices(current => current.includes(kind) ? current : [...current, kind]);
-        setAvDialog('guide');
-        return;
-      }
-      const message = mediaCaptureErrorMessage(kind, permissionsError);
-      setMediaNotice(message ? { kind: 'capture', text: message } : null);
-    }
-  }
+  const requestDevices = mediaControls.requestDevices;
+  const retryMediaConnections = mediaControls.retryConnections;
+  const toggleMedia = mediaControls.toggle;
   async function saveRoomName(name: string) {
     if (!room) return;
     const updated = await api.updateRoom(room.id, { name });
