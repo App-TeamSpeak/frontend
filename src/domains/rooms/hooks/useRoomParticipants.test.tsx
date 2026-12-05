@@ -1,0 +1,63 @@
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { useRoomParticipants } from './useRoomParticipants';
+
+describe('useRoomParticipants', () => {
+  it('keeps participant and array references for an identical snapshot', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      return useRoomParticipants('room-1', 'self', 'Yo');
+    });
+    const ids = ['self', 'alice'];
+    const names = { alice: 'Ana' };
+    const avatars = { alice: '/ana.png' };
+    const media = { self: { microphone: false, camera: false, sharing: false },
+      alice: { microphone: true, camera: true, sharing: false } };
+
+    act(() => result.current.reconcile(ids, names, avatars, media));
+    const participants = result.current.participants;
+    const rows = [...participants];
+    const renderCount = renders;
+    act(() => result.current.reconcile([...ids], { ...names }, { ...avatars }, { ...media }));
+
+    expect(result.current.participants).toBe(participants);
+    expect(result.current.participants).toEqual(rows);
+    expect(result.current.participants[0]).toBe(rows[0]);
+    expect(result.current.participants[1]).toBe(rows[1]);
+    expect(renders).toBe(renderCount);
+  });
+
+  it('keeps unchanged rows while propagating real media changes', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      return useRoomParticipants('room-1', 'self', 'Yo');
+    });
+    act(() => result.current.reconcile(['self', 'alice'], { alice: 'Ana' }, {}, {}));
+    const self = result.current.participants[0];
+    const renderCount = renders;
+
+    act(() => result.current.applyMediaState('alice', { microphone: true, camera: true }));
+    expect(renders).toBeGreaterThan(renderCount);
+    expect(result.current.participants[0]).toBe(self);
+    expect(result.current.participants[1]).toMatchObject({ microphone: 'on', camera: 'on' });
+    act(() => result.current.applyScreenState('alice', true));
+    expect(result.current.participants[1]?.sharing).toBe(true);
+
+    const alice = result.current.participants[1];
+    act(() => result.current.reconcile(['self', 'alice', 'bob'], { alice: 'Ana', bob: 'Bea' }, {}, {}));
+    expect(result.current.participants[1]).toBe(alice);
+    expect(result.current.participants.map(participant => participant.id)).toEqual(['self', 'alice', 'bob']);
+
+    const microphone = { kind: 'audio' } as MediaStreamTrack;
+    const camera = { kind: 'video' } as MediaStreamTrack;
+    const screen = { kind: 'video' } as MediaStreamTrack;
+    act(() => result.current.applyRemoteTracks('alice', { microphone, camera, screen }));
+    expect(result.current.participants[1]).toMatchObject({ microphone: 'on', camera: 'on', sharing: true });
+
+    const participants = result.current.participants;
+    act(() => result.current.applyRemoteTracks('alice', { microphone, camera, screen }));
+    expect(result.current.participants).toBe(participants);
+  });
+});
