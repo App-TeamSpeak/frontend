@@ -1,0 +1,269 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { firebaseAuth } from '../../../firebase';
+import { api, type Message } from '../../../services/api';
+import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../../../utils/chatHistory';
+import { isNearBottom } from '../../../utils/chatScroll';
+
+export type RoomMessage = {
+  id: string;
+  authorId: string;
+  sender: string;
+  initials: string;
+  avatarTone: 0 | 1 | 2 | 3;
+  time: string;
+  createdAt: string;
+  text: string;
+};
+
+type PendingScrollAction =
+  | { type: 'preserve-prepend'; scrollHeight: number; scrollTop: number }
+  | { type: 'to-bottom' }
+  | null;
+
+type LiveMessage = Omit<Message, 'id' | 'roomId'> & { messageId?: string; roomId?: string };
+
+function fromMessage(message: Message, currentUserId?: string): RoomMessage {
+  const { sender, initials } = formatMessageAuthor(message, currentUserId);
+  return {
+    id: message.id,
+    authorId: message.authorId ?? '',
+    sender,
+    initials,
+    avatarTone: messageAvatarTone(message, currentUserId),
+    time: new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    createdAt: message.createdAt,
+    text: message.text,
+  };
+}
+
+export function useRoomChatHistory(roomId: string, currentUserId?: string, footerState = '') {
+  const [messages, setMessages] = useState<RoomMessage[]>([]);
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [historyError, setHistoryError] = useState('');
+  const [catchupStatus, setCatchupStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
+  const initialHistoryStarted = useRef(false);
+  const olderPending = useRef(false);
+  const historyAbort = useRef<AbortController | null>(null);
+  const historyGeneration = useRef(0);
+  const catchupAbort = useRef<AbortController | null>(null);
+  const catchupGeneration = useRef(0);
+  const catchupBaseline = useRef<Set<string> | null>(null);
+  const messagesListRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef<'messages' | 'older' | null>(null);
+  const pendingScrollAction = useRef<PendingScrollAction>(null);
+  const seenMessageIds = useRef(new Set<string>());
+  const userScrolledUp = useRef(false);
+  const ownSendPendingCount = useRef(0);
+  const previousFooterState = useRef('');
+  const mounted = useRef(true);
+
+  const loadInitialHistory = useCallback((fromRetry = false) => {
+    if (initialHistoryStarted.current && !fromRetry) return;
+    initialHistoryStarted.current = true;
+    if (fromRetry && document.activeElement === retryRef.current) messagesListRef.current?.focus();
+    historyAbort.current?.abort();
+    const controller = new AbortController();
+    historyAbort.current = controller;
+    const generation = ++historyGeneration.current;
+    const identity = firebaseAuth.currentUser;
+    setHistoryStatus('loading');
+    setHistoryError('');
+    void api.listMessages(roomId, { signal: controller.signal }).then(raw => {
+      if (!mounted.current || generation !== historyGeneration.current || firebaseAuth.currentUser !== identity) return;
+      const page = normalizeHistoryResult(raw);
+      const mapped = page.messages.map(message => fromMessage(message, currentUserId));
+      for (const item of mapped) seenMessageIds.current.add(item.id);
+      const container = messagesListRef.current;
+      const snapshot = container ? { scrollHeight: container.scrollHeight, scrollTop: container.scrollTop } : null;
+      if (userScrolledUp.current && snapshot && snapshot.scrollHeight > 0) {
+        pendingScrollAction.current = { type: 'preserve-prepend', ...snapshot };
+      } else if (mapped.length > 0 && !userScrolledUp.current) {
+        pendingScrollAction.current = { type: 'to-bottom' };
+      }
+      setMessages(current => mergeHistoryPage(current, mapped, 'initial'));
+      setNextCursor(page.nextCursor);
+      setHistoryStatus('ready');
+    }).catch(() => {
+      if (controller.signal.aborted || !mounted.current || generation !== historyGeneration.current || firebaseAuth.currentUser !== identity) return;
+      setHistoryStatus('error');
+      setHistoryError('No pudimos cargar el historial de mensajes.');
+    });
+  }, [currentUserId, roomId]);
+
+  const loadOlderMessages = useCallback(async (fromRetry = false) => {
+    if (olderPending.current || !nextCursor) return;
+    const hadLoadMoreFocus = document.activeElement === loadMoreRef.current;
+    if ((fromRetry && document.activeElement === retryRef.current) || hadLoadMoreFocus) messagesListRef.current?.focus();
+    const controller = new AbortController();
+    historyAbort.current = controller;
+    const generation = historyGeneration.current;
+    const identity = firebaseAuth.currentUser;
+    const cursor = nextCursor;
+    olderPending.current = true;
+    setLoadingOlder(true);
+    setHistoryError('');
+    try {
+      const raw = await api.listMessages(roomId, { cursor, signal: controller.signal });
+      if (!mounted.current || generation !== historyGeneration.current || firebaseAuth.currentUser !== identity) return;
+      const page = normalizeHistoryResult(raw);
+      const mapped = page.messages.map(message => fromMessage(message, currentUserId));
+      for (const item of mapped) seenMessageIds.current.add(item.id);
+      const container = messagesListRef.current;
+      const snapshot = container ? { scrollHeight: container.scrollHeight, scrollTop: container.scrollTop } : null;
+      if (hadLoadMoreFocus) restoreFocus.current = page.nextCursor ? 'older' : 'messages';
+      if (snapshot && pendingScrollAction.current?.type !== 'to-bottom') pendingScrollAction.current = { type: 'preserve-prepend', ...snapshot };
+      setMessages(current => mergeHistoryPage(current, mapped, 'older'));
+      setNextCursor(page.nextCursor);
+    } catch {
+      if (controller.signal.aborted || !mounted.current || generation !== historyGeneration.current || firebaseAuth.currentUser !== identity) return;
+      if (hadLoadMoreFocus) restoreFocus.current = 'messages';
+      setHistoryError('No pudimos cargar los mensajes anteriores.');
+    } finally {
+      olderPending.current = false;
+      if (mounted.current && generation === historyGeneration.current && firebaseAuth.currentUser === identity) setLoadingOlder(false);
+    }
+  }, [currentUserId, nextCursor, roomId]);
+
+  const startCatchup = useCallback((isCurrent: () => boolean, isJoined: () => boolean, isConnected: () => boolean) => {
+    if (!isCurrent() || !isJoined() || !isConnected()) return;
+    if (!catchupBaseline.current) catchupBaseline.current = new Set(seenMessageIds.current);
+    const baseline = catchupBaseline.current;
+    catchupAbort.current?.abort();
+    const controller = new AbortController();
+    catchupAbort.current = controller;
+    const generation = ++catchupGeneration.current;
+    setCatchupStatus('loading');
+    void (async () => {
+      try {
+        let cursor: string | null = null;
+        const visited = new Set<string>();
+        const pages: Message[][] = [];
+        while (true) {
+          const raw = await api.listMessages(roomId, cursor ? { cursor, signal: controller.signal } : { signal: controller.signal });
+          if (controller.signal.aborted || !isCurrent() || generation !== catchupGeneration.current || !isJoined()) return;
+          const page = normalizeHistoryResult(raw);
+          pages.push(page.messages);
+          if (page.messages.some(message => baseline.has(message.id)) || !page.nextCursor) break;
+          if (visited.has(page.nextCursor)) throw new Error('Cursor de historial repetido');
+          visited.add(page.nextCursor);
+          cursor = page.nextCursor;
+        }
+        const mapped = pages.reverse().flat().map(message => fromMessage(message, currentUserId));
+        const newCount = new Set(mapped.filter(message => !seenMessageIds.current.has(message.id)).map(message => message.id)).size;
+        if (newCount > 0 && userScrolledUp.current) {
+          setUnreadCount(count => count + newCount);
+        } else if (newCount > 0 && (!olderPending.current || !messagesListRef.current || isNearBottom(messagesListRef.current))) {
+          pendingScrollAction.current = { type: 'to-bottom' };
+          setUnreadCount(0);
+        }
+        for (const message of mapped) seenMessageIds.current.add(message.id);
+        setMessages(current => mergeHistoryPage(current, mapped, 'catchup'));
+        catchupBaseline.current = null;
+        setCatchupStatus('ready');
+      } catch {
+        if (controller.signal.aborted || !isCurrent() || generation !== catchupGeneration.current || !isJoined()) return;
+        setCatchupStatus('error');
+      } finally {
+        if (generation === catchupGeneration.current) catchupAbort.current = null;
+      }
+    })();
+  }, [currentUserId, roomId]);
+
+  const cancelCatchup = useCallback((resetStatus = true) => {
+    catchupGeneration.current++;
+    catchupAbort.current?.abort();
+    catchupAbort.current = null;
+    catchupBaseline.current = null;
+    if (resetStatus) setCatchupStatus('idle');
+  }, []);
+
+  const handleLiveMessage = useCallback((value: LiveMessage) => {
+    if (!value.messageId || (value.roomId && value.roomId !== roomId) || seenMessageIds.current.has(value.messageId)) return null;
+    seenMessageIds.current.add(value.messageId);
+    const container = messagesListRef.current;
+    const actuallyNearBottom = !container || isNearBottom(container);
+    const atBottom = !userScrolledUp.current;
+    const forceBottomForOwnSend = ownSendPendingCount.current > 0 && value.authorId === currentUserId;
+    if (forceBottomForOwnSend) ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1);
+    const shouldScroll = forceBottomForOwnSend || (atBottom && (!olderPending.current || actuallyNearBottom));
+    if (shouldScroll) {
+      pendingScrollAction.current = { type: 'to-bottom' };
+      userScrolledUp.current = false;
+      setUnreadCount(0);
+    } else {
+      setUnreadCount(count => count + 1);
+    }
+    const message = fromMessage({ ...value, id: value.messageId, roomId }, currentUserId);
+    setMessages(current => appendLiveMessage(current, message));
+    if (value.authorId !== currentUserId) setAnnouncement(`Nuevo mensaje de ${message.sender}, ${message.time}: ${message.text}`);
+  }, [currentUserId, roomId]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      historyGeneration.current++;
+      historyAbort.current?.abort();
+      catchupGeneration.current++;
+      catchupAbort.current?.abort();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const action = pendingScrollAction.current;
+    const container = messagesListRef.current;
+    const footerChanged = previousFooterState.current !== '' && previousFooterState.current !== footerState;
+    previousFooterState.current = footerState;
+    if (action && container) {
+      pendingScrollAction.current = null;
+      if (action.type === 'preserve-prepend') container.scrollTop = Math.max(0, action.scrollTop + (container.scrollHeight - action.scrollHeight));
+      else container.scrollTop = container.scrollHeight;
+    } else if (footerChanged && !userScrolledUp.current && !olderPending.current && container) {
+      container.scrollTop = container.scrollHeight;
+    }
+    if (restoreFocus.current) {
+      const target = restoreFocus.current;
+      restoreFocus.current = null;
+      if (target === 'older' && loadMoreRef.current && !loadMoreRef.current.disabled) loadMoreRef.current.focus({ preventScroll: true });
+      else (retryRef.current ?? container)?.focus({ preventScroll: true });
+    }
+  }, [messages, nextCursor, loadingOlder, historyError, footerState]);
+
+  const handleMessagesScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const atBottom = isNearBottom(event.currentTarget);
+    userScrolledUp.current = !atBottom;
+    if (atBottom) setUnreadCount(0);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    const container = messagesListRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+    pendingScrollAction.current = null;
+    userScrolledUp.current = false;
+    setUnreadCount(0);
+    container?.focus();
+  }, []);
+
+  const markOwnSendStarted = useCallback(() => { ownSendPendingCount.current++; }, []);
+  const cancelOwnSendPending = useCallback(() => { ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1); }, []);
+  const resetOwnSendPending = useCallback(() => { ownSendPendingCount.current = 0; }, []);
+
+  return {
+    state: { messages, historyStatus, historyError, catchupStatus, nextCursor, loadingOlder, unreadCount, announcement },
+    elements: { messagesListRef, loadMoreRef, retryRef },
+    history: { loadInitialHistory, loadOlderMessages, startCatchup, cancelCatchup },
+    incoming: handleLiveMessage,
+    scroll: { handleMessagesScroll, jumpToLatest },
+    outgoing: {
+      markSendStarted: markOwnSendStarted,
+      cancelPendingSend: cancelOwnSendPending,
+      resetPendingSends: resetOwnSendPending,
+    },
+  };
+}

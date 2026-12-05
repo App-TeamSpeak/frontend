@@ -5,7 +5,8 @@
 - `src/pages/`: route composition. Main entry points are `RoomPage.tsx`, `ProfilePage.tsx`, `DashboardPage.tsx`, and `AuthPages.tsx`.
 - `src/domains/profiles/model/`: profile draft, validation, avatar URL rules.
 - `src/domains/rooms/presentation/`: participant view projection and shared participant types.
-- `src/domains/rooms/hooks/`: participant membership state, profile hydration, and presence announcements.
+- `src/domains/rooms/hooks/`: participant membership state and chat history lifecycle.
+- `src/domains/rooms/realtime/`: participant and chat Socket.IO event subscriptions with explicit cleanup.
 - `src/realtime/`: room media providers and realtime media transport. See [`docs/webrtc-media-sessions.md`](docs/webrtc-media-sessions.md).
 - `src/services/api.ts` and `src/firebase.ts`: REST and Firebase adapters.
 - [`GLOSSARY.md`](GLOSSARY.md): canonical domain terms.
@@ -14,7 +15,8 @@
 
 - Camera, microphone, and screen controls: `src/pages/RoomPage.tsx`; provider lifecycle: `src/realtime/roomMedia.ts` and `src/realtime/meteredRoomMedia.ts`.
 - Remote audio/video/screen playback: `src/components/RoomMediaPlayer.tsx`, `src/components/RoomPresentation.tsx`, `src/components/RoomParticipantGrid.tsx`.
-- Chat history and sending: `src/pages/RoomPage.tsx`, `src/utils/chatHistory.ts`, `src/utils/chatScroll.ts`, and `src/services/api.ts`.
+- Chat history, pagination, catch-up, and live-message projection: `src/domains/rooms/hooks/useRoomChatHistory.ts`; Socket.IO receipt and cleanup: `src/domains/rooms/realtime/chatEvents.ts`.
+- Chat composition and sending acknowledgements: `src/pages/RoomPage.tsx`; ordering and formatting rules: `src/utils/chatHistory.ts` and `src/utils/chatScroll.ts`; REST adapter: `src/services/api.ts`.
 - Participant presence: `src/domains/rooms/hooks/useRoomParticipants.ts`, `src/domains/rooms/realtime/participantEvents.ts`, and `src/realtime/roomMedia.ts`.
 - Room permissions and session events: `src/pages/RoomPage.tsx` and the Realtime Socket.IO contract; preserve the ordering documented in `docs/webrtc-media-sessions.md`.
 - Profile editing: `src/pages/ProfilePage.tsx`, `src/domains/profiles/model/profileDraft.ts`, and `src/services/auth.ts`.

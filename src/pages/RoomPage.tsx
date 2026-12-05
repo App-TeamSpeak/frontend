@@ -1,9 +1,9 @@
 import { roomError } from '../utils/roomError';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { firebaseAuth } from '../firebase';
-import { api, type Message, type Room } from '../services/api';
+import { api, type Room } from '../services/api';
 import { useAuth } from '../auth/AuthContext';
 import { PageTitle } from '../components/PageTitle';
 import { ParticipantAvatar, ParticipantIndicators, RoomParticipantGrid } from '../components/RoomParticipantGrid';
@@ -19,9 +19,10 @@ import type { RoomParticipantView as Participant } from '../domains/rooms/presen
 import { presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
 import { useRoomParticipants } from '../domains/rooms/hooks/useRoomParticipants';
 import { bindRoomParticipantEvents } from '../domains/rooms/realtime/participantEvents';
+import { bindRoomChatEvents } from '../domains/rooms/realtime/chatEvents';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
-import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
-import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
+import { formatNewMessagesLabel } from '../utils/chatScroll';
+import { useRoomChatHistory } from '../domains/rooms/hooks/useRoomChatHistory';
 import { mediaCaptureErrorMessage } from '../utils/mediaCaptureError';
 function errorIsPermission(error: unknown) {
   return ['NotAllowedError', 'PermissionDeniedError'].includes(mediaErrorName(error));
@@ -32,18 +33,9 @@ function mediaErrorName(error: unknown) {
     : error instanceof Error ? error.name : typeof error;
 }
 
-type PendingScrollAction =
-  | { type: 'preserve-prepend'; scrollHeight: number; scrollTop: number }
-  | { type: 'to-bottom' }
-  | null;
-type RoomMessage = { id: string; authorId: string; sender: string; initials: string; avatarTone: 0 | 1 | 2 | 3; time: string; createdAt: string; text: string };
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 function initials(value: string) { return value.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase() || 'US'; }
-function fromMessage(message: Message, currentUserId?: string): RoomMessage {
-  const { sender, initials: authorInitials } = formatMessageAuthor(message, currentUserId);
-  return { id: message.id, authorId: message.authorId ?? '', sender, initials: authorInitials, avatarTone: messageAvatarTone(message, currentUserId), time: new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdAt: message.createdAt, text: message.text };
-}
 const chatAvatarTones: Record<0 | 1 | 2 | 3, string> = {
   0: 'bg-[#263b5b] text-[#93b4ff]',
   1: 'bg-[#123b35] text-text',
@@ -65,13 +57,6 @@ function RoomView({ roomId }: { roomId: string }) {
   const [room, setRoom] = useState<Room | null>(null);
   const roster = useRoomParticipants(roomId, user?.id, user?.name);
   const { participants } = roster;
-  const [messages, setMessages] = useState<RoomMessage[]>([]);
-  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [historyError, setHistoryError] = useState('');
-  const [catchupStatus, setCatchupStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [sendingCount, setSendingCount] = useState(0);
   const [chatError, setChatError] = useState('');
   const [draft, setDraft] = useState('');
@@ -104,164 +89,17 @@ function RoomView({ roomId }: { roomId: string }) {
   const [blockedDevices, setBlockedDevices] = useState<Array<'camera' | 'microphone'>>([]);
   const avRequest = useRef(0);
   const chatToggleRef = useRef<HTMLButtonElement>(null);
-  const [chatAnnouncement, setChatAnnouncement] = useState('');
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
-  const olderPendingRef = useRef(false);
-  const initialHistoryStartedRef = useRef(false);
-  const historyAbortRef = useRef<AbortController | null>(null);
-  const historyGenRef = useRef(0);
-  const catchupAbortRef = useRef<AbortController | null>(null);
-  const catchupGenRef = useRef(0);
-  const catchupBaselineRef = useRef<Set<string> | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
-  const messagesListRef = useRef<HTMLDivElement>(null);
-  const loadMoreRef = useRef<HTMLButtonElement>(null);
-  const retryRef = useRef<HTMLButtonElement>(null);
-  const restoreFocusRef = useRef<'messages' | 'older' | null>(null);
-  const pendingScrollActionRef = useRef<PendingScrollAction>(null);
-  const seenMessageIdsRef = useRef<Set<string>>(new Set());
-  const userScrolledUpRef = useRef(false);
-  const ownSendPendingCountRef = useRef(0);
   const sendingCountRef = useRef(0);
   const sendSeqRef = useRef(0);
   const failedSendIdRef = useRef<number | null>(null);
   const inFlightSendsRef = useRef<Map<number, string>>(new Map());
   const chatErrorCooldownRef = useRef(false);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevFooterKeyRef = useRef('');
-  const mountedRef = useRef(true);
   const currentUserId = user?.id;
-
-  const loadInitialHistory = useCallback((fromRetry = false) => {
-    if (fromRetry && document.activeElement === retryRef.current) {
-      messagesListRef.current?.focus();
-    }
-    historyAbortRef.current?.abort();
-    const controller = new AbortController();
-    historyAbortRef.current = controller;
-    const gen = ++historyGenRef.current;
-    const identity = firebaseAuth.currentUser;
-    setHistoryStatus('loading');
-    setHistoryError('');
-    void api.listMessages(roomId, { signal: controller.signal }).then(raw => {
-      if (!mountedRef.current || gen !== historyGenRef.current || firebaseAuth.currentUser !== identity) return;
-      const page = normalizeHistoryResult(raw);
-      const mapped = page.messages.map(message => fromMessage(message, currentUserId));
-      for (const item of mapped) seenMessageIdsRef.current.add(item.id);
-      const container = messagesListRef.current;
-      const snapshot = container ? { scrollHeight: container.scrollHeight, scrollTop: container.scrollTop } : null;
-      if (userScrolledUpRef.current && snapshot && snapshot.scrollHeight > 0) {
-        pendingScrollActionRef.current = { type: 'preserve-prepend', ...snapshot };
-      } else if (mapped.length > 0 && !userScrolledUpRef.current) {
-        pendingScrollActionRef.current = { type: 'to-bottom' };
-      }
-      setMessages(current => mergeHistoryPage(current, mapped, 'initial'));
-      setNextCursor(page.nextCursor);
-      setHistoryStatus('ready');
-    }).catch(() => {
-      if (controller.signal.aborted || !mountedRef.current || gen !== historyGenRef.current || firebaseAuth.currentUser !== identity) return;
-      setHistoryStatus('error');
-      setHistoryError('No pudimos cargar el historial de mensajes.');
-    });
-  }, [currentUserId, roomId]);
-
-  async function loadOlderMessages(fromRetry = false) {
-    if (olderPendingRef.current || !nextCursor) return;
-    const hadLoadMoreFocus = document.activeElement === loadMoreRef.current;
-    if (fromRetry && document.activeElement === retryRef.current) {
-      messagesListRef.current?.focus();
-    } else if (hadLoadMoreFocus) {
-      messagesListRef.current?.focus();
-    }
-    const controller = new AbortController();
-    historyAbortRef.current = controller;
-    const gen = historyGenRef.current;
-    const identity = firebaseAuth.currentUser;
-    const cursor = nextCursor;
-    olderPendingRef.current = true;
-    setLoadingOlder(true);
-    setHistoryError('');
-    try {
-      const raw = await api.listMessages(roomId, { cursor, signal: controller.signal });
-      if (!mountedRef.current || gen !== historyGenRef.current || firebaseAuth.currentUser !== identity) return;
-      const page = normalizeHistoryResult(raw);
-      const mapped = page.messages.map(message => fromMessage(message, currentUserId));
-      for (const item of mapped) seenMessageIdsRef.current.add(item.id);
-      const container = messagesListRef.current;
-      const snapshot = container ? { scrollHeight: container.scrollHeight, scrollTop: container.scrollTop } : null;
-      if (hadLoadMoreFocus) {
-        restoreFocusRef.current = page.nextCursor ? 'older' : 'messages';
-      }
-      if (snapshot && pendingScrollActionRef.current?.type !== 'to-bottom') {
-        pendingScrollActionRef.current = { type: 'preserve-prepend', ...snapshot };
-      }
-      setMessages(current => mergeHistoryPage(current, mapped, 'older'));
-      setNextCursor(page.nextCursor);
-    } catch {
-      if (controller.signal.aborted || !mountedRef.current || gen !== historyGenRef.current || firebaseAuth.currentUser !== identity) return;
-      if (hadLoadMoreFocus) restoreFocusRef.current = 'messages';
-      setHistoryError('No pudimos cargar los mensajes anteriores.');
-    } finally {
-      olderPendingRef.current = false;
-      if (mountedRef.current && gen === historyGenRef.current && firebaseAuth.currentUser === identity) {
-        setLoadingOlder(false);
-      }
-    }
-  }
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      historyGenRef.current++;
-      historyAbortRef.current?.abort();
-      catchupGenRef.current++;
-      catchupAbortRef.current?.abort();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const action = pendingScrollActionRef.current;
-    const container = messagesListRef.current;
-    const footerKey = `${chatError}|${notice}|${realtime}`;
-    const footerChanged = prevFooterKeyRef.current !== '' && prevFooterKeyRef.current !== footerKey;
-    prevFooterKeyRef.current = footerKey;
-    if (action && container) {
-      pendingScrollActionRef.current = null;
-      if (action.type === 'preserve-prepend') {
-        container.scrollTop = Math.max(0, action.scrollTop + (container.scrollHeight - action.scrollHeight));
-      } else {
-        container.scrollTop = container.scrollHeight;
-      }
-    } else if (footerChanged && !userScrolledUpRef.current && !olderPendingRef.current && container) {
-      container.scrollTop = container.scrollHeight;
-    }
-    if (restoreFocusRef.current) {
-      const target = restoreFocusRef.current;
-      restoreFocusRef.current = null;
-      if (target === 'older' && loadMoreRef.current && !loadMoreRef.current.disabled) {
-        loadMoreRef.current.focus({ preventScroll: true });
-      } else {
-        (retryRef.current ?? container)?.focus({ preventScroll: true });
-      }
-    }
-  }, [messages, nextCursor, loadingOlder, historyError, chatError, notice, realtime]);
-
-  function handleMessagesScroll(event: UIEvent<HTMLDivElement>) {
-    const atBottom = isNearBottom(event.currentTarget);
-    userScrolledUpRef.current = !atBottom;
-    if (atBottom) setUnreadCount(0);
-  }
-
-  function jumpToLatest() {
-    const container = messagesListRef.current;
-    if (container) container.scrollTop = container.scrollHeight;
-    pendingScrollActionRef.current = null;
-    userScrolledUpRef.current = false;
-    setUnreadCount(0);
-    container?.focus();
-  }
+  const chat = useRoomChatHistory(roomId, currentUserId, `${chatError}|${notice}|${realtime}`);
   useEffect(() => {
     let active = true;
     let joined = false;
@@ -275,6 +113,7 @@ function RoomView({ roomId }: { roomId: string }) {
     let authorizationFailed = false;
     let detachReconnect: (() => void) | undefined;
     let detachParticipantEvents: (() => void) | undefined;
+    let detachChatEvents: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     let mediaProviderCompatible = false;
@@ -293,59 +132,10 @@ function RoomView({ roomId }: { roomId: string }) {
     let meteredLocalTracks: MediaTracks = {};
     const identity = firebaseAuth.currentUser;
     const valid = () => active && firebaseAuth.currentUser === identity;
-
-    function startCatchup() {
-      if (!valid() || !joined || !socketRef.current?.connected) return;
-      if (!catchupBaselineRef.current) catchupBaselineRef.current = new Set(seenMessageIdsRef.current);
-      const baseline = catchupBaselineRef.current;
-      catchupAbortRef.current?.abort();
-      const controller = new AbortController();
-      catchupAbortRef.current = controller;
-      const gen = ++catchupGenRef.current;
-      setCatchupStatus('loading');
-      void (async () => {
-        try {
-          let cursor: string | null = null;
-          const visited = new Set<string>();
-          const pages: Message[][] = [];
-          while (true) {
-            const raw = await api.listMessages(roomId, cursor
-              ? { cursor, signal: controller.signal }
-              : { signal: controller.signal });
-            if (controller.signal.aborted || !valid() || gen !== catchupGenRef.current || !joined) return;
-            const page = normalizeHistoryResult(raw);
-            pages.push(page.messages);
-            if (page.messages.some(message => baseline.has(message.id)) || !page.nextCursor) break;
-            if (visited.has(page.nextCursor)) throw new Error('Cursor de historial repetido');
-            visited.add(page.nextCursor);
-            cursor = page.nextCursor;
-          }
-          const mapped = pages.reverse().flat().map(message => fromMessage(message, currentUserId));
-          const newCount = new Set(mapped.filter(message => !seenMessageIdsRef.current.has(message.id)).map(message => message.id)).size;
-          if (newCount > 0 && userScrolledUpRef.current) {
-            setUnreadCount(count => count + newCount);
-          } else if (newCount > 0 && (!olderPendingRef.current || !messagesListRef.current || isNearBottom(messagesListRef.current))) {
-            pendingScrollActionRef.current = { type: 'to-bottom' };
-            setUnreadCount(0);
-          }
-          for (const message of mapped) seenMessageIdsRef.current.add(message.id);
-          setMessages(current => mergeHistoryPage(current, mapped, 'catchup'));
-          catchupBaselineRef.current = null;
-          setCatchupStatus('ready');
-        } catch {
-          if (controller.signal.aborted || !valid() || gen !== catchupGenRef.current || !joined) return;
-          setCatchupStatus('error');
-        } finally {
-          if (gen === catchupGenRef.current) catchupAbortRef.current = null;
-        }
-      })();
-    }
-    retryCatchupRef.current = startCatchup;
+    retryCatchupRef.current = () => chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
 
     function resetJoin(preserveLocalMedia = false) {
-      catchupGenRef.current++;
-      catchupAbortRef.current?.abort();
-      setCatchupStatus('idle');
+      chat.history.cancelCatchup();
       mediaSignals?.close();
       mediaSignals = undefined;
       clearTimeout(joinTimer);
@@ -389,7 +179,7 @@ function RoomView({ roomId }: { roomId: string }) {
       setSharing(false);
       sendingCountRef.current = 0;
       setSendingCount(0);
-      ownSendPendingCountRef.current = 0;
+      chat.outgoing.resetPendingSends();
       if (inFlightSendsRef.current.size > 0) {
         const unsent = Array.from(inFlightSendsRef.current.values()).join('\n');
         inFlightSendsRef.current.clear();
@@ -439,10 +229,7 @@ function RoomView({ roomId }: { roomId: string }) {
         return;
       }
 
-      if (!initialHistoryStartedRef.current) {
-        initialHistoryStartedRef.current = true;
-        loadInitialHistory();
-      }
+      chat.history.loadInitialHistory();
 
       try {
         if (!valid()) return;
@@ -484,7 +271,7 @@ function RoomView({ roomId }: { roomId: string }) {
           joining = false;
           joined = true;
           setRealtime('joined');
-          startCatchup();
+          chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
           setNotice('');
           roster.clear();
           const local: MediaTracks = {};
@@ -815,30 +602,7 @@ function RoomView({ roomId }: { roomId: string }) {
             }, 5000);
           }
         });
-        socket.on('chat:message', (value: Omit<Message, 'id' | 'roomId'> & { messageId?: string; roomId?: string }) => {
-          if (!valid() || !joined || !value.messageId) return;
-          if (value.roomId && value.roomId !== roomId) return;
-          if (seenMessageIdsRef.current.has(value.messageId)) return;
-          seenMessageIdsRef.current.add(value.messageId);
-          const container = messagesListRef.current;
-          const actuallyNearBottom = !container || isNearBottom(container);
-          const atBottom = !userScrolledUpRef.current;
-          const forceBottomForOwnSend = ownSendPendingCountRef.current > 0 && value.authorId === currentUserId;
-          if (forceBottomForOwnSend) {
-            ownSendPendingCountRef.current = Math.max(0, ownSendPendingCountRef.current - 1);
-          }
-          const shouldScroll = forceBottomForOwnSend || (atBottom && (!olderPendingRef.current || actuallyNearBottom));
-          if (shouldScroll) {
-            pendingScrollActionRef.current = { type: 'to-bottom' };
-            userScrolledUpRef.current = false;
-            setUnreadCount(0);
-          } else {
-            setUnreadCount(count => count + 1);
-          }
-          const message = fromMessage({ ...value, id: value.messageId, roomId }, currentUserId);
-          setMessages(current => appendLiveMessage(current, message));
-          if (value.authorId !== currentUserId) setChatAnnouncement(`Nuevo mensaje de ${message.sender}, ${message.time}: ${message.text}`);
-        });
+        detachChatEvents = bindRoomChatEvents(socket, roomId, { isCurrent: valid, isJoined: () => joined }, chat.incoming);
         detachParticipantEvents = bindRoomParticipantEvents(socket, {
           currentUserId,
           membership: {
@@ -870,8 +634,7 @@ function RoomView({ roomId }: { roomId: string }) {
       active = false;
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
-      catchupGenRef.current++;
-      catchupAbortRef.current?.abort();
+      chat.history.cancelCatchup(false);
       if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
       noticeTimeoutRef.current = null;
       roster.clear();
@@ -887,6 +650,7 @@ function RoomView({ roomId }: { roomId: string }) {
       const socket = socketRef.current;
       if (socket) {
         if (joined) socket.emit('room:leave', { roomId });
+        detachChatEvents?.();
         detachParticipantEvents?.();
         socket.removeAllListeners();
         detachReconnect?.();
@@ -894,7 +658,7 @@ function RoomView({ roomId }: { roomId: string }) {
         socketRef.current = null;
       }
     };
-  }, [currentUserId, loadInitialHistory, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
+  }, [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory, chat.outgoing.resetPendingSends, chat.history.startCatchup, roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile,
     roster.remove, roster.cancelProfileRefresh, roster.applyMediaState, roster.applyScreenState,
     roster.applyRemoteTracks, roster.refreshProfiles]);
   const connected = realtime === 'joined';
@@ -912,7 +676,7 @@ function RoomView({ roomId }: { roomId: string }) {
     setChatError('');
     setDraft('');
     inFlightSendsRef.current.set(sendId, text);
-    ownSendPendingCountRef.current += 1;
+    chat.outgoing.markSendStarted();
     sendingCountRef.current += 1;
     setSendingCount(sendingCountRef.current);
     socket.volatile.timeout(12_000).emit('chat:send', { text }, (error: Error | null, ack?: { ok: boolean }) => {
@@ -922,12 +686,12 @@ function RoomView({ roomId }: { roomId: string }) {
       sendingCountRef.current = Math.max(0, sendingCountRef.current - 1);
       setSendingCount(sendingCountRef.current);
       if (error) {
-        ownSendPendingCountRef.current = Math.max(0, ownSendPendingCountRef.current - 1);
+        chat.outgoing.cancelPendingSend();
         failedSendIdRef.current = sendId;
         chatErrorCooldownRef.current = true;
         setChatError('No pudimos confirmar el envío. Revisa el historial antes de volver a enviarlo.');
       } else if (!ack?.ok) {
-        ownSendPendingCountRef.current = Math.max(0, ownSendPendingCountRef.current - 1);
+        chat.outgoing.cancelPendingSend();
         failedSendIdRef.current = sendId;
         setChatError('No pudimos enviar el mensaje.');
         setDraft(current => current || text);
@@ -1054,9 +818,9 @@ function RoomView({ roomId }: { roomId: string }) {
       ? { text: 'Restableciendo conexión con la sala…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
       : realtime === 'error'
         ? { text: 'Sin conexión. No es posible enviar mensajes.', className: 'mt-2 text-xs text-error' }
-        : catchupStatus === 'loading'
+        : chat.state.catchupStatus === 'loading'
           ? { text: 'Sincronizando historial de mensajes…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
-          : catchupStatus === 'error'
+          : chat.state.catchupStatus === 'error'
             ? { text: 'El historial tiene mensajes pendientes de recuperar.', className: 'mt-2 text-xs text-error', role: 'status' as const }
         : { text: 'Los mensajes son visibles para quienes están en esta sala.', className: 'mt-2 text-xs text-muted' };
   const microphoneTracks = useMemo(() => {
@@ -1135,7 +899,7 @@ function RoomView({ roomId }: { roomId: string }) {
           <button className={`${ownerBtnBase} border-border text-text`} type="button" onClick={() => setManagementDialog('edit')}>Editar sala</button><button className={`${ownerBtnBase} border-error text-error`} type="button" onClick={() => setManagementDialog('delete')}>Eliminar sala</button>
         </div>
       </details>
-    )}</div>{realtime === 'error' && notice && <p role="status" className="order-4 m-0 flex-[1_0_100%] pb-3 text-[13px] text-error">{notice}</p>}</header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chatAnnouncement}</p><div className={`${roomContentClass} ${showChat ? 'room-content--chat-open' : ''}`}><div className={roomStageClass} role="region" aria-labelledby="participants-title"><div className="-mx-2 flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes<span aria-hidden="true"> · {participants.length}</span></h2>
+    )}</div>{realtime === 'error' && notice && <p role="status" className="order-4 m-0 flex-[1_0_100%] pb-3 text-[13px] text-error">{notice}</p>}</header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chat.state.announcement}</p><div className={`${roomContentClass} ${showChat ? 'room-content--chat-open' : ''}`}><div className={roomStageClass} role="region" aria-labelledby="participants-title"><div className="-mx-2 flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes<span aria-hidden="true"> · {participants.length}</span></h2>
       {connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
       </div>{roster.announcement && <p className={`mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${roster.announcement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={roster.announcement.kind} aria-hidden="true">{roster.announcement.text}</p>}
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && !mic && !camera && !sharing && <p className="mx-auto my-2 flex w-fit max-w-full items-center gap-2 rounded-xl border border-border bg-subtle px-4 py-2 text-xs text-muted" role="status" aria-live="polite"><span aria-hidden="true" className="text-link">ⓘ</span><span>ARIA-LIVE · Micrófono silenciado y cámara apagada</span></p>}{presenters.length > 1 ? (
@@ -1190,5 +954,5 @@ function RoomView({ roomId }: { roomId: string }) {
           </li>
         ))}
       </ul>
-    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p>{catchupStatus === 'error' && realtime === 'joined' && <button className={chatSecondaryBtn} type="button" onClick={() => retryCatchupRef.current?.()}>Reintentar recuperación del chat</button>}<div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={handleMessagesScroll}>{nextCursor && historyStatus === 'ready' && !historyError && <button ref={loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={loadingOlder} onClick={() => void loadOlderMessages()}>{loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{historyError}</p><button ref={retryRef} className={chatSecondaryBtn} type="button" disabled={loadingOlder} onClick={() => historyStatus === 'error' ? loadInitialHistory(true) : void loadOlderMessages(true)}>Reintentar</button></div>}{historyStatus === 'ready' && catchupStatus !== 'loading' && catchupStatus !== 'error' && !historyError && messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={jumpToLatest}>{formatNewMessagesLabel(unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={sendMessage}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !draft.trim()}>↑</button></form>{chatError && <p role="alert" className={chatAlertBanner}>{chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
+    </section><div><h2 className="text-[17px]">Chat de la sala</h2></div><p className={chatStatus.className} role={chatStatus.role}>{chatStatus.text}</p>{chat.state.catchupStatus === 'error' && realtime === 'joined' && <button className={chatSecondaryBtn} type="button" onClick={() => retryCatchupRef.current?.()}>Reintentar recuperación del chat</button>}<div className="relative mt-7 flex min-h-0 flex-1 flex-col"><div className="room-chat-messages grid min-h-0 flex-1 content-start gap-4 overflow-auto focus:outline-none focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:outline-offset-2 max-[1100px]:min-h-[180px] max-[1100px]:max-h-[45dvh] max-md:min-w-0 max-md:overflow-x-hidden" ref={chat.elements.messagesListRef} role="region" aria-label="Historial de mensajes" tabIndex={0} onScroll={chat.scroll.handleMessagesScroll}>{chat.state.nextCursor && chat.state.historyStatus === 'ready' && !chat.state.historyError && <button ref={chat.elements.loadMoreRef} className={`room-chat-load-more ${chatSecondaryBtn}`} type="button" disabled={chat.state.loadingOlder} onClick={() => void chat.history.loadOlderMessages()}>{chat.state.loadingOlder ? 'Cargando mensajes anteriores…' : 'Ver más antiguos'}</button>}{chat.state.historyStatus === 'loading' && <div className="grid gap-2.5" role="status"><span className="skeleton-block skeleton-shimmer block h-11 w-full rounded-[10px]" aria-hidden="true" /><span className="skeleton-block skeleton-shimmer block h-11 w-[78%] rounded-[10px]" aria-hidden="true" /><p className="text-[13px] leading-[1.4] text-muted">Cargando mensajes anteriores…</p></div>}{chat.state.historyError && <div className="grid gap-2.5 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error" role="alert"><p>{chat.state.historyError}</p><button ref={chat.elements.retryRef} className={chatSecondaryBtn} type="button" disabled={chat.state.loadingOlder} onClick={() => chat.state.historyStatus === 'error' ? chat.history.loadInitialHistory(true) : void chat.history.loadOlderMessages(true)}>Reintentar</button></div>}{chat.state.historyStatus === 'ready' && chat.state.catchupStatus !== 'loading' && chat.state.catchupStatus !== 'error' && !chat.state.historyError && chat.state.messages.length === 0 && <p className="text-[13px] leading-[1.4] text-muted">Sin mensajes anteriores. Esta sala aún no tiene conversación.</p>}{chat.state.messages.map(message => <article className="room-chat-message grid grid-cols-[30px_minmax(0,1fr)] items-start gap-3 max-md:min-w-0" key={message.id}><div className={`room-chat-avatar room-sidebar-avatar-${message.avatarTone} grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full font-['Inter_Variable',sans-serif] text-[11px] font-semibold ${chatAvatarTones[message.avatarTone]}`} aria-hidden="true">{message.initials}</div><div className="min-w-0 max-md:min-w-0 max-md:[overflow-wrap:anywhere]"><div className="room-chat-message-meta flex min-w-0 items-baseline justify-between gap-3 max-md:min-w-0"><strong className="min-w-0 overflow-hidden font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold text-ellipsis whitespace-nowrap text-text">{message.sender}</strong><time className="shrink-0 text-[11px] text-[#cbd5e1] max-md:text-[10px]">{message.time}</time></div><p className="mt-[5px] text-[13px] leading-[1.35] text-[#cbd5e1] [overflow-wrap:anywhere] max-md:min-w-0">{message.text}</p></div></article>)}</div>{chat.state.unreadCount > 0 && <button type="button" className="absolute bottom-3 left-1/2 z-[2] mt-0 min-h-9 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[10px] border border-[#286a56] bg-[#103c30] px-3 py-1.5 font-['Inter_Variable',sans-serif] text-xs leading-[1.2] font-semibold whitespace-nowrap text-success shadow-[0_6px_18px_rgb(2_6_23_/_55%)] hover:bg-[#144d3e] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] max-md:w-[calc(100%-16px)]" onClick={chat.scroll.jumpToLatest}>{formatNewMessagesLabel(chat.state.unreadCount)}</button>}</div><form className="mt-auto grid grid-cols-[minmax(0,1fr)_48px] gap-3 pt-[18px] max-md:min-w-0 max-[359px]:grid-cols-1" onSubmit={sendMessage}><label className="sr-only" htmlFor="room-chat-input">Mensaje para la sala</label><input className="h-[52px] w-full min-w-0 rounded-[10px] border border-border-strong bg-surface px-[15px] font-['Source_Sans_3_Variable',sans-serif] text-[13px] text-text placeholder:text-[#cbd5e1] placeholder:opacity-100" id="room-chat-input" maxLength={2000} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Escribe un mensaje para la sala…" /><button className="h-9 min-h-[44px] w-12 self-center rounded-lg border-0 bg-primary font-['Inter_Variable',sans-serif] text-[19px] leading-none font-semibold text-text hover:not-disabled:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted disabled:opacity-65 max-[359px]:h-[44px] max-[359px]:w-full" type="submit" aria-label="Enviar mensaje" disabled={!connected || !draft.trim()}>↑</button></form>{chatError && <p role="alert" className={chatAlertBanner}>{chatError}</p>}{realtime !== 'error' && notice && <p role="status" className={chatAlertBanner}>{notice}</p>}{realtime === 'error' && canRetry && <button className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar conexión</button>}</aside></div></section>;
 }
