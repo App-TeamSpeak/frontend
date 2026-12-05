@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   deleteRoom: vi.fn(),
   socket: { on: vi.fn(), emit: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), removeAllListeners: vi.fn(), connected: true, active: true, io: { on: vi.fn(), off: vi.fn() } },
   io: vi.fn(),
-  meteredPeers: [] as Array<{ options: { tokenProvider: () => Promise<string> }; close: ReturnType<typeof vi.fn> }>,
+  meteredPeers: [] as Array<{ options: { tokenProvider: () => Promise<string> }; close: ReturnType<typeof vi.fn>; emit: (event: string, payload: unknown) => void }>,
 }));
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('../firebase', () => ({ firebaseAuth: { currentUser: { uid: 'u1', getIdToken: vi.fn().mockResolvedValue('token') } } }));
@@ -35,6 +35,7 @@ vi.mock('@metered-ca/realtime', () => ({
       this.listeners.set(event, handlers);
       return this;
     }
+    emit(event: string, payload: unknown) { for (const handler of this.listeners.get(event) ?? []) handler(payload); }
     async join() { await this.options.tokenProvider(); }
     addStream() {}
     removeStream() {}
@@ -142,6 +143,58 @@ describe('RoomPage', () => {
     expect(await screen.findByText(/frontend=metered-peer, backend=legacy/)).toBeInTheDocument();
     expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
     expect(mocks.meteredPeers).toHaveLength(0);
+  });
+
+  it('deja disponible el chat cuando no puede consultar el proveedor multimedia', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getMediaProvider.mockRejectedValue(new Error('offline'));
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    expect(await screen.findByText(/No se pudo verificar el proveedor multimedia del backend/)).toBeInTheDocument();
+    expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
+    expect(mocks.meteredPeers).toHaveLength(0);
+  });
+
+  it('actualiza medios remotos y cierra la sesión al recibir revocación de Metered', async () => {
+    vi.stubGlobal('MediaStream', class { constructor(private readonly tracks: MediaStreamTrack[]) {} getTracks() { return this.tracks; } });
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u2: { microphone: true, camera: true, sharing: false } } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+    const peer = mocks.meteredPeers[0]!;
+    const remoteListeners = new Map<string, Array<(payload: unknown) => void>>();
+    const remote = {
+      metadata: { userId: 'u2' }, state: 'connected',
+      on(event: string, callback: (payload: unknown) => void) {
+        const handlers = remoteListeners.get(event) ?? [];
+        handlers.push(callback);
+        remoteListeners.set(event, handlers);
+        return this;
+      },
+      emit(event: string, payload: unknown) { for (const callback of remoteListeners.get(event) ?? []) callback(payload); },
+    };
+    act(() => peer.emit('peer-joined', { peer: remote }));
+    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' });
+    act(() => remote.emit('stream-added', { stream: { getTracks: () => [track] }, metadata: { role: 'camera' } }));
+    act(() => peer.emit('error', { err: Object.assign(new Error('revoked'), { name: 'admin_disconnect' }) }));
+    expect(await screen.findByText(/El acceso multimedia fue revocado o expiró/)).toBeInTheDocument();
+    expect(peer.close).toHaveBeenCalledOnce();
   });
 
   it('obtiene la credencial Socket.IO en cada handshake de conexión', async () => {

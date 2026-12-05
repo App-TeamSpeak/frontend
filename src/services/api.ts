@@ -161,7 +161,7 @@ export const api = {
       throw new ApiError(response.status, payloadFrom(body, { success: false, code: 'MEDIA_TOKEN_FAILED', message: 'No se pudo iniciar el audio o video.' }));
     }
     if (body.success !== true || !isRecord(body.data)
-      || typeof body.data.token !== 'string' || typeof body.data.channel !== 'string'
+      || typeof body.data.token !== 'string' || !body.data.token.trim() || typeof body.data.channel !== 'string'
       || typeof body.data.expiresInSeconds !== 'number') throw new ApiError(502, invalidResponse);
     return body.data as MeteredMediaToken;
   },
