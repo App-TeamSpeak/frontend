@@ -40,4 +40,12 @@ flowchart TD
 | Profile editing | [`profileDraft`](../src/domains/profiles/model/profileDraft.ts) | Draft normalization, validation and patch generation | Network requests or navigation |
 | Playback | [`RoomMediaPlayer`](../src/components/RoomMediaPlayer.tsx), [`RoomPresentation`](../src/components/RoomPresentation.tsx), [`RoomParticipantGrid`](../src/components/RoomParticipantGrid.tsx) | Attaching and displaying remote tracks | Negotiation or room membership |
 
-Room join and snapshot ordering is documented in [`webrtc-media-sessions.md`](webrtc-media-sessions.md). `RoomPage` still owns room/socket and provider lifecycles, media controls, and send acknowledgement coordination; those remain the largest locality gaps. Avoid moving state across modules without updating its owner and focused tests.
+## Dependency rules and state ownership
+
+- **Presentation:** `pages/` composes route views; `components/` renders reusable views. Both may depend on room/profile domain modules and explicit application hooks. They do not own REST parsing or Firebase policy.
+- **Domain models and projections:** `domains/*/model` and `domains/*/presentation` may depend on domain types and pure utilities. They must not import Firebase, Socket.IO, browser media providers, or page modules.
+- **Room application hooks:** `domains/rooms/hooks` own room feature state and may depend on the REST adapter (`services/api.ts`), Firebase identity, and realtime event ports where the feature needs them. Their room-facing interfaces should group state, elements, and actions rather than expose internal mutable refs individually.
+- **Realtime adapters:** `domains/rooms/realtime` own event subscription and cleanup. They may depend on Socket.IO and shared room payload types, but not on page state or presentation.
+- **Infrastructure:** `services/`, `firebase.ts`, and `realtime/` own external REST, Firebase, and media-provider interactions. They must not import from `pages/` or `components/`.
+
+State follows the behavior that changes it: chat state is in `useRoomChat`; participant state is in `useRoomParticipants`; room membership, snapshot ordering, provider lifecycle, media controls, and related resource cleanup remain in `RoomPage`. Room join and snapshot ordering is documented in [`webrtc-media-sessions.md`](webrtc-media-sessions.md). The remaining room/session and media ownership is the largest locality gap; it has not been declared complete. Avoid moving state without updating ownership and focused tests.
