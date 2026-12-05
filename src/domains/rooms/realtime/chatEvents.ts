@@ -1,7 +1,5 @@
 import type { Socket } from 'socket.io-client';
-import type { Message } from '../../../services/api';
-
-export type LiveRoomMessage = Omit<Message, 'id' | 'roomId'> & { messageId?: string; roomId?: string };
+import type { LiveRoomMessage } from '../model/chatMessage';
 
 export function bindRoomChatEvents(
   socket: Socket,

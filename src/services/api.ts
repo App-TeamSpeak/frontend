@@ -1,5 +1,6 @@
 import { signOut } from 'firebase/auth';
 import { firebaseAuth } from '../firebase';
+import type { RoomMessageData } from '../domains/rooms/model/chatMessage';
 
 export type Sprint0Document = Record<string, unknown>;
 export type ApiErrorPayload = { success: false; code: string; message: string; details?: unknown };
@@ -18,7 +19,7 @@ export type EmailChangeEligibility = {
   eligible: true; currentEmail: string; targetEmail: string; nextStep: 'verify_before_update_email';
 };
 export type Room = { id: string; name: string; ownerId: string; createdAt?: string; lastActivityAt?: string; participants?: number; connected?: number };
-export type Message = { id: string; roomId: string; authorId: string | null; authorDeleted?: boolean; authorName?: string | null; text: string; createdAt: string };
+export type Message = RoomMessageData & { id: string; roomId: string };
 export type MessageHistoryPage = { messages: Message[]; nextCursor: string | null };
 export type RoomParticipantProfile = { uid: string; name: string; avatarUrl: string | null };
 export type ListMessagesOptions = { limit?: number; cursor?: string; signal?: AbortSignal };

@@ -99,7 +99,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const chatErrorCooldownRef = useRef(false);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
-  const chat = useRoomChatHistory(roomId, currentUserId, `${chatError}|${notice}|${realtime}`);
+  const chat = useRoomChatHistory(roomId, currentUserId, { chatError, notice, realtime });
   useEffect(() => {
     let active = true;
     let joined = false;

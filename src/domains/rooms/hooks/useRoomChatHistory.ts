@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { firebaseAuth } from '../../../firebase';
 import { api, type Message } from '../../../services/api';
+import type { LiveRoomMessage } from '../model/chatMessage';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../../../utils/chatHistory';
 import { isNearBottom } from '../../../utils/chatScroll';
 
@@ -20,8 +21,6 @@ type PendingScrollAction =
   | { type: 'to-bottom' }
   | null;
 
-type LiveMessage = Omit<Message, 'id' | 'roomId'> & { messageId?: string; roomId?: string };
-
 function fromMessage(message: Message, currentUserId?: string): RoomMessage {
   const { sender, initials } = formatMessageAuthor(message, currentUserId);
   return {
@@ -36,7 +35,7 @@ function fromMessage(message: Message, currentUserId?: string): RoomMessage {
   };
 }
 
-export function useRoomChatHistory(roomId: string, currentUserId?: string, footerState = '') {
+export function useRoomChatHistory(roomId: string, currentUserId: string | undefined, footer: { chatError: string; notice: string; realtime: string }) {
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
@@ -60,7 +59,7 @@ export function useRoomChatHistory(roomId: string, currentUserId?: string, foote
   const seenMessageIds = useRef(new Set<string>());
   const userScrolledUp = useRef(false);
   const ownSendPendingCount = useRef(0);
-  const previousFooterState = useRef('');
+  const previousFooterState = useRef<{ chatError: string; notice: string; realtime: string } | null>(null);
   const mounted = useRef(true);
 
   const loadInitialHistory = useCallback((fromRetry = false) => {
@@ -183,7 +182,7 @@ export function useRoomChatHistory(roomId: string, currentUserId?: string, foote
     if (resetStatus) setCatchupStatus('idle');
   }, []);
 
-  const handleLiveMessage = useCallback((value: LiveMessage) => {
+  const handleLiveMessage = useCallback((value: LiveRoomMessage) => {
     if (!value.messageId || (value.roomId && value.roomId !== roomId) || seenMessageIds.current.has(value.messageId)) return null;
     seenMessageIds.current.add(value.messageId);
     const container = messagesListRef.current;
@@ -218,8 +217,12 @@ export function useRoomChatHistory(roomId: string, currentUserId?: string, foote
   useLayoutEffect(() => {
     const action = pendingScrollAction.current;
     const container = messagesListRef.current;
-    const footerChanged = previousFooterState.current !== '' && previousFooterState.current !== footerState;
-    previousFooterState.current = footerState;
+    const footerChanged = previousFooterState.current !== null && (
+      previousFooterState.current.chatError !== footer.chatError
+      || previousFooterState.current.notice !== footer.notice
+      || previousFooterState.current.realtime !== footer.realtime
+    );
+    previousFooterState.current = footer;
     if (action && container) {
       pendingScrollAction.current = null;
       if (action.type === 'preserve-prepend') container.scrollTop = Math.max(0, action.scrollTop + (container.scrollHeight - action.scrollHeight));
@@ -233,7 +236,7 @@ export function useRoomChatHistory(roomId: string, currentUserId?: string, foote
       if (target === 'older' && loadMoreRef.current && !loadMoreRef.current.disabled) loadMoreRef.current.focus({ preventScroll: true });
       else (retryRef.current ?? container)?.focus({ preventScroll: true });
     }
-  }, [messages, nextCursor, loadingOlder, historyError, footerState]);
+  }, [messages, nextCursor, loadingOlder, historyError, footer.chatError, footer.notice, footer.realtime]);
 
   const handleMessagesScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const atBottom = isNearBottom(event.currentTarget);

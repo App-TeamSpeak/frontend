@@ -5,6 +5,7 @@
 - `src/pages/`: route composition. Main entry points are `RoomPage.tsx`, `ProfilePage.tsx`, `DashboardPage.tsx`, and `AuthPages.tsx`.
 - `src/domains/profiles/model/`: profile draft, validation, avatar URL rules.
 - `src/domains/rooms/presentation/`: participant view projection and shared participant types.
+- `src/domains/rooms/model/`: shared room chat payload types.
 - `src/domains/rooms/hooks/`: participant membership state and chat history lifecycle.
 - `src/domains/rooms/realtime/`: participant and chat Socket.IO event subscriptions with explicit cleanup.
 - `src/realtime/`: room media providers and realtime media transport. See [`docs/webrtc-media-sessions.md`](docs/webrtc-media-sessions.md).
