@@ -54,6 +54,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const [avDialog, setAvDialog] = useState<RoomAvDialogKind | null>(null);
   const [managementDialog, setManagementDialog] = useState<'edit' | 'delete' | null>(null);
   const socketRef = useRef<Socket | null>(null);
+  const releaseMediaRef = useRef<(() => void) | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
@@ -91,6 +92,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
       setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
     resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
+      releaseMediaRef,
       socketRef, retryCatchupRef, noticeTimeoutRef, mediaControls },
   }), [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory,
     chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup,
@@ -109,14 +111,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
 
   function leaveRoom() {
     if (!room) return null;
-    mediaControls.cancelPendingCapture();
-    roomMediaRef.current?.close();
-    roomMediaRef.current = null;
-    if (meteredMediaRef.current) void meteredMediaRef.current.close();
-    meteredMediaRef.current = null;
-    meteredSessionIdRef.current = null;
-    for (const track of Object.values(retainedTracksRef.current)) track?.stop();
-    retainedTracksRef.current = {};
+    releaseMediaRef.current?.();
     return { id: room.id, name: room.name };
   }
 
@@ -137,7 +132,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   return {
     account: user,
     room: { room, status, notice, currentUserId },
-    connection: { realtime, realtimeLabel: { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime], connected: realtime === 'joined', canRetry, retryJoin: () => setRetry(value => value + 1) },
+    connection: { realtime, realtimeLabel, connected: realtime === 'joined', canRetry, retryJoin: () => setRetry(value => value + 1) },
     presence: { roster, participants },
     media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
     chat,

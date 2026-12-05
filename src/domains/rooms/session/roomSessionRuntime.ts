@@ -19,7 +19,7 @@ import type { useRoomMediaControls } from '../hooks/useRoomMediaControls';
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const realtimeUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 
-export type RoomSessionRuntimeContext = {
+type RoomSessionRuntimeContext = {
   roomId: string;
   currentUserId?: string;
   user: AuthUser | null;
@@ -55,6 +55,7 @@ export type RoomSessionRuntimeContext = {
     meteredSessionIdRef: MutableRefObject<string | null>;
     retainedTracksRef: MutableRefObject<MediaTracks>;
     socketRef: MutableRefObject<Socket | null>;
+    releaseMediaRef: MutableRefObject<(() => void) | null>;
     retryCatchupRef: MutableRefObject<(() => void) | null>;
     noticeTimeoutRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
     mediaControls: Pick<ReturnType<typeof useRoomMediaControls>, 'cancelPendingCapture'>;
@@ -67,7 +68,19 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
   const { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
-    socketRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
+    socketRef, releaseMediaRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
+
+    const releaseMedia = () => {
+      mediaControls.cancelPendingCapture();
+      roomMediaRef.current?.close();
+      roomMediaRef.current = null;
+      if (meteredMediaRef.current) void meteredMediaRef.current.close();
+      meteredMediaRef.current = null;
+      meteredSessionIdRef.current = null;
+      for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+      retainedTracksRef.current = {};
+    };
+    releaseMediaRef.current = releaseMedia;
 
     let joined = false;
     let joining = false;
@@ -585,6 +598,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     void load();
     return () => {
       lifecycle.close();
+      if (releaseMediaRef.current === releaseMedia) releaseMediaRef.current = null;
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       chat.history.cancelCatchup(false);
@@ -592,13 +606,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       noticeTimeoutRef.current = null;
       roster.clear();
       mediaSignals?.close();
-      roomMediaRef.current?.close();
-      roomMediaRef.current = null;
-      if (meteredMediaRef.current) void meteredMediaRef.current.close();
-      meteredMediaRef.current = null;
-      meteredSessionIdRef.current = null;
-      for (const track of Object.values(retainedTracksRef.current)) track?.stop();
-      retainedTracksRef.current = {};
+      releaseMedia();
       clearTimeout(joinTimer);
       const socket = socketRef.current;
       if (socket) {
