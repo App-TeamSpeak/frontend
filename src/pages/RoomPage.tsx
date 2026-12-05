@@ -13,6 +13,7 @@ import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { RoomMedia, type MediaKind, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../realtime/roomMedia';
 import { MediaSignalQueue } from '../realtime/mediaSignalQueue';
+import { MeteredRoomMedia } from '../realtime/meteredRoomMedia';
 import { PictureInPictureStrip, RoomPresentation, type Participant } from '../components/RoomPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
@@ -53,6 +54,9 @@ export function RoomPage() {
 }
 
 function RoomView({ roomId }: { roomId: string }) {
+  const configuredMediaProvider = import.meta.env.VITE_MEDIA_PROVIDER as string | undefined;
+  const mediaProviderValid = configuredMediaProvider === 'legacy' || configuredMediaProvider === 'metered-peer';
+  const mediaProvider = configuredMediaProvider === 'metered-peer' ? 'metered-peer' : 'legacy';
   const { user } = useAuth();
   const navigate = useNavigate();
   const [room, setRoom] = useState<Room | null>(null);
@@ -73,6 +77,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const [canRetry, setCanRetry] = useState(false);
   const [realtime, setRealtime] = useState<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>('connecting');
   const [mediaOwner, setMediaOwner] = useState(true);
+  const [mediaProviderReady, setMediaProviderReady] = useState(false);
   const [reception, setReception] = useState<Record<string, Record<string, string>>>({});
   const [mic, setMic] = useState(false);
   const [camera, setCamera] = useState(false);
@@ -80,10 +85,13 @@ function RoomView({ roomId }: { roomId: string }) {
   const [localTracks, setLocalTracks] = useState<MediaTracks>({});
   const [remoteTracks, setRemoteTracks] = useState<Record<string, MediaTracks>>({});
   const [connectionStates, setConnectionStates] = useState<Record<string, RTCPeerConnectionState>>({});
+  const [meteredRetryAvailable, setMeteredRetryAvailable] = useState(false);
   const connectionStatesRef = useRef<Record<string, RTCPeerConnectionState>>({});
   const [degradedPeers, setDegradedPeers] = useState<string[]>([]);
   const [mediaNotice, setMediaNotice] = useState<{ kind: 'capture' | 'connection'; text: string } | null>(null);
   const roomMediaRef = useRef<RoomMedia | null>(null);
+  const meteredMediaRef = useRef<MeteredRoomMedia | null>(null);
+  const meteredSessionIdRef = useRef<string | null>(null);
   const retainedTracksRef = useRef<MediaTracks>({});
   const [showChat, setShowChat] = useState(false);
   const [avChoice, setAvChoice] = useState<'chat' | 'media' | null>(null);
@@ -272,6 +280,7 @@ function RoomView({ roomId }: { roomId: string }) {
     let detachReconnect: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
+    let mediaProviderCompatible = false;
     const authorizationCodes = new Set([
       'AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE',
       'PROFILE_INCONSISTENT', 'ACCOUNT_UNAVAILABLE', 'ACCOUNT_DELETION_PENDING',
@@ -289,6 +298,7 @@ function RoomView({ roomId }: { roomId: string }) {
     }
     let iceServers: RTCIceServer[] | undefined;
     let joinTimer: ReturnType<typeof setTimeout> | undefined;
+    let meteredLocalTracks: MediaTracks = {};
     const identity = firebaseAuth.currentUser;
     const valid = () => active && firebaseAuth.currentUser === identity;
 
@@ -360,7 +370,9 @@ function RoomView({ roomId }: { roomId: string }) {
       participantProfilesRetry = undefined;
       iceServers = undefined;
       pendingMediaEvents.length = 0;
-      if (preserveLocalMedia && roomMediaRef.current) {
+      if (preserveLocalMedia && mediaProvider === 'metered-peer' && meteredMediaRef.current) {
+        retainedTracksRef.current = meteredMediaRef.current.takeLocalTracks();
+      } else if (preserveLocalMedia && roomMediaRef.current) {
         retainedTracksRef.current = roomMediaRef.current.takeLocalTracks();
       } else {
         for (const track of Object.values(retainedTracksRef.current)) track?.stop();
@@ -368,10 +380,15 @@ function RoomView({ roomId }: { roomId: string }) {
       }
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
+      if (meteredMediaRef.current) void meteredMediaRef.current.close();
+      meteredMediaRef.current = null;
+      meteredSessionIdRef.current = null;
+      meteredLocalTracks = {};
       setLocalTracks({});
       setRemoteTracks({});
       setConnectionStates({});
       setReception({}); setMediaOwner(true);
+      setMeteredRetryAvailable(false);
       connectionStatesRef.current = {};
       setDegradedPeers([]);
       setMediaNotice(null);
@@ -430,6 +447,7 @@ function RoomView({ roomId }: { roomId: string }) {
     setNotice('');
 
     async function load() {
+      setMediaProviderReady(false);
       try {
         const details = await api.getRoom(roomId);
         if (!valid()) return;
@@ -450,6 +468,22 @@ function RoomView({ roomId }: { roomId: string }) {
       try {
         if (!valid()) return;
         if (!identity) { failRealtime('Tu sesión expiró. Vuelve a iniciar sesión.', true); return; }
+        if (mediaProviderValid) {
+          try {
+            const backendProvider = await api.getMediaProvider();
+            if (valid() && backendProvider.ready && backendProvider.provider === mediaProvider) {
+              mediaProviderCompatible = true;
+              setMediaProviderReady(true);
+            } else if (valid()) {
+              setMediaNotice({ kind: 'connection', text: `Proveedores multimedia incompatibles: frontend=${mediaProvider}, backend=${backendProvider.provider}. Configura ambos con el mismo valor.` });
+            }
+          } catch {
+            if (valid()) setMediaNotice({ kind: 'connection', text: 'No se pudo verificar el proveedor multimedia del backend. El chat seguirá disponible y A/V permanecerá desactivado.' });
+          }
+        }
+        if (!mediaProviderCompatible) {
+          if (!mediaProviderValid) setMediaNotice({ kind: 'connection', text: 'VITE_MEDIA_PROVIDER debe ser legacy o metered-peer. El audio y video están desactivados.' });
+        }
         const authenticatedId = identity.uid;
         const socket = io(realtimeUrl, { auth: callback => {
           void identity.getIdToken().then(token => callback({ token }), () => callback({}));
@@ -475,7 +509,7 @@ function RoomView({ roomId }: { roomId: string }) {
           setNotice('');
           setParticipants([]);
           const local: MediaTracks = {};
-          mediaSignals = new MediaSignalQueue(socket, (target, payload) => {
+          if (mediaProviderCompatible && mediaProvider === 'legacy') mediaSignals = new MediaSignalQueue(socket, (target, payload) => {
             if (target) roomMediaRef.current?.signalFailed(target, payload as { connectionId?: string; negotiationId?: number });
             if (valid() && joined) setMediaNotice({ kind: 'connection', text: 'No se pudo enviar una señal de audio o video. Revisa la conexión e inténtalo de nuevo.' });
           });
@@ -483,7 +517,7 @@ function RoomView({ roomId }: { roomId: string }) {
             if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) return;
             mediaSignals?.send('media:state', { microphone: Boolean(local.microphone), camera: Boolean(local.camera) });
           };
-          const media = new RoomMedia({
+          const media = mediaProviderCompatible && mediaProvider === 'legacy' ? new RoomMedia({
             userId: authenticatedId,
             onReception: (id, kind, state) => {
               if (valid() && joined) setReception(current => ({ ...current, [id]: { ...current[id], [kind]: state } }));
@@ -542,19 +576,21 @@ function RoomView({ roomId }: { roomId: string }) {
               }
             },
             onConnectionError: () => setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video con todos los participantes. El chat sigue disponible; revisa la conexión y vuelve a intentarlo.' }),
-          });
+          }) : null;
           roomMediaRef.current = media;
-          if (latestMediaSessions && ownMediaSession) media.reconcileSessions(latestMediaSessions, ownMediaSession);
-          if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) {
-            for (const track of Object.values(retainedTracksRef.current)) track?.stop();
-            retainedTracksRef.current = {};
-          }
-          media.adoptLocalTracks(retainedTracksRef.current);
-          retainedTracksRef.current = {};
-          if (iceServers) media.setIceServers(iceServers);
           for (const uid of confirmedParticipants) addParticipant(uid, confirmedParticipantNames[uid], confirmedParticipantAvatars[uid]);
-          drainPendingMediaEvents();
-          sendMediaState();
+          if (media) {
+            if (latestMediaSessions && ownMediaSession) media.reconcileSessions(latestMediaSessions, ownMediaSession);
+            if (latestMediaSessions && latestMediaSessions[authenticatedId] !== ownMediaSession) {
+              for (const track of Object.values(retainedTracksRef.current)) track?.stop();
+              retainedTracksRef.current = {};
+            }
+            media.adoptLocalTracks(retainedTracksRef.current);
+            retainedTracksRef.current = {};
+            if (iceServers) media.setIceServers(iceServers);
+            drainPendingMediaEvents();
+            sendMediaState();
+          }
           refreshParticipantProfiles();
           reconcileMedia();
         }
@@ -592,6 +628,91 @@ function RoomView({ roomId }: { roomId: string }) {
           setMediaOwner(owner);
           const media = roomMediaRef.current;
           media?.reconcileSessions(latestMediaSessions, ownMediaSession);
+          if (mediaProviderCompatible && mediaProvider === 'metered-peer' && owner && meteredMediaRef.current
+            && meteredSessionIdRef.current !== ownMediaSession) {
+            retainedTracksRef.current = meteredMediaRef.current.takeLocalTracks();
+            void meteredMediaRef.current.close();
+            meteredMediaRef.current = null;
+            meteredSessionIdRef.current = null;
+          }
+          if (mediaProviderCompatible && mediaProvider === 'metered-peer' && owner && !meteredMediaRef.current) {
+            const sessionProofBytes = crypto.getRandomValues(new Uint8Array(32));
+            const sessionProof = Array.from(sessionProofBytes, byte => byte.toString(16).padStart(2, '0')).join('');
+            const manager = new MeteredRoomMedia({
+              token: () => api.getMeteredMediaToken(roomId, ownMediaSession, sessionProof),
+              onLocal: (kind, track) => {
+                if (track) meteredLocalTracks[kind] = track;
+                else delete meteredLocalTracks[kind];
+                setLocalTracks({ ...meteredLocalTracks });
+                setMic(Boolean(meteredLocalTracks.microphone));
+                setCamera(Boolean(meteredLocalTracks.camera));
+                setSharing(Boolean(meteredLocalTracks.screen));
+                const currentSocket = socketRef.current;
+                if (!currentSocket?.connected || !joined || latestMediaSessions?.[authenticatedId] !== ownMediaSession) return;
+                currentSocket.emit('media:state', { microphone: Boolean(meteredLocalTracks.microphone), camera: Boolean(meteredLocalTracks.camera) });
+                currentSocket.emit('screen:state', { sharing: Boolean(meteredLocalTracks.screen) });
+              },
+              onRemote: (uid, tracks) => {
+                setRemoteTracks(current => {
+                  const next = { ...current };
+                  if (Object.keys(tracks).length) next[uid] = tracks;
+                  else delete next[uid];
+                  return next;
+                });
+                setParticipants(current => current.map(item => item.id !== uid ? item : {
+                  ...item,
+                  microphone: tracks.microphone ? 'on' : 'off',
+                  camera: tracks.camera ? 'on' : 'off',
+                  sharing: Boolean(tracks.screen),
+                  mediaStateKnown: true,
+                }));
+              },
+              onPeerState: (uid, state) => setConnectionStates(current => {
+                const next = { ...current };
+                if (state === 'closed') delete next[uid];
+                else next[uid] = state;
+                connectionStatesRef.current = next;
+                return next;
+              }),
+              onRoomState: state => {
+                if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
+                else if (state === 'joined') {
+                  setMeteredRetryAvailable(false);
+                  setMediaNotice(current => current?.kind === 'connection' ? null : current);
+                }
+              },
+              onError: (retryable, terminal) => {
+                if (terminal) {
+                  mediaProviderCompatible = false;
+                  meteredMediaRef.current = null;
+                  meteredSessionIdRef.current = null;
+                  setMediaProviderReady(false);
+                  setMeteredRetryAvailable(false);
+                  setMediaNotice({ kind: 'connection', text: 'El acceso multimedia fue revocado o expiró. Vuelve a ingresar a la sala para solicitar una sesión autorizada.' });
+                  return;
+                }
+                if (retryable) setMeteredRetryAvailable(true);
+                setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video. El chat sigue disponible; vuelve a intentarlo.' });
+              },
+            });
+            meteredMediaRef.current = manager;
+            meteredSessionIdRef.current = ownMediaSession;
+            if (Object.keys(retainedTracksRef.current).length) {
+              const retained = retainedTracksRef.current;
+              void manager.adoptLocalTracks(retained).then(() => {
+                if (meteredMediaRef.current === manager && retainedTracksRef.current === retained) retainedTracksRef.current = {};
+              }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+            }
+          }
+          if (!owner && meteredMediaRef.current) {
+            const tracks = meteredMediaRef.current.takeLocalTracks();
+            for (const track of Object.values(tracks)) track?.stop();
+            void meteredMediaRef.current.close();
+            meteredMediaRef.current = null;
+            meteredSessionIdRef.current = null;
+            meteredLocalTracks = {};
+            setLocalTracks({}); setMic(false); setCamera(false); setSharing(false);
+          }
           if (!owner && media) {
             const tracks = media.takeLocalTracks();
             for (const track of Object.values(tracks)) track?.stop();
@@ -626,14 +747,14 @@ function RoomView({ roomId }: { roomId: string }) {
         }, 5000);
         socket.on('disconnect', () => { latestMediaSessions = undefined; ownMediaSession = ''; mediaSnapshotRevision = 0; });
 
-        socket.on('webrtc:config', (message: { iceServers?: RTCIceServer[] } | undefined) => {
+        if (mediaProviderCompatible && mediaProvider === 'legacy') socket.on('webrtc:config', (message: { iceServers?: RTCIceServer[] } | undefined) => {
           if (!valid() || (!joining && !joined) || !Array.isArray(message?.iceServers)) return;
           iceServers = message.iceServers;
           roomMediaRef.current?.setIceServers(iceServers);
           drainPendingMediaEvents();
         });
         const signalEvents: SignalEvent[] = ['webrtc:offer', 'webrtc:answer', 'webrtc:ice-candidate', 'webrtc:ice-restart-request'];
-        for (const event of signalEvents) {
+        for (const event of mediaProviderCompatible && mediaProvider === 'legacy' ? signalEvents : []) {
           socket.on(event, (message: unknown) => {
             if (!valid()) return;
             if (!joined || !roomMediaRef.current || !iceServers) {
@@ -664,6 +785,18 @@ function RoomView({ roomId }: { roomId: string }) {
         });
         socket.on('disconnect', () => {
           if (!valid()) return;
+          if (mediaProvider === 'metered-peer' && socket.active && !authorizationFailed) {
+            joined = false;
+            joining = false;
+            acknowledged = false;
+            confirmedParticipants = undefined;
+            latestMediaSessions = undefined;
+            ownMediaSession = '';
+            mediaSnapshotRevision = 0;
+            setRealtime('reconnecting');
+            setCanRetry(false);
+            return;
+          }
           resetJoin(true);
           if (socket.active && !authorizationFailed) {
             setRealtime('reconnecting');
@@ -848,6 +981,9 @@ function RoomView({ roomId }: { roomId: string }) {
       mediaSignals?.close();
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
+      if (meteredMediaRef.current) void meteredMediaRef.current.close();
+      meteredMediaRef.current = null;
+      meteredSessionIdRef.current = null;
       for (const track of Object.values(retainedTracksRef.current)) track?.stop();
       retainedTracksRef.current = {};
       clearTimeout(joinTimer);
@@ -909,8 +1045,9 @@ function RoomView({ roomId }: { roomId: string }) {
   }
 
   async function requestDevices() {
-    const media = roomMediaRef.current;
+    const media = mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current;
     if (!media || avBusy) return;
+    const isCurrent = () => mediaProvider === 'metered-peer' ? meteredMediaRef.current === media : roomMediaRef.current === media;
     const request = ++avRequest.current;
     const devices = ['microphone', 'camera'] as const;
     setAvDialog(current => current ?? 'permission');
@@ -918,7 +1055,7 @@ function RoomView({ roomId }: { roomId: string }) {
     setAvBusy(true);
     setMediaNotice(null);
     const results = await Promise.allSettled(devices.map(device => media.enable(device)));
-    if (roomMediaRef.current !== media || avRequest.current !== request) return;
+    if (!isCurrent() || avRequest.current !== request) return;
     const denied = devices.filter((_, index) => {
       const result = results[index];
       return result.status === 'rejected' && errorIsPermission(result.reason);
@@ -939,6 +1076,9 @@ function RoomView({ roomId }: { roomId: string }) {
     avRequest.current++;
     roomMediaRef.current?.close();
     roomMediaRef.current = null;
+    if (meteredMediaRef.current) void meteredMediaRef.current.close();
+    meteredMediaRef.current = null;
+    meteredSessionIdRef.current = null;
     for (const track of Object.values(retainedTracksRef.current)) track?.stop();
     retainedTracksRef.current = {};
     navigate('/dashboard', { state: { exitedRoom: { id: room.id, name: room.name } } });
@@ -946,22 +1086,47 @@ function RoomView({ roomId }: { roomId: string }) {
 
   function retryMediaConnections() {
     setMediaNotice(null);
+    if (mediaProvider === 'metered-peer') {
+      const session = meteredMediaRef.current;
+      if (!session) {
+        setMediaNotice({ kind: 'connection', text: 'El audio y video se está preparando. Vuelve a intentarlo en unos segundos.' });
+        return;
+      }
+      setMeteredRetryAvailable(false);
+      void session.retry().then(retried => {
+        if (retried) setMediaNotice(null);
+        else {
+          setMeteredRetryAvailable(session.canRetry);
+          setMediaNotice({ kind: 'connection', text: session.canRetry
+            ? 'No se pudo recuperar audio y video. Puedes volver a intentarlo.'
+            : 'Metered continúa intentando recuperar la conexión multimedia.' });
+        }
+        if (retried && Object.keys(retainedTracksRef.current).length) {
+          const retained = retainedTracksRef.current;
+          void session.adoptLocalTracks(retained).then(() => {
+            if (meteredMediaRef.current === session && retainedTracksRef.current === retained) retainedTracksRef.current = {};
+          }).catch(() => setMediaNotice({ kind: 'connection', text: 'No se pudieron recuperar los dispositivos multimedia. Actívalos de nuevo.' }));
+        }
+      });
+      return;
+    }
     const retried = roomMediaRef.current?.retryConnections() ?? 0;
     if (retried) setDegradedPeers([]);
   }
 
   async function toggleMedia(kind: MediaKind) {
-    const media = roomMediaRef.current;
+    const media = mediaProvider === 'metered-peer' ? meteredMediaRef.current : roomMediaRef.current;
     if (!connected || !media) return;
+    const isCurrent = () => mediaProvider === 'metered-peer' ? meteredMediaRef.current === media : roomMediaRef.current === media;
     setMediaNotice(null);
     try {
       await media.toggle(kind);
-      if (kind !== 'screen' && roomMediaRef.current === media) {
+      if (kind !== 'screen' && isCurrent()) {
         setAvChoice('media');
         setBlockedDevices(current => current.filter(device => device !== kind));
       }
     } catch (permissionsError) {
-      if (roomMediaRef.current !== media) return;
+      if (!isCurrent()) return;
       console.warn('[WebRTC] Fallo de captura local', { operation: 'capture', mediaKind: kind, errorName: mediaErrorName(permissionsError) });
       if (kind !== 'screen' && errorIsPermission(permissionsError)) {
         setBlockedDevices(current => current.includes(kind) ? current : [...current, kind]);
@@ -1011,7 +1176,7 @@ function RoomView({ roomId }: { roomId: string }) {
   if (status === 'loading') return <section className={screenCenter} role="status" aria-live="polite"><div className={screenCard}><div className="mx-auto mb-5 grid h-12 w-12 place-items-center rounded-[14px] bg-primary font-['Inter_Variable',sans-serif] text-[22px] leading-none font-semibold text-text" aria-hidden="true">S</div><p className="font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold tracking-[0.14em] text-link uppercase">TeamSpeak · Sala</p><h1 className="mt-3 text-[26px] leading-[1.2]">Preparando tu sala</h1><p className="mx-auto mt-2.5 max-w-[320px] text-[15px] leading-[22px] text-muted">Estamos verificando el acceso a la sala.</p><div className="relative mt-7 h-1.5 w-full overflow-hidden rounded-full bg-subtle" aria-hidden="true"><span className="block h-full w-[38%] animate-[room-loading-progress_1.4s_ease-in-out_infinite] rounded-[inherit] bg-link motion-reduce:w-full motion-reduce:animate-none" /></div><p className="mt-3 text-[13px] text-muted">Cargando sala…</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   const peerStates = Object.values(connectionStates);
-  const recoveringAv = peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
+  const recoveringAv = meteredRetryAvailable || peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
   const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);
   const activeAv = expectedPeerIds.length > 0 && expectedPeerIds.every(id => connectionStates[id] === 'connected' && !degradedPeers.includes(id));
   const avLabel = !mediaOwner ? 'Audio y vídeo activos en otra pestaña' : recoveringAv ? 'Reconectando A/V…'
@@ -1117,7 +1282,7 @@ function RoomView({ roomId }: { roomId: string }) {
       />}
       {mediaNotice && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice.text}</p>}
       <p className="sr-only" role="status">{Object.entries(reception).flatMap(([id, media]) => Object.entries(media).map(([kind, state]) => `${id} ${kind}: ${state}`)).join('. ')}</p>
-      <div className={`${roomMediaToolbarClass}`} aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${micBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={micBlocked ? 'Micrófono sin permiso, configurar' : mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected || !mediaOwner} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{micBlocked ? 'Micrófono · Sin permiso' : mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${cameraBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={cameraBlocked ? 'Cámara sin permiso, configurar' : camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected || !mediaOwner} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{cameraBlocked ? 'Cámara · Sin permiso' : camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected || !mediaOwner} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><button type="button" className={`${mediaControlBase} hidden flex-1 border-border bg-subtle text-text ${presenter ? 'max-md:flex' : 'max-md:hidden'} max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} aria-label="Chat" aria-controls="room-side-panel" aria-expanded={showChat} onClick={() => setShowChat(open => !open)}><svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5.5h16v11H9l-5 3v-14Z" /></svg><span>Chat</span></button><button type="button" className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} onClick={() => setAvDialog('leave')}>
+      <div className={`${roomMediaToolbarClass}`} aria-label="Controles multimedia"><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${micBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !mic ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={micBlocked ? 'Micrófono sin permiso, configurar' : mic ? 'Micrófono activo' : 'Micrófono silenciado'} disabled={!connected || !mediaOwner || !mediaProviderReady} aria-pressed={mic} onClick={() => void toggleMedia('microphone')}><img src={mic ? '/assets/figma/mic-on-control.svg' : '/assets/figma/mic-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{micBlocked ? 'Micrófono · Sin permiso' : mic ? 'Micrófono activo' : 'Micrófono silenciado'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{mic ? 'Mic' : 'Silenciado'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${cameraBlocked ? 'border-dashed border-border bg-subtle text-muted' : connected && !camera ? `${mediaAlertTone} text-text` : mediaDefaultTone}`} type="button" aria-label={cameraBlocked ? 'Cámara sin permiso, configurar' : camera ? 'Cámara activa' : 'Cámara apagada'} disabled={!connected || !mediaOwner || !mediaProviderReady} aria-pressed={camera} onClick={() => void toggleMedia('camera')}><img src={camera ? '/assets/figma/camera-on-control.svg' : '/assets/figma/camera-off-control.svg'} alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{cameraBlocked ? 'Cámara · Sin permiso' : camera ? 'Cámara activa' : 'Cámara apagada'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{camera ? 'Cámara' : 'Apagada'}</span></button><button className={`${mediaControlBase} flex-1 max-md:w-full max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px] ${connected && sharing ? `${mediaAlertTone} text-error` : mediaDefaultTone}`} type="button" aria-label={sharing ? 'Dejar de compartir' : 'Compartir pantalla'} disabled={!connected || !mediaOwner || !mediaProviderReady} aria-pressed={sharing} onClick={() => void toggleMedia('screen')}><img src="/assets/figma/share.svg" alt="" /><span className="max-[1100px]:hidden max-[1300px]:whitespace-normal max-[1300px]:text-center max-[1300px]:text-[10px] max-[1300px]:leading-tight">{sharing ? 'Dejar de compartir' : 'Compartir pantalla'}</span><span className="min-[1101px]:hidden" aria-hidden="true">{sharing ? 'Detener' : 'Compartir'}</span></button><button type="button" className={`${mediaControlBase} hidden flex-1 border-border bg-subtle text-text ${presenter ? 'max-md:flex' : 'max-md:hidden'} max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} aria-label="Chat" aria-controls="room-side-panel" aria-expanded={showChat} onClick={() => setShowChat(open => !open)}><svg aria-hidden="true" viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5.5h16v11H9l-5 3v-14Z" /></svg><span>Chat</span></button><button type="button" className={`${mediaControlBase} ${mediaAlertTone} flex-1 text-text max-md:flex-col max-md:gap-1 max-md:px-1 max-md:text-[10px]`} onClick={() => setAvDialog('leave')}>
         <img src="/assets/figma/exit.svg" alt="" />
         <span>Salir</span>
       </button></div></div><aside className={`room-side-panel flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface ${showChat ? '' : 'hidden'}`} id="room-side-panel" aria-label="Chat de sala"><section aria-label="Participantes conectados" className="mb-3 max-h-[32dvh] shrink-0 overflow-auto border-b border-border pb-3">

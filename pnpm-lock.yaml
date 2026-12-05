@@ -14,6 +14,9 @@ importers:
       '@fontsource-variable/source-sans-3':
         specifier: ^5.3.1
         version: 5.3.1
+      '@metered-ca/realtime':
+        specifier: ^1.2.1
+        version: 1.2.1
       firebase:
         specifier: ^13.2.0
         version: 13.2.0(@types/react@19.3.0)(react-router-dom@7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(supports-color@7.2.0)
@@ -818,6 +821,10 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@metered-ca/realtime@1.2.1':
+    resolution: {integrity: sha512-K2QNijgw4mbg4bnxZtu7NcYYO6XdgyXf3sWA6ue/IVKRGX36pKNUQUs8zfMvnGpGHrCGJ9f5SYKPUjYHwLWB8w==}
+    engines: {node: '>=18'}
 
   '@opentelemetry/api-logs@0.220.0':
     resolution: {integrity: sha512-CmVa4ImJ+ynfrPMNaAXHET6Bhb44SwzmfyVJFq9ni2jgXJR/l7C6gfVFddNmHP+ZOkP9cf4f9DBe68qVLTHc9w==}
@@ -3280,6 +3287,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@metered-ca/realtime@1.2.1': {}
 
   '@opentelemetry/api-logs@0.220.0':
     dependencies:

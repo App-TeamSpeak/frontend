@@ -7,6 +7,7 @@ export class ApiError extends Error { readonly code: string; readonly status: nu
 export type Sprint0ApiError = ApiErrorPayload;
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
 const apiUrl = trimTrailingSlashes(import.meta.env.VITE_API_URL ?? 'http://localhost:10000');
+const realtimeApiUrl = trimTrailingSlashes(import.meta.env.VITE_REALTIME_URL ?? 'http://localhost:10001');
 const invalidResponse: ApiErrorPayload = { success: false, code: 'INVALID_RESPONSE', message: 'La API devolvió una respuesta no válida. Reintenta en unos momentos.' };
 
 export type UserProfile = { uid: string; email: string; nombre: string; apellido: string; username: string; usernameKey: string; avatarUrl: string | null; profileStatus: 'complete'; createdAt: string; updatedAt: string };
@@ -21,6 +22,8 @@ export type Message = { id: string; roomId: string; authorId: string | null; aut
 export type MessageHistoryPage = { messages: Message[]; nextCursor: string | null };
 export type RoomParticipantProfile = { uid: string; name: string; avatarUrl: string | null };
 export type ListMessagesOptions = { limit?: number; cursor?: string; signal?: AbortSignal };
+export type MeteredMediaToken = { token: string; channel: string; expiresInSeconds: number };
+export type MediaProviderConfig = { provider: 'legacy' | 'metered-peer'; ready: boolean };
 type RoomPayload = Omit<Room, 'id'> & { id?: string; roomId?: string };
 type MessagePayload = Omit<Message, 'id' | 'authorId'> & { id?: string; messageId?: string; authorId?: string | null; senderId?: string | null };
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
@@ -128,6 +131,40 @@ async function request<T>(path: string, init: RequestInit = {}, user = firebaseA
   return data;
 }
 export const api = {
+  getMediaProvider: async (): Promise<MediaProviderConfig> => {
+    const response = await fetch(`${realtimeApiUrl}/api/media/provider`, {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
+    let body: unknown;
+    try { body = await response.json(); } catch { throw new ApiError(502, invalidResponse); }
+    if (!response.ok || !isRecord(body) || body.success !== true || !isRecord(body.data)
+      || (body.data.provider !== 'legacy' && body.data.provider !== 'metered-peer')
+      || typeof body.data.ready !== 'boolean') throw new ApiError(response.status || 502, invalidResponse);
+    return body.data as MediaProviderConfig;
+  },
+  getMeteredMediaToken: async (roomId: string, sessionId: string, sessionProof: string): Promise<MeteredMediaToken> => {
+    const user = firebaseAuth.currentUser;
+    if (!user) throw authRequired();
+    const token = await sessionToken(user, false);
+    if (firebaseAuth.currentUser !== user) throw authRequired();
+    const response = await fetch(`${realtimeApiUrl}/api/rooms/${encodeURIComponent(roomId)}/media-token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, sessionProof }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+    let body: unknown;
+    try { body = await response.json(); } catch { throw new ApiError(502, invalidResponse); }
+    if (!isRecord(body)) throw new ApiError(502, invalidResponse);
+    if (!response.ok || body.success === false) {
+      throw new ApiError(response.status, payloadFrom(body, { success: false, code: 'MEDIA_TOKEN_FAILED', message: 'No se pudo iniciar el audio o video.' }));
+    }
+    if (body.success !== true || !isRecord(body.data)
+      || typeof body.data.token !== 'string' || !body.data.token.trim() || typeof body.data.channel !== 'string'
+      || typeof body.data.expiresInSeconds !== 'number') throw new ApiError(502, invalidResponse);
+    return body.data as MeteredMediaToken;
+  },
   getProfile: (signal?: AbortSignal) => request<ProfileResponse>('/api/users/me', signal ? { signal } : undefined),
   createProfile: (input: { nombre: string; apellido: string; username: string; avatarUrl?: string | null }) => request<ProfileResponse>('/api/users/me', { method: 'POST', body: JSON.stringify(input) }),
   updateProfile: (input: Partial<{ nombre: string; apellido: string; username: string; avatarUrl: string | null }>) => request<ProfileResponse>('/api/users/me', { method: 'PATCH', body: JSON.stringify(input) }),

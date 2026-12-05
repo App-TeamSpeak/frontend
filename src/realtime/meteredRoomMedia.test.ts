@@ -1,0 +1,306 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MeteredRoomMedia } from './meteredRoomMedia';
+
+const sdkState = vi.hoisted(() => ({ instances: [] as Array<{ joined: boolean; channel?: string }> }));
+
+vi.mock('@metered-ca/realtime', () => ({
+  MeteredPeer: class {
+    private readonly listeners = new Map<string, Array<(payload: unknown) => void>>();
+    readonly remotePeers: unknown[] = [];
+    joined = false;
+    channel?: string;
+    readonly added: Array<{ stream: MediaStream; metadata: unknown }> = [];
+    readonly removed: MediaStream[] = [];
+    constructor(readonly options: { tokenProvider: () => Promise<string> }) { sdkState.instances.push(this); }
+    on(event: string, handler: (payload: unknown) => void) {
+      const handlers = this.listeners.get(event) ?? [];
+      handlers.push(handler);
+      this.listeners.set(event, handlers);
+      return this;
+    }
+    async join(channel: string) {
+      this.channel = channel;
+      await this.options.tokenProvider();
+      this.joined = true;
+    }
+    emit(event: string, payload: unknown) {
+      for (const handler of this.listeners.get(event) ?? []) handler(payload);
+    }
+    addStream(stream: MediaStream, metadata: unknown) { this.added.push({ stream, metadata }); }
+    removeStream(stream: MediaStream) { this.removed.push(stream); }
+    async close() { this.joined = false; }
+  },
+}));
+
+class FakeMediaStream {
+  constructor(private readonly tracks: MediaStreamTrack[]) {}
+  getTracks() { return this.tracks; }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function stream() {
+  const track = Object.assign(new EventTarget(), {
+    kind: 'video', readyState: 'live', stop: vi.fn(),
+  }) as unknown as MediaStreamTrack;
+  return { track, stream: new FakeMediaStream([track]) as unknown as MediaStream };
+}
+
+function manager(token = vi.fn().mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 }), onLocal = vi.fn(), onError = vi.fn()) {
+  return new MeteredRoomMedia({
+    token,
+    onLocal,
+    onRemote: vi.fn(),
+    onPeerState: vi.fn(),
+    onRoomState: vi.fn(),
+    onError,
+  });
+}
+
+beforeEach(() => { sdkState.instances.length = 0; });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, 'mediaDevices');
+});
+
+describe('MeteredRoomMedia session stability', () => {
+  it('refreshes short lived tokens only for the original channel', async () => {
+    const token = vi.fn()
+      .mockResolvedValueOnce({ token: 'first', channel: 'room', expiresInSeconds: 300 })
+      .mockResolvedValueOnce({ token: 'next', channel: 'room', expiresInSeconds: 300 });
+    const session = manager(token);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as { options: { tokenProvider: () => Promise<string> } };
+    await expect(peer.options.tokenProvider()).resolves.toBe('next');
+    expect(token).toHaveBeenCalledTimes(2);
+    await session.close();
+  });
+
+  it('fails token refresh if the authorized channel changes', async () => {
+    const token = vi.fn()
+      .mockResolvedValueOnce({ token: 'first', channel: 'room', expiresInSeconds: 300 })
+      .mockResolvedValueOnce({ token: 'wrong-room', channel: 'other-room', expiresInSeconds: 300 });
+    const session = manager(token);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as { options: { tokenProvider: () => Promise<string> } };
+    await expect(peer.options.tokenProvider()).rejects.toThrow('METERED_CHANNEL_CHANGED');
+    await session.close();
+  });
+
+  it('maps remote peer identity, stream roles, track removal and connection states', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const onRemote = vi.fn();
+    const onPeerState = vi.fn();
+    const session = new MeteredRoomMedia({
+      token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
+      onLocal: vi.fn(), onRemote, onPeerState, onRoomState: vi.fn(), onError: vi.fn(),
+    });
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+    const listeners = new Map<string, Array<(payload: unknown) => void>>();
+    const remote = {
+      metadata: { userId: 'guest' }, state: 'reconnecting',
+      on(event: string, handler: (payload: unknown) => void) {
+        const handlers = listeners.get(event) ?? [];
+        handlers.push(handler);
+        listeners.set(event, handlers);
+        return this;
+      },
+      emit(event: string, payload: unknown) { for (const handler of listeners.get(event) ?? []) handler(payload); },
+    };
+    peer.emit('peer-joined', { peer: remote });
+    expect(onPeerState).toHaveBeenCalledWith('guest', 'disconnected');
+
+    const camera = stream();
+    remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'camera' } });
+    expect(onRemote).toHaveBeenLastCalledWith('guest', { camera: camera.track });
+    remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'unknown' } });
+    expect(onRemote).toHaveBeenCalledTimes(1);
+    remote.emit('state-change', { to: 'connected' });
+    remote.emit('connection-reset', {});
+    expect(onPeerState).toHaveBeenNthCalledWith(2, 'guest', 'connected');
+    expect(onPeerState).toHaveBeenNthCalledWith(3, 'guest', 'connecting');
+    remote.emit('stream-removed', { stream: camera.stream });
+    expect(onRemote).toHaveBeenLastCalledWith('guest', {});
+    peer.emit('peer-left', { peer: remote });
+    expect(onPeerState).toHaveBeenLastCalledWith('guest', 'closed');
+    await session.close();
+  });
+
+  it('ignores remote peers without a user identity and handles unknown peer states', async () => {
+    const onPeerState = vi.fn();
+    const session = new MeteredRoomMedia({
+      token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
+      onLocal: vi.fn(), onRemote: vi.fn(), onPeerState, onRoomState: vi.fn(), onError: vi.fn(),
+    });
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+    const unidentified = { metadata: {}, state: 'new', on: vi.fn() };
+    peer.emit('peer-joined', { peer: unidentified });
+    expect(unidentified.on).not.toHaveBeenCalled();
+    expect(onPeerState).not.toHaveBeenCalled();
+    await session.close();
+  });
+
+  it('captures and disables microphone, camera and screen independently', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const camera = stream();
+    const screen = stream();
+    const microphoneTrack = Object.assign(new EventTarget(), {
+      kind: 'audio', readyState: 'live', stop: vi.fn(),
+    }) as unknown as MediaStreamTrack;
+    const microphone = new FakeMediaStream([microphoneTrack]) as unknown as MediaStream;
+    const getUserMedia = vi.fn().mockResolvedValueOnce(microphone).mockResolvedValueOnce(camera.stream);
+    const getDisplayMedia = vi.fn().mockResolvedValue(screen.stream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, getDisplayMedia } });
+    const onLocal = vi.fn();
+    const session = manager(undefined, onLocal);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    await session.enable('microphone');
+    await session.enable('camera');
+    await session.enable('screen');
+    expect(getUserMedia).toHaveBeenNthCalledWith(1, { audio: true, video: false });
+    expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: false, video: true });
+    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
+    expect(onLocal).toHaveBeenCalledWith('microphone', microphoneTrack);
+    expect(onLocal).toHaveBeenCalledWith('camera', camera.track);
+    expect(onLocal).toHaveBeenCalledWith('screen', screen.track);
+    session.disable('camera');
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    expect(screen.track.stop).not.toHaveBeenCalled();
+    await session.close();
+    expect(microphoneTrack.stop).toHaveBeenCalledOnce();
+    expect(screen.track.stop).toHaveBeenCalledOnce();
+  });
+
+  it('adopts existing live tracks and returns them without stopping during session replacement', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const local = stream();
+    const onLocal = vi.fn();
+    const session = manager(undefined, onLocal);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as {
+      added: Array<{ stream: MediaStream; metadata: unknown }>;
+      removed: MediaStream[];
+    };
+
+    await session.adoptLocalTracks({ camera: local.track });
+    expect(peer.added).toHaveLength(1);
+    expect(peer.added[0]?.metadata).toEqual({ role: 'camera', label: 'camera' });
+    expect(onLocal).toHaveBeenCalledWith('camera', local.track);
+
+    expect(session.takeLocalTracks()).toEqual({ camera: local.track });
+    expect(peer.removed).toEqual([peer.added[0]?.stream]);
+    expect(onLocal.mock.calls.at(-1)).toEqual(['camera']);
+    expect(local.track.stop).not.toHaveBeenCalled();
+    await session.close();
+  });
+
+  it.each([1, 2, 3, 4, 5])('keeps only the state implied by %i rapid camera toggles', async count => {
+    const firstCapture = deferred<MediaStream>();
+    const first = stream();
+    const later = stream();
+    const getUserMedia = vi.fn()
+      .mockReturnValueOnce(firstCapture.promise)
+      .mockResolvedValue(later.stream);
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, getDisplayMedia: vi.fn() } });
+
+    const onLocal = vi.fn();
+    const session = manager(undefined, onLocal);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const toggles = [session.toggle('camera')];
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+    for (let index = 1; index < count; index++) toggles.push(session.toggle('camera'));
+    firstCapture.resolve(first.stream);
+    await Promise.all(toggles);
+
+    const activeTrack = onLocal.mock.calls.filter(([kind]) => kind === 'camera').at(-1)?.[1];
+    expect(Boolean(activeTrack)).toBe(count % 2 === 1);
+    if (count % 2 === 0) expect(first.track.stop).toHaveBeenCalledOnce();
+    await session.close();
+  });
+
+  it('retries an initial token failure with a fresh MeteredPeer session', async () => {
+    const onError = vi.fn();
+    const token = vi.fn()
+      .mockRejectedValueOnce(new Error('temporary token endpoint failure'))
+      .mockResolvedValue({ token: 'refreshed', channel: 'room', expiresInSeconds: 300 });
+    const session = manager(token, vi.fn(), onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    expect(session.canRetry).toBe(true);
+    expect(onError).toHaveBeenCalledWith(true, false);
+
+    await expect(session.retry()).resolves.toBe(true);
+    expect(session.canRetry).toBe(false);
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(sdkState.instances).toHaveLength(1);
+    expect(sdkState.instances[0]?.joined).toBe(true);
+    await session.close();
+  });
+
+  it('keeps caller-owned tracks when a replacement session cannot join yet', async () => {
+    const token = vi.fn().mockRejectedValue(new Error('temporary token endpoint failure'));
+    const session = manager(token);
+    await vi.waitFor(() => expect(sdkState.instances).toHaveLength(0));
+    const local = stream();
+
+    await expect(session.adoptLocalTracks({ camera: local.track })).rejects.toThrow('MEDIA_SESSION_UNAVAILABLE');
+    expect(local.track.stop).not.toHaveBeenCalled();
+    await session.close();
+  });
+
+  it('ignores remote stream callbacks after the owning session closes', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const onRemote = vi.fn();
+    const session = new MeteredRoomMedia({
+      token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
+      onLocal: vi.fn(), onRemote, onPeerState: vi.fn(), onRoomState: vi.fn(), onError: vi.fn(),
+    });
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+    const listeners = new Map<string, Array<(payload: unknown) => void>>();
+    const remote = {
+      metadata: { userId: 'guest' },
+      state: 'connected',
+      on(event: string, handler: (payload: unknown) => void) {
+        const handlers = listeners.get(event) ?? [];
+        handlers.push(handler);
+        listeners.set(event, handlers);
+        return this;
+      },
+      emit(event: string, payload: unknown) { for (const handler of listeners.get(event) ?? []) handler(payload); },
+    };
+    peer.emit('peer-joined', { peer: remote });
+    await session.close();
+    onRemote.mockClear();
+
+    const remoteStream = stream();
+    remote.emit('stream-added', { stream: remoteStream.stream, metadata: { role: 'camera' } });
+    expect(onRemote).not.toHaveBeenCalled();
+  });
+
+  it('stops local capture when Metered reports a terminal revocation', async () => {
+    const local = stream();
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      getUserMedia: vi.fn().mockResolvedValue(local.stream), getDisplayMedia: vi.fn(),
+    } });
+    const onLocal = vi.fn();
+    const onError = vi.fn();
+    const session = manager(undefined, onLocal, onError);
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    await session.enable('camera');
+    const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+
+    peer.emit('error', { err: Object.assign(new Error('admin disconnected'), { name: 'admin_disconnect' }) });
+
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(false, true));
+    expect(local.track.stop).toHaveBeenCalledOnce();
+    expect(session.canRetry).toBe(false);
+  });
+});

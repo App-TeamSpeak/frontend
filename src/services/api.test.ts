@@ -267,3 +267,73 @@ describe('API client contract', () => {
     await expect(api.listMessages('room-1')).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 502 });
   });
 });
+
+describe('Metered media API contract', () => {
+  it('reads provider config without cache and validates the response', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({
+      success: true, data: { provider: 'metered-peer', ready: true },
+    }) });
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(api.getMediaProvider()).resolves.toEqual({ provider: 'metered-peer', ready: true });
+    expect(fetch.mock.calls[0][0]).toBe('http://localhost:10001/api/media/provider');
+    expect(fetch.mock.calls[0][1].cache).toBe('no-store');
+    expect(fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it.each([
+    { ok: true, status: 200, json: async () => null },
+    { ok: true, status: 200, json: async () => ({ success: true, data: { provider: 'unknown', ready: true } }) },
+    { ok: true, status: 200, json: async () => ({ success: true, data: { provider: 'legacy', ready: 'yes' } }) },
+    { ok: false, status: 503, json: async () => ({ success: true, data: { provider: 'legacy', ready: true } }) },
+    { ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } },
+  ])('rejects invalid provider responses', async response => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    await expect(api.getMediaProvider()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+
+  it('requests a short room scoped token with Firebase and the session proof', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({
+      success: true, data: { token: 'signed-token', channel: 'room-channel', expiresInSeconds: 300 },
+    }) });
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(api.getMeteredMediaToken('room/a', 'session-1', 'proof'))
+      .resolves.toEqual({ token: 'signed-token', channel: 'room-channel', expiresInSeconds: 300 });
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe('http://localhost:10001/api/rooms/room%2Fa/media-token');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer token');
+    expect(JSON.parse(init.body)).toEqual({ sessionId: 'session-1', sessionProof: 'proof' });
+    expect(init.cache).toBe('no-store');
+  });
+
+  it('requires the same authenticated Firebase user through token issuance', async () => {
+    const current = auth.currentUser;
+    auth.currentUser = null as any;
+    await expect(api.getMeteredMediaToken('room', 'session', 'proof')).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    auth.currentUser = current;
+
+    const replacement = { getIdToken: vi.fn().mockResolvedValue('replacement') };
+    auth.currentUser.getIdToken.mockImplementationOnce(async () => {
+      auth.currentUser = replacement;
+      return 'token';
+    });
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.getMeteredMediaToken('room', 'session', 'proof')).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(fetch).not.toHaveBeenCalled();
+    auth.currentUser = current;
+    auth.currentUser.getIdToken.mockResolvedValue('token');
+  });
+
+  it.each([
+    { ok: false, status: 403, json: async () => ({ success: false, code: 'ROOM_ACCESS_DENIED', message: 'denied' }) },
+    { ok: true, status: 200, json: async () => ({ success: true, data: { token: '', channel: 'room', expiresInSeconds: 300 } }) },
+    { ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } },
+    { ok: true, status: 200, json: async () => [] },
+  ])('rejects failed or malformed media token responses', async response => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+    await expect(api.getMeteredMediaToken('room', 'session', 'proof')).rejects.toBeInstanceOf(ApiError);
+  });
+});
