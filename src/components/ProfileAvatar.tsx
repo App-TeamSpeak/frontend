@@ -1,11 +1,8 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { avatarUrlError, isAvatarUrl } from '../domains/profiles/model/avatarUrl';
 
-export function isAvatarUrl(value: string) {
-  try { return value.length <= 2048 && new URL(value).protocol === 'https:'; } catch { return false; }
-}
-
-export const avatarUrlError = 'Escribe una URL HTTPS válida de hasta 2048 caracteres.';
+export { avatarUrlError, isAvatarUrl } from '../domains/profiles/model/avatarUrl';
 
 export function ProfileAvatar({ url, initials, large = false }: { url?: string | null; initials: string; large?: boolean }) {
   const [failedUrl, setFailedUrl] = useState('');

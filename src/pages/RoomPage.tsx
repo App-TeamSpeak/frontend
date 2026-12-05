@@ -14,7 +14,9 @@ import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { RoomMedia, type MediaKind, type MediaTracks, type PeerDiagnostic, type SignalEvent } from '../realtime/roomMedia';
 import { MediaSignalQueue } from '../realtime/mediaSignalQueue';
 import { MeteredRoomMedia } from '../realtime/meteredRoomMedia';
-import { PictureInPictureStrip, RoomPresentation, type Participant } from '../components/RoomPresentation';
+import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
+import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
+import { presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { appendLiveMessage, formatMessageAuthor, mergeHistoryPage, messageAvatarTone, normalizeHistoryResult } from '../utils/chatHistory';
 import { formatNewMessagesLabel, isNearBottom } from '../utils/chatScroll';
@@ -1198,25 +1200,19 @@ function RoomView({ roomId }: { roomId: string }) {
       ? 'bg-avatar-blue text-link'
       : 'gap-1.5 bg-avatar-green text-success';
   const ownerBtnBase = "flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-[10px] border bg-subtle px-[14px] font-['Inter_Variable',sans-serif] text-xs leading-none font-semibold transition-[border-color,background-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:border-link-strong [@media(hover:hover)_and_(pointer:fine)]:hover:bg-border active:translate-y-px active:border-focus-ring active:bg-canvas motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)]";
+  const { visibleParticipants, thumbnails, presenters, presenter } = presentRoomParticipants({
+    participants,
+    microphoneEnabled: mic,
+    cameraEnabled: camera,
+    sharing,
+    avatarUrl: user?.avatarUrl,
+    localTracks,
+    remoteTracks,
+    connectionStates,
+    speakingParticipants,
+  });
   const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
   const liveTrack = (track?: MediaStreamTrack) => track?.readyState !== 'ended' && track?.muted !== true ? track : undefined;
-  const visibleParticipants = participants.map(participant => participant.active
-    ? { ...participant, microphone: mic ? 'on' as const : 'off' as const, camera: camera ? 'on' as const : 'off' as const, sharing, avatarUrl: user?.avatarUrl }
-    : {
-      ...participant,
-      microphone: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.microphone) ? 'on' as const : participant.microphone,
-      camera: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.camera) ? 'on' as const : participant.camera,
-      sharing: participant.sharing,
-    }
-  );
-  const thumbnails = visibleParticipants.map(participant => ({
-    ...participant,
-    speaking: speakingParticipants.has(participant.id ?? ''),
-    reconnecting: participant.camera === 'on' && ['disconnected', 'failed'].includes(connectionStates[participant.id ?? '']),
-    cameraTrack: participant.camera === 'on' ? liveTrack(tracksFor(participant)?.camera) : undefined,
-  }));
-  const presenters = visibleParticipants.filter(participant => participant.sharing);
-  const presenter = presenters[0];
   const mediaControlBase = "flex h-[52px] min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border px-3 font-['Inter_Variable',sans-serif] text-xs leading-none font-semibold transition-[border-color,background-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none min-[768px]:max-[1100px]:h-12  [&_img]:h-5 [&_img]:w-5 [&_img]:shrink-0 active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 md:whitespace-nowrap focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] disabled:border-dashed disabled:border-border-strong disabled:bg-surface disabled:text-muted disabled:opacity-100";
   const mediaDefaultTone = 'border-[#94a3b8] bg-[#263449] text-text [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link-strong [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-border active:not-disabled:border-focus-ring active:not-disabled:bg-canvas';
   const mediaAlertTone = 'border-error bg-danger-surface [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-error [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-danger-hover active:not-disabled:border-error active:not-disabled:bg-danger-deep';
