@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useRoomSession } from '../domains/rooms/hooks/useRoomSession';
@@ -45,6 +45,15 @@ function RoomView({ roomId }: { roomId: string }) {
     && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   const { showChat, setShowChat, managementDialog, setManagementDialog } = session.ui;
   const { useChatOnly, saveRoomName } = session.actions;
+  const previousSharing = useRef(session.media.sharing);
+  const [presentationAnnouncement, setPresentationAnnouncement] = useState('');
+  useEffect(() => {
+    if (previousSharing.current === session.media.sharing) return;
+    previousSharing.current = session.media.sharing;
+    setPresentationAnnouncement(session.media.sharing
+      ? 'Empezaste a compartir tu pantalla.'
+      : 'Dejaste de compartir tu pantalla.');
+  }, [session.media.sharing]);
   function leaveRoom() {
     const exitedRoom = session.actions.leaveRoom();
     if (exitedRoom) navigate('/dashboard', { state: { exitedRoom } });
@@ -143,7 +152,7 @@ function RoomView({ roomId }: { roomId: string }) {
     )}</div>{realtime === 'error' && notice && <p role="status" className="order-4 m-0 flex-[1_0_100%] pb-3 text-[13px] text-error">{notice}</p>}</header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chat.state.announcement}</p><div className={`${roomContentClass} ${showChat ? 'room-content--chat-open' : ''}`}><div className={roomStageClass} role="region" aria-labelledby="participants-title"><div className="-mx-2 flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes<span aria-hidden="true"> · {participants.length}</span></h2>
       {connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
       </div>{roster.announcement && <p className={`mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${roster.announcement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={roster.announcement.kind} aria-hidden="true">{roster.announcement.text}</p>}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}{presenters.length > 1 ? (
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{presentationAnnouncement}</p>{presenters.length > 1 ? (
         <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2" role="region" aria-label="Pantallas compartidas">
           {presenters.map(activePresenter => <RoomPresentation
             key={activePresenter.id ?? activePresenter.name}

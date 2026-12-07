@@ -710,6 +710,30 @@ describe('RoomPage', () => {
     return { view, listeners };
   }
 
+  it('anuncia el inicio y el fin de compartir pantalla, incluido el fin desde el navegador', async () => {
+    const track = Object.assign(new EventTarget() as EventTarget & {
+      kind: string; readyState: string; muted: boolean; stop: () => void;
+    }, {
+      kind: 'video', readyState: 'live', muted: false,
+      stop: () => { track.readyState = 'ended'; track.dispatchEvent(new Event('ended')); },
+    });
+    vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
+    const getDisplayMedia = vi.fn().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia } });
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Entrar solo con chat' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compartir pantalla' }));
+    expect(await screen.findByText('Empezaste a compartir tu pantalla.')).toHaveAttribute('aria-live', 'polite');
+
+    act(() => track.stop());
+    expect(await screen.findByText('Dejaste de compartir tu pantalla.')).toHaveAttribute('aria-live', 'polite');
+  });
+
   it('BUG-002: ofrece reintentar WebRTC tras agotar la negociación inicial', async () => {
     class StalledPeer {
       connectionState = 'new';

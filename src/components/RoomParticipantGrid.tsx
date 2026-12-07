@@ -105,7 +105,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
         </p>
       )}
-      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:grid-cols-2 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
+      <ul className={`mx-auto m-0 grid w-full list-none grid-cols-6 gap-4 p-0 max-md:grid-cols-2 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
         {visible.map((participant, index) => {
           const columns = mobile
             ? 'col-span-3 max-md:col-span-1'
@@ -119,27 +119,28 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           const hiddenByPanel = condensed && index > 1;
           if (hiddenByPanel) return null;
           return (
-            <article
-              key={participant.id ?? participant.name}
-              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:aspect-[3/4] max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
-              aria-label={participant.name}
-              data-speaking={participant.speaking || undefined}
-              data-recently-joined={participant.recentlyJoined || undefined}
-            >
-              {participant.cameraTrack && !participant.reconnecting ? (
-                <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full object-cover" />
-              ) : (
-                <ParticipantAvatar participant={participant} index={current * size + index} />
-              )}
-              {participant.reconnecting && <span className="absolute top-2 left-2 rounded-md bg-surface px-2 py-1 text-xs text-warning" role="status">Reconectando…</span>}
-              <div className="absolute inset-x-2 bottom-2 flex min-w-0 items-end justify-between gap-2 md:inset-x-4 md:bottom-3">
-                <p className={`participant-name truncate text-xs font-semibold text-text max-md:text-[11px] ${participant.cameraTrack ? 'rounded bg-black/65 px-1.5' : ''}`}>{participant.name}</p>
-                <ParticipantIndicators participant={participant} />
-              </div>
-            </article>
+            <li key={participant.id ?? participant.name} className={`min-w-0 ${columns}`}>
+              <article
+                className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border h-full max-md:aspect-[3/4] max-md:rounded-xl ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
+                aria-label={participant.name}
+                data-speaking={participant.speaking || undefined}
+                data-recently-joined={participant.recentlyJoined || undefined}
+              >
+                {participant.cameraTrack && !participant.reconnecting ? (
+                  <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full object-cover" />
+                ) : (
+                  <ParticipantAvatar participant={participant} index={current * size + index} />
+                )}
+                {participant.reconnecting && <span className="absolute top-2 left-2 rounded-md bg-surface px-2 py-1 text-xs text-warning" role="status">Reconectando…</span>}
+                <div className="absolute inset-x-2 bottom-2 flex min-w-0 items-end justify-between gap-2 md:inset-x-4 md:bottom-3">
+                  <p className={`participant-name truncate text-xs font-semibold text-text max-md:text-[11px] ${participant.cameraTrack ? 'rounded bg-black/65 px-1.5' : ''}`}>{participant.name}</p>
+                  <ParticipantIndicators participant={participant} />
+                </div>
+              </article>
+            </li>
           );
         })}
-      </div>
+      </ul>
       {pages > 1 && (
         <nav className="mt-3 flex justify-center gap-2 md:pointer-events-none md:absolute md:inset-x-0 md:top-1/2 md:mt-0 md:-translate-y-1/2 md:justify-between" aria-label="Páginas de participantes">
           <button type="button" className={`pointer-events-auto min-h-11 min-w-11 rounded-full border border-border bg-surface px-3 max-md:min-w-0 ${current === 0 ? 'max-md:hidden' : ''}`} disabled={current === 0} aria-label="Página anterior" onClick={() => setPage(current - 1)}><span className="md:hidden">Ver anteriores</span><span className="max-md:hidden">‹</span></button>
