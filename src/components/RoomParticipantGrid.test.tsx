@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ParticipantIndicators } from './RoomParticipantGrid';
+import { ParticipantIndicators, RoomParticipantGrid } from './RoomParticipantGrid';
 
 const participant = {
   id: 'late',
@@ -25,5 +25,19 @@ describe('ParticipantIndicators', () => {
 
     expect(screen.getByAltText('Micrófono apagado')).toBeInTheDocument();
     expect(screen.getByAltText('Cámara apagada')).toBeInTheDocument();
+  });
+});
+
+describe('RoomParticipantGrid', () => {
+  it('exposes visible participants as a semantic list', () => {
+    render(<RoomParticipantGrid participants={[
+      { ...participant, id: 'u1', name: 'Ana', active: true, mediaStateKnown: true },
+      { ...participant, id: 'u2', name: 'Luis', active: true, mediaStateKnown: true },
+    ]} panelOpen={false} />);
+
+    const list = screen.getByRole('list', { name: 'Cuadrícula de participantes' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list).getByRole('article', { name: 'Ana' })).toBeInTheDocument();
+    expect(within(list).getByRole('article', { name: 'Luis' })).toBeInTheDocument();
   });
 });
