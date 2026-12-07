@@ -1,0 +1,162 @@
+@layer components {
+  .auth-card {
+    border-color: color-mix(in srgb, var(--border) 68%, var(--link));
+    box-shadow: 0 22px 54px rgb(2 6 23 / 28%), inset 0 1px 0 rgb(248 250 252 / 5%);
+    transition: border-color 180ms var(--ease-standard), box-shadow 180ms var(--ease-standard);
+  }
+
+  .auth-card:focus-within {
+    border-color: color-mix(in srgb, var(--border) 58%, var(--link));
+    box-shadow: 0 20px 52px rgb(2 6 23 / 26%), inset 0 1px 0 rgb(248 250 252 / 5%);
+  }
+
+  .auth-card input,
+  .profile-page input {
+    transition: border-color 140ms var(--ease-standard), background-color 140ms var(--ease-standard), color 140ms var(--ease-standard);
+  }
+
+  .auth-card input:focus-visible,
+  .profile-page input:focus-visible {
+    background-color: color-mix(in srgb, var(--surface) 88%, var(--link));
+    border-color: var(--link);
+  }
+
+  .auth-card [role="alert"],
+  .auth-card [role="status"],
+  .profile-page [role="alert"],
+  .profile-page [role="status"] {
+    animation: p3-feedback-enter 180ms var(--ease-standard) both;
+  }
+
+  .route-loading-card {
+    border-color: color-mix(in srgb, var(--border) 75%, var(--link));
+    box-shadow: 0 12px 28px rgb(2 6 23 / 18%), inset 0 1px 0 rgb(248 250 252 / 4%);
+    animation: p3-feedback-enter 180ms var(--ease-standard) both;
+  }
+
+  .profile-page .relative > section,
+  .profile-page .relative > div > div:first-child {
+    border-color: color-mix(in srgb, var(--border) 88%, var(--link));
+    box-shadow: 0 12px 30px rgb(2 6 23 / 17%), inset 0 1px 0 rgb(248 250 252 / 4%);
+  }
+
+  .profile-page dl > div {
+    padding: 11px 14px;
+    border: 1px solid rgb(148 163 184 / 8%);
+    border-radius: 10px;
+    background-color: rgb(248 250 252 / 2.5%);
+    transition: background-color 150ms var(--ease-standard), border-color 150ms var(--ease-standard);
+  }
+
+  .profile-page dl {
+    display: grid;
+    gap: 4px;
+  }
+
+  .profile-page dl > div + div {
+    border-top: 1px solid rgb(148 163 184 / 8%);
+  }
+
+  .profile-page dl > div:hover {
+    border-color: rgb(147 197 253 / 24%);
+    background-color: rgb(248 250 252 / 4%);
+  }
+
+  .profile-page .user-profile-avatar {
+    border: 1px solid rgb(191 219 254 / 12%);
+    box-shadow: 0 5px 14px rgb(2 6 23 / 18%);
+  }
+
+  .profile-page button:not(:disabled),
+  .auth-card button:not(:disabled) {
+    transition: background-color 140ms var(--ease-standard), border-color 140ms var(--ease-standard), color 140ms var(--ease-standard), transform 140ms var(--ease-standard), filter 140ms var(--ease-standard);
+  }
+
+  .profile-page button:not(:disabled):active,
+  .auth-card button:not(:disabled):active {
+    filter: brightness(.94);
+  }
+
+  .auth-password-dialog,
+  .profile-page > dialog {
+    opacity: 0;
+    transform: translateY(8px) scale(.99);
+    transition: opacity 180ms var(--ease-standard), transform 220ms var(--ease-standard), display 220ms var(--ease-standard), overlay 220ms var(--ease-standard);
+    transition-behavior: allow-discrete;
+  }
+
+  .auth-password-dialog[open],
+  .profile-page > dialog[open] {
+    display: block;
+    opacity: 1;
+    transform: none;
+  }
+
+  .profile-page > dialog[open] {
+    display: flex;
+  }
+
+  @starting-style {
+    .auth-password-dialog[open],
+    .profile-page > dialog[open] {
+      opacity: 0;
+      transform: translateY(8px) scale(.99);
+    }
+  }
+
+  .auth-password-dialog::backdrop,
+  .profile-page > dialog::backdrop {
+    background-color: transparent;
+    transition: background-color 180ms ease-out, display 180ms ease-out, overlay 180ms ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  .auth-password-dialog[open]::backdrop,
+  .profile-page > dialog[open]::backdrop {
+    background-color: var(--overlay);
+  }
+
+  @starting-style {
+    .auth-password-dialog[open]::backdrop,
+    .profile-page > dialog[open]::backdrop {
+      background-color: transparent;
+    }
+  }
+}
+
+@keyframes p3-feedback-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card,
+  .auth-card input,
+  .profile-page input,
+  .profile-page button,
+  .auth-card button {
+    transition-duration: .01ms !important;
+  }
+
+  .auth-card [role="alert"],
+  .auth-card [role="status"],
+  .profile-page [role="alert"],
+  .profile-page [role="status"] {
+    animation: none;
+  }
+
+  .route-loading-card {
+    animation: none;
+  }
+
+  .auth-password-dialog,
+  .profile-page > dialog {
+    transition-duration: .01ms;
+    transform: none;
+  }
+
+  .auth-password-dialog::backdrop,
+  .profile-page > dialog::backdrop {
+    transition-duration: .01ms;
+  }
+}

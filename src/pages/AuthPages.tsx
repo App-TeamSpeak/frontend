@@ -1,5 +1,5 @@
 import { useAccountDeletionCompleted } from '../components/AccountDeletionDialog';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { PageTitle } from '../components/PageTitle';
 import { useOptionalAuth } from '../auth/AuthContext';
@@ -56,17 +56,51 @@ export function AuthPage({ register = false }: { register?: boolean }) {
   const [errorField, setErrorField] = useState<'email' | 'password' | null>(null); const navigate = useNavigate(); const auth = useOptionalAuth();
   const passwordHelpTriggerRef = useRef<HTMLButtonElement>(null);
   const passwordHelpCloseRef = useRef<HTMLButtonElement>(null);
+  const passwordHelpDialogRef = useRef<HTMLDialogElement>(null);
   const wasPasswordHelpOpenRef = useRef(false);
   useEffect(() => {
     if (passwordHelpOpen) {
       wasPasswordHelpOpenRef.current = true;
+      if (!passwordHelpDialogRef.current?.open) {
+        const dialog = passwordHelpDialogRef.current;
+        if (dialog?.showModal) dialog.showModal();
+        else dialog?.setAttribute('open', '');
+      }
       passwordHelpCloseRef.current?.focus();
     } else if (wasPasswordHelpOpenRef.current) {
       wasPasswordHelpOpenRef.current = false;
       passwordHelpTriggerRef.current?.focus();
     }
   }, [passwordHelpOpen]);
-  useEffect(() => { if (!passwordHelpOpen) return; const closeWithEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setPasswordHelpOpen(false); }; document.addEventListener('keydown', closeWithEscape); return () => document.removeEventListener('keydown', closeWithEscape); }, [passwordHelpOpen]);
+  useEffect(() => {
+    if (!passwordHelpOpen) return;
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismissPasswordHelp();
+    };
+    document.addEventListener('keydown', closeWithEscape);
+    return () => document.removeEventListener('keydown', closeWithEscape);
+  }, [passwordHelpOpen]);
+  function dismissPasswordHelp() {
+    const dialog = passwordHelpDialogRef.current;
+    if (dialog?.open && dialog.close) dialog.close();
+    else dialog?.removeAttribute('open');
+    setPasswordHelpOpen(false);
+  }
+  function trapPasswordHelpFocus(event: ReactKeyboardEvent<HTMLDialogElement>) {
+    if (event.key !== 'Tab') return;
+    const dialog = passwordHelpDialogRef.current;
+    const items = dialog?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])');
+    if (!items?.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
   const fields = register ? [{ name: 'nombre', label: 'Nombre', placeholder: 'Tu nombre', type: 'text', autoComplete: 'given-name' }, { name: 'apellido', label: 'Apellido', placeholder: 'Tu apellido', type: 'text', autoComplete: 'family-name' }, { name: 'email', label: 'Correo electrónico', placeholder: 'nombre@universidad.edu', type: 'email', autoComplete: 'email' }, { name: 'password', label: 'Contraseña', placeholder: '••••••••••••', type: 'password', autoComplete: 'new-password' }, { name: 'confirm', label: 'Confirmar contraseña', placeholder: '••••••••••••', type: 'password', autoComplete: 'new-password' }] : [{ name: 'email', label: 'Correo electrónico', placeholder: 'nombre@universidad.edu', type: 'email', autoComplete: 'username' }, { name: 'password', label: 'Contraseña', placeholder: '••••••••••••', type: 'password', autoComplete: 'current-password' }];
   async function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (authStatus === 'loading') return; const form = event.currentTarget; const data = new FormData(form); const next: Record<string, string> = {}; for (const field of fields) if (!String(data.get(field.name) ?? '').trim()) next[field.name] = `Completa el campo ${field.label.toLowerCase()}.`; if (data.get('email') && !isValidEmail(String(data.get('email')))) next.email = 'Introduce un correo electrónico válido.'; if (register && String(data.get('password') ?? '').length < 6) next.password = 'La contraseña debe tener al menos 6 caracteres.'; if (register && isValidEmail(String(data.get('password') ?? ''))) next.password = 'La contraseña no puede ser un correo electrónico. Usa una combinación de letras, números y símbolos.'; if (register && data.get('confirm') && data.get('password') !== data.get('confirm')) next.confirm = 'Las contraseñas no coinciden.'; setErrors(next); setServerError(''); setErrorField(null); if (Object.keys(next).length) { setAuthStatus('idle'); form.querySelector<HTMLInputElement>(`[name="${Object.keys(next)[0]}"]`)?.focus(); return; } setAuthStatus('loading'); try { const result = register ? await registerUser({ nombre: String(data.get('nombre')), apellido: String(data.get('apellido')), email: String(data.get('email')), password: String(data.get('password')) }) : await loginUser({ email: String(data.get('email')), password: String(data.get('password')) }); auth?.setUser(result.user); setAuthStatus('success'); navigate(register ? '/verificar-correo' : result.user.profileError ? '/perfil' : result.user.username ? '/dashboard' : '/completar-username'); } catch (error) { setAuthStatus('error');
       if (error instanceof AuthError && error.code === 'auth/email-already-in-use') setErrorField('email');
@@ -140,7 +174,13 @@ export function AuthPage({ register = false }: { register?: boolean }) {
       <button className={authSubmitClass} type="button" onClick={() => void google()}>Reintentar</button>
       <Link className="m-0 block py-2 text-center text-sm font-semibold text-link transition-[background-color,border-color,color] duration-[120ms] ease-out motion-reduce:transition-none" to="/login" replace onClick={() => { setGoogleError(false); setServerError(''); }}>Volver al ingreso</Link>
     </div>}
-    {passwordHelpOpen && <div className="fixed inset-0 z-20 grid place-items-center [align-items:safe_center] overflow-auto bg-overlay p-5" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setPasswordHelpOpen(false); }}><div className="relative max-h-[calc(100dvh-40px)] w-full max-w-[390px] overflow-auto rounded-2xl border border-border-strong bg-surface p-7 shadow-[0_24px_60px_rgb(2_6_23_/_40%)] [&_h2]:pr-6 [&_h2]:text-[21px] [&_h2]:leading-7 [&>p]:mt-[10px] [&>p]:text-sm [&>p]:leading-5 [&>p]:text-muted [&_ul]:mt-[18px] [&_ul]:grid [&_ul]:gap-2 [&_ul]:pl-5 [&_ul]:text-sm [&_ul]:leading-5 [&_ul]:text-muted [&_li]:marker:text-link" role="dialog" aria-modal="true" aria-labelledby="password-help-title"><button ref={passwordHelpCloseRef} className="absolute top-3 right-[14px] grid h-8 w-8 place-items-center rounded-lg border-0 bg-transparent text-[25px] leading-none text-muted transition-[background-color,border-color,color] duration-[120ms] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-text" type="button" aria-label="Cerrar ayuda para crear contraseña" onClick={() => setPasswordHelpOpen(false)}>×</button><h2 id="password-help-title">Crea una contraseña segura</h2><p>Usa una combinación que puedas recordar, pero que otras personas no puedan adivinar.</p><ul><li>Debe tener al menos 6 caracteres.</li><li>Combina letras, números y símbolos.</li><li>No uses tu nombre, correo o una contraseña repetida.</li><li>No compartas tu contraseña con otras personas.</li></ul><button className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-3 rounded-[10px] border border-link bg-primary px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer hover:bg-primary-hover" type="button" onClick={() => setPasswordHelpOpen(false)}>Entendido</button></div></div>}
+    <dialog ref={passwordHelpDialogRef} className="auth-password-dialog relative m-auto max-h-[calc(100dvh-40px)] w-[min(390px,calc(100%-40px))] overflow-auto rounded-2xl border border-border-strong bg-surface p-7 text-text shadow-[0_24px_60px_rgb(2_6_23_/_40%)] [&_h2]:pr-6 [&_h2]:text-[21px] [&_h2]:leading-7 [&>p]:mt-[10px] [&>p]:text-sm [&>p]:leading-5 [&>p]:text-muted [&_ul]:mt-[18px] [&_ul]:grid [&_ul]:gap-2 [&_ul]:pl-5 [&_ul]:text-sm [&_ul]:leading-5 [&_ul]:text-muted [&_li]:marker:text-link" aria-labelledby="password-help-title" onClose={() => setPasswordHelpOpen(false)} onKeyDownCapture={trapPasswordHelpFocus} onMouseDown={event => { if (event.target === event.currentTarget) dismissPasswordHelp(); }}>
+      <button ref={passwordHelpCloseRef} className="absolute top-3 right-[14px] grid h-8 w-8 place-items-center rounded-lg border-0 bg-transparent text-[25px] leading-none text-muted transition-[background-color,border-color,color] duration-[120ms] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-text" type="button" aria-label="Cerrar ayuda para crear contraseña" onClick={dismissPasswordHelp}>×</button>
+      <h2 id="password-help-title">Crea una contraseña segura</h2>
+      <p>Usa una combinación que puedas recordar, pero que otras personas no puedan adivinar.</p>
+      <ul><li>Debe tener al menos 6 caracteres.</li><li>Combina letras, números y símbolos.</li><li>No uses tu nombre, correo o una contraseña repetida.</li><li>No compartas tu contraseña con otras personas.</li></ul>
+      <button className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-3 rounded-[10px] border border-link bg-primary px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer hover:bg-primary-hover" type="button" onClick={dismissPasswordHelp}>Entendido</button>
+    </dialog>
   </AuthFrame>;
 }
 export function LoginPage() { return <AuthPage />; }

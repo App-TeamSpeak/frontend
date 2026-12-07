@@ -210,7 +210,7 @@ function ProfileContent({ uid }: { uid: string }) {
         }} />}
     </div>
   </div>;
-  return <section className="mx-auto max-w-[1072px]">
+  return <section className="profile-page mx-auto max-w-[1072px]">
     <div className="mb-8 flex min-h-[78px] items-start justify-between gap-4 max-[900px]:mb-[30px] max-[900px]:min-h-0 max-[900px]:flex-wrap [&_h1]:text-[32px] [&_h1]:font-semibold max-[900px]:[&_h1]:text-[28px] [&_p]:mt-2 [&_p]:text-muted">
       <div><PageTitle title="Mi perfil" /><p>{editing ? 'Actualiza tu información personal.' : 'Consulta y administra los datos de tu cuenta.'}</p></div>
       {!user?.username && <Link className={`${secondaryBtn} shrink-0`} to="/dashboard">Mis salas</Link>}
@@ -221,7 +221,7 @@ function ProfileContent({ uid }: { uid: string }) {
         {!draft && identity}
         {query.status === 'loading' && <div className="my-7 text-muted" role="status">
           <p className="sr-only">Cargando perfil…</p>
-          <div className="mt-3 grid gap-6 max-[900px]:gap-5 [&>span]:block [&>span]:h-12 max-[900px]:[&>span]:h-14 [&>span]:rounded-[10px] [&>span]:bg-control-surface" aria-hidden="true"><span /><span /><span /></div>
+          <div className="mt-3 grid gap-6 max-[900px]:gap-5 [&>span]:block [&>span]:h-12 max-[900px]:[&>span]:h-14 [&>span]:rounded-[10px] [&>span]:bg-control-surface" aria-hidden="true"><span className="skeleton-block skeleton-shimmer" /><span className="skeleton-block skeleton-shimmer" /><span className="skeleton-block skeleton-shimmer" /></div>
         </div>}
         {query.status === 'error' && <>
           <div className={`${noticeBase} my-[32px_26px] border-error-strong bg-danger-surface text-error [&>p]:mt-2 [&>p]:text-muted`} role="alert">
