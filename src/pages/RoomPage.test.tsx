@@ -411,8 +411,8 @@ describe('RoomPage', () => {
 
     act(() => listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1',
       sessions: { u1: 'u1:2' }, media: { u1: { microphone: true, camera: true, sharing: true } } }));
-    expect(screen.getByRole('button', { name: 'Micrófono silenciado' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cámara apagada' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
   });
 
@@ -513,7 +513,8 @@ describe('RoomPage', () => {
     act(() => listeners['room:participant-joined']({ userId: 'u3', authorName: 'Sofía' }));
     await waitFor(() => expect(connections[1]?.getTransceivers()).toHaveLength(3));
     act(() => connections[1].ontrack?.({ transceiver: connections[1].getTransceivers()[1], track: camera }));
-    expect(screen.getByLabelText('Cámara de Sofía')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Cámara de Sofía')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Sincronizando…').length).toBeGreaterThan(0);
   });
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
@@ -581,7 +582,7 @@ describe('RoomPage', () => {
     });
 
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Cámara apagada' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).toBeEnabled();
     expect(screen.getByRole('region', { name: 'Pantallas compartidas' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Presentación de Luis Gómez' })).toBeVisible();
@@ -602,14 +603,14 @@ describe('RoomPage', () => {
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
     await screen.findByRole('heading', { name: 'Participantes' });
-    expect(screen.getByRole('button', { name: 'Micrófono silenciado' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'Cámara apagada' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).not.toHaveAttribute('aria-pressed');
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).not.toHaveAttribute('aria-pressed');
     expect(screen.getByText('Anfitrión · ID room-1')).toBeVisible();
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     act(() => listeners['connect']());
     expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Micrófono silenciado' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
     act(() => listeners['room:joined']({ roomId: 'another-room', participants: ['u2'] }));
     expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
     act(() => listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] }));
@@ -617,16 +618,17 @@ describe('RoomPage', () => {
     act(acknowledgeJoin);
     expect(screen.getByText('EN VIVO')).toBeVisible();
     expect(screen.getByText('2 participantes')).toBeVisible();
-    expect(screen.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').parentElement).toHaveAttribute('aria-live', 'polite');
+    expect(screen.queryByText(/ARIA-LIVE/)).not.toBeInTheDocument();
+    expect(screen.getByText('Micrófono silenciado. Cámara apagada.')).toHaveClass('sr-only');
     expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: false, camera: false }, expect.any(Function));
     const microphone = Object.assign(new EventTarget(), { kind: 'audio', stop: vi.fn(), readyState: 'live' });
     const getUserMedia = vi.fn().mockResolvedValue({ getAudioTracks: () => [microphone], getTracks: () => [microphone] });
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Activar micrófono' }));
       await waitFor(() => expect(mocks.socket.emit).toHaveBeenCalledWith('media:state', { microphone: true, camera: false }, expect.any(Function)));
       expect(getUserMedia).toHaveBeenCalledWith({ audio: true, video: false });
-      fireEvent.click(screen.getByRole('button', { name: 'Micrófono activo' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Silenciar micrófono' }));
       expect(microphone.stop).toHaveBeenCalledOnce();
       await waitFor(() => expect(mocks.socket.emit).toHaveBeenLastCalledWith('media:state', { microphone: false, camera: false }, expect.any(Function)));
     } finally {
@@ -735,9 +737,9 @@ describe('RoomPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Otra aplicación o navegador puede estar usando la misma cámara');
     expect(screen.queryByText(/sin permiso del navegador/)).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Micrófono activo' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cámara apagada' }));
-    expect(await screen.findByRole('button', { name: 'Cámara activa' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Silenciar micrófono' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Encender cámara' }));
+    expect(await screen.findByRole('button', { name: 'Apagar cámara' })).not.toHaveAttribute('aria-pressed');
     expect(getUserMedia).toHaveBeenCalledTimes(3);
     expect(microphone.stop).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -760,7 +762,7 @@ describe('RoomPage', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Permitir cámara y micrófono' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Cámara sin permiso, configurar' }));
-    expect(await screen.findByRole('button', { name: 'Cámara activa' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Apagar cámara' })).toBeEnabled();
     expect(getUserMedia).toHaveBeenCalledTimes(3);
     expect(screen.queryByText(/sin permiso del navegador/)).not.toBeInTheDocument();
   });
@@ -830,9 +832,9 @@ describe('RoomPage', () => {
       await screen.findByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
       fireEvent.click(screen.getByRole('button', { name: 'Entrar solo con chat' }));
 
-      fireEvent.click(screen.getByRole('button', { name: 'Micrófono silenciado' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Activar micrófono' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos acceder al micrófono.');
-      fireEvent.click(screen.getByRole('button', { name: 'Cámara apagada' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Encender cámara' }));
       expect(await screen.findByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       expect(await screen.findByText(/sin permiso del navegador/)).toBeInTheDocument();
@@ -896,7 +898,7 @@ describe('RoomPage', () => {
     expect(screen.queryByText('1 participantes')).not.toBeInTheDocument();
     expect(screen.getByText(code === 'ROOM_NOT_FOUND' ? 'La sala no existe.' : 'No tienes acceso a esta sala.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Micrófono silenciado' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
     expect(mocks.socket.disconnect).toHaveBeenCalledOnce();
     expect(mocks.socket.emit.mock.calls.filter(([name]) => name === 'room:join')).toHaveLength(1);

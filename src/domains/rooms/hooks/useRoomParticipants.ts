@@ -96,7 +96,7 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
         return next;
       }
       const identity = participantIdentity(participantId, currentUserId, currentUserName, authorName);
-      const next = [...current, { id: participantId, name: identity.name, initials: identity.initials, microphone: 'off' as const, camera: 'off' as const, active: identity.active, recentlyJoined: highlight, avatarUrl: avatarUrl ?? undefined }];
+      const next = [...current, { id: participantId, name: identity.name, initials: identity.initials, microphone: 'off' as const, camera: 'off' as const, mediaStateKnown: identity.active, active: identity.active, recentlyJoined: highlight, avatarUrl: avatarUrl ?? undefined }];
       if (highlight) setAnnouncement({ kind: 'join', text: `${identity.name} se unió a la sala. ${next.length} participantes.` });
       return next;
     });
@@ -121,7 +121,7 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
             microphone: state?.microphone ? 'on' as const : 'off' as const,
             camera: state?.camera ? 'on' as const : 'off' as const,
             sharing: state?.sharing,
-            mediaStateKnown: Boolean(state),
+            mediaStateKnown: typeof state?.microphone === 'boolean' && typeof state?.camera === 'boolean',
             active: id === currentUserId,
             avatarUrl: avatars[id] ?? undefined,
           });
@@ -131,7 +131,9 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
         const microphone = state && !participant.active ? state.microphone ? 'on' as const : 'off' as const : participant.microphone;
         const camera = state && !participant.active ? state.camera ? 'on' as const : 'off' as const : participant.camera;
         const sharing = state && !participant.active ? Boolean(state.sharing) : participant.sharing;
-        const mediaStateKnown = state && !participant.active ? true : participant.mediaStateKnown;
+        const mediaStateKnown = state && !participant.active
+          ? typeof state.microphone === 'boolean' && typeof state.camera === 'boolean'
+          : participant.mediaStateKnown;
         const avatarUrl = typeof avatars[id] === 'string' ? avatars[id] : participant.avatarUrl;
         const updated = participant.avatarUrl === avatarUrl
           && participant.microphone === microphone
@@ -164,11 +166,12 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
   const applyMediaState = useCallback((userId: string | undefined, state: ParticipantMediaState) => {
     if (!userId) return;
     updateParticipants(current => updateParticipant(current, userId, item => {
-      const microphone = state.microphone ? 'on' : 'off';
-      const camera = state.camera ? 'on' : 'off';
-      return item.microphone === microphone && item.camera === camera && item.mediaStateKnown
+      const microphone = state.microphone === undefined ? item.microphone : state.microphone ? 'on' : 'off';
+      const camera = state.camera === undefined ? item.camera : state.camera ? 'on' : 'off';
+      const mediaStateKnown = item.mediaStateKnown || (typeof state.microphone === 'boolean' && typeof state.camera === 'boolean');
+      return item.microphone === microphone && item.camera === camera && item.mediaStateKnown === mediaStateKnown
         ? item
-        : { ...item, microphone, camera, mediaStateKnown: true };
+        : { ...item, microphone, camera, mediaStateKnown };
     }));
   }, [updateParticipants]);
 
@@ -177,13 +180,11 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
   }, [updateParticipants]);
 
   const applyRemoteTracks = useCallback((userId: string, tracks: MediaTracks) => {
+    if (!tracks.screen) return;
     updateParticipants(current => updateParticipant(current, userId, item => {
-      const microphone = tracks.microphone ? 'on' : 'off';
-      const camera = tracks.camera ? 'on' : 'off';
-      const sharing = Boolean(tracks.screen);
-      return item.microphone === microphone && item.camera === camera && item.sharing === sharing && item.mediaStateKnown
+      return item.sharing
         ? item
-        : { ...item, microphone, camera, sharing, mediaStateKnown: true };
+        : { ...item, sharing: true };
     }));
   }, [updateParticipants]);
 

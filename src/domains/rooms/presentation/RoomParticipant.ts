@@ -4,6 +4,7 @@ export type RoomParticipantView = {
   initials: string;
   microphone: 'on' | 'off';
   camera: 'on' | 'off';
+  mediaStateKnown?: boolean;
   active?: boolean;
   sharing?: boolean;
   cameraTrack?: MediaStreamTrack;
