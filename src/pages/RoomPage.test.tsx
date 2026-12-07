@@ -55,6 +55,7 @@ function acknowledgeJoin() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: vi.fn() } });
   vi.stubEnv('VITE_MEDIA_PROVIDER', 'legacy');
   mocks.meteredPeers.length = 0;
   mocks.getMediaProvider.mockResolvedValue({ provider: 'legacy', ready: true });
@@ -507,6 +508,9 @@ describe('RoomPage', () => {
     act(() => connections[0].ontrack?.({ transceiver: connections[0].getTransceivers()[1], track: camera }));
     expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
     act(() => listeners['media:state']({ fromUserId: 'u2', payload: { camera: true } }));
+    expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
+    expect(screen.getByText('Presentando')).toBeInTheDocument();
+    act(() => listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: false } }));
     expect(screen.getByLabelText('Cámara de Luis Gómez')).toBeInTheDocument();
     act(() => listeners['media:state']({ fromUserId: 'u2', payload: { camera: false } }));
     expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
@@ -535,6 +539,35 @@ describe('RoomPage', () => {
     expect(frame).toBeInTheDocument();
     expect(frame).not.toHaveClass('max-md:aspect-[8/5]');
   });
+  it('deshabilita solo la captura local cuando el navegador no ofrece getDisplayMedia', async () => {
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Laura Díaz' } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+    });
+
+    const shareButton = screen.getByRole('button', { name: 'Compartir pantalla' });
+    expect(shareButton).toBeDisabled();
+    expect(shareButton).toHaveAttribute('aria-describedby', 'screen-capture-unsupported');
+    expect(screen.getByText('Tu navegador no admite compartir pantalla. Puedes seguir usando el chat, el micrófono y la cámara.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).toBeEnabled();
+  });
+
+  it('no duplica la cámara del presentador en las miniaturas mientras comparte pantalla', () => {
+    vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
+    const screenTrack = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false });
+    const presenter = { id: 'u2', name: 'Laura Díaz', initials: 'LD', microphone: 'off' as const, camera: 'on' as const, sharing: true, cameraTrack: screenTrack as MediaStreamTrack };
+    const { container } = render(<RoomPresentation presenter={presenter} participants={[presenter]} screenTrack={screenTrack as MediaStreamTrack} />);
+
+    expect(container.querySelector('video[aria-label="Cámara de Laura Díaz"]')).not.toBeInTheDocument();
+    expect(screen.getByText('Presentando')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
+  });
   it('muestra quién presenta y recupera la sala cuando se marcha', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue([]);
@@ -555,7 +588,7 @@ describe('RoomPage', () => {
     expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
     await waitFor(() => expect(mocks.listRoomParticipants).toHaveBeenCalledWith('room-1'));
     await waitFor(() => expect(screen.getByRole('article', { name: 'Miniatura de Laura Díaz' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/laura.png'));
-    expect(screen.getByText('Vista previa de pantalla no disponible')).toBeVisible();
+    expect(screen.getByText('Conectando pantalla compartida…')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
     expect(screen.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
 
