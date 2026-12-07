@@ -52,7 +52,7 @@ export function Header() {
     ? 'flex min-h-[76px] w-full flex-nowrap items-center justify-between gap-2 px-4 py-3 max-[359px]:flex-wrap md:gap-6 md:px-16 md:py-4'
     : 'mx-auto flex min-h-[76px] max-w-[1440px] flex-wrap items-center justify-between gap-2 px-6 py-4 md:flex-nowrap md:gap-6 md:px-[5%]';
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `inline-flex min-h-[32px] items-center font-heading no-underline transition-colors duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none ${isActive ? 'font-semibold text-link' : 'text-muted hover:text-text'}`;
+    `relative inline-flex min-h-11 items-center py-2 font-heading no-underline after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-link after:content-[''] after:transition-transform after:duration-[180ms] after:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:after:transition-none ${isActive ? 'font-semibold text-link after:scale-x-100' : 'text-muted after:scale-x-0 hover:text-text'}`;
   const logoutPrimaryClass =
     'inline-flex min-h-[48px] w-full items-center justify-center rounded-[10px] border border-transparent bg-primary px-5 py-3 font-heading text-sm font-semibold text-text transition-colors duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-primary-hover active:enabled:translate-y-px disabled:cursor-not-allowed disabled:border-0 disabled:bg-border disabled:text-muted disabled:opacity-100 motion-reduce:transition-none motion-reduce:active:transform-none';
   const logoutCancelClass =
@@ -66,7 +66,7 @@ export function Header() {
         </Link>
         {showGlobalNavigation && <>
           <nav className="max-[359px]:order-3 max-[359px]:w-full max-[359px]:basis-full" aria-label="Navegación del panel">
-            <ul className="flex flex-nowrap justify-center gap-3 text-[13px] max-[359px]:gap-x-5 max-[359px]:gap-y-2 md:gap-6 md:text-sm">
+            <ul className="flex flex-nowrap items-center justify-center gap-3 text-[13px] max-[359px]:gap-x-5 max-[359px]:gap-y-2 md:gap-6 md:text-sm">
               <li><NavLink className={navLinkClass} end to="/dashboard">Mis salas</NavLink></li>
               <li><NavLink className={navLinkClass} aria-label="Ayuda principal" to="/ayuda">Ayuda</NavLink></li>
             </ul>
