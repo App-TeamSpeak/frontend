@@ -638,6 +638,8 @@ describe('RoomPage', () => {
     await screen.findByRole('heading', { name: 'Participantes' });
     expect(screen.getByRole('button', { name: 'Activar micrófono' })).not.toHaveAttribute('aria-pressed');
     expect(screen.getByRole('button', { name: 'Encender cámara' })).not.toHaveAttribute('aria-pressed');
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toHaveAccessibleDescription('Micrófono silenciado');
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).toHaveAccessibleDescription('Cámara apagada');
     expect(screen.getByText('Anfitrión · ID room-1')).toBeVisible();
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
