@@ -55,9 +55,31 @@ describe('useRoomParticipants', () => {
     const screen = { kind: 'video' } as MediaStreamTrack;
     act(() => result.current.applyRemoteTracks('alice', { microphone, camera, screen }));
     expect(result.current.participants[1]).toMatchObject({ microphone: 'on', camera: 'on', sharing: true });
+    act(() => result.current.applyRemoteTracks('alice', { microphone, camera }));
+    expect(result.current.participants[1]?.sharing).toBe(true);
 
     const participants = result.current.participants;
     act(() => result.current.applyRemoteTracks('alice', { microphone, camera, screen }));
     expect(result.current.participants).toBe(participants);
+  });
+
+  it('keeps late participants unknown until a complete authoritative state arrives', () => {
+    const { result } = renderHook(() => useRoomParticipants('room-1', 'self', 'Yo'));
+    act(() => result.current.add('late', 'Ana'));
+    expect(result.current.participants[0]).toMatchObject({
+      mediaStateKnown: false,
+      microphone: 'off',
+      camera: 'off',
+    });
+
+    const microphone = { kind: 'audio' } as MediaStreamTrack;
+    act(() => result.current.applyRemoteTracks('late', { microphone }));
+    expect(result.current.participants[0]).toMatchObject({ mediaStateKnown: false, microphone: 'off', camera: 'off' });
+
+    act(() => result.current.applyMediaState('late', { microphone: true }));
+    expect(result.current.participants[0]).toMatchObject({ mediaStateKnown: false, microphone: 'on', camera: 'off' });
+
+    act(() => result.current.applyMediaState('late', { microphone: true, camera: false }));
+    expect(result.current.participants[0]).toMatchObject({ mediaStateKnown: true, microphone: 'on', camera: 'off' });
   });
 });

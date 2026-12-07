@@ -48,8 +48,8 @@ export function presentRoomParticipants({
     }
     : {
       ...participant,
-      microphone: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.microphone) ? 'on' as const : participant.microphone,
-      camera: !participant.mediaStateKnown && liveTrack(tracksFor(participant)?.camera) ? 'on' as const : participant.camera,
+      microphone: participant.microphone,
+      camera: participant.camera,
       sharing: participant.sharing,
     }
   );

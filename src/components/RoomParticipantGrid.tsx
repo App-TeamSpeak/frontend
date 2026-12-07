@@ -19,6 +19,9 @@ export function participantBorder(participant: Participant) {
 }
 
 export function ParticipantIndicators({ participant }: { participant: Participant }) {
+  if (!participant.active && !participant.mediaStateKnown) {
+    return <span className="rounded-md border border-border bg-surface/80 px-2 py-1 text-[10px] text-muted" role="status">Sincronizando…</span>;
+  }
   return (
     <div className="participant-status flex shrink-0 gap-1.5">
       <span className={`rounded-md border px-1.5 py-1 ${participant.microphone === 'on' ? 'border-[#226f54] bg-avatar-green' : 'border-danger-action bg-danger-surface'}`}>
