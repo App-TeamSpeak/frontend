@@ -42,11 +42,13 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
     contentType: 'application/javascript',
     body: `export function io(_url, options) {
       const listeners = new Map();
+      const dispatchServerEvent = ({ detail }) => listeners.get(detail.event)?.(detail.payload);
       return {
         connected: false, active: false, io: { on() {}, off() {} },
         removeAllListeners() { listeners.clear(); },
         on(name, callback) { listeners.set(name, callback); },
         connect() {
+          window.addEventListener('us06-server-event', dispatchServerEvent);
           this.active = true;
           const authenticate = value => {
             if (value?.token !== 'synthetic-room-token') {
@@ -79,7 +81,7 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
             }, { once: true });
           }
         },
-        disconnect() {},
+        disconnect() { window.removeEventListener('us06-server-event', dispatchServerEvent); },
       };
     }`,
   }));
@@ -811,12 +813,15 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
+  await page.route('**/api/media/provider', route => route.fulfill({
+    json: { success: true, data: { provider: 'legacy', ready: true } },
+  }));
   await page.route(`**/api/rooms/${room.roomId}/messages*`, route => route.fulfill({ json: { success: true, data: { messages: [], nextCursor: null } } }));
 
   await page.goto(`/salas/${room.roomId}`);
   const controls = page.getByLabel('Controles multimedia');
-  const micButton = controls.getByRole('button', { name: 'Micrófono silenciado' });
-  const camButton = controls.getByRole('button', { name: 'Cámara apagada' });
+  const micButton = controls.getByRole('button', { name: 'Activar micrófono' });
+  const camButton = controls.getByRole('button', { name: 'Encender cámara' });
   const shareButton = controls.getByRole('button', { name: 'Compartir pantalla' });
 
   await expect(micButton).toBeDisabled();
@@ -856,6 +861,31 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   await expect(presentation).toHaveCount(0);
 });
 
+test('US-14 explica la falta de captura y mantiene recepción, chat y controles AV disponibles', async ({ page }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} }));
+  await stubRooms(page);
+  await page.route('**/api/media/provider', route => route.fulfill({
+    json: { success: true, data: { provider: 'legacy', ready: true } },
+  }));
+  await page.route(`**/api/rooms/${room.roomId}/messages*`, route => route.fulfill({ json: { success: true, data: { messages: [], nextCursor: null } } }));
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', mobile);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('us06-confirm-join', { detail: {
+    participants: ['us06-owner', 'luis'], participantNames: { luis: 'Luis Herrera' },
+  } })));
+  await expect(page.getByText('Tu navegador no admite compartir pantalla. Puedes seguir usando el chat, el micrófono y la cámara.')).toBeVisible();
+  const shareButton = page.getByRole('button', { name: 'Compartir pantalla' });
+  await expect(shareButton).toBeDisabled();
+  await expect(shareButton).toHaveAttribute('aria-describedby', 'screen-capture-unsupported');
+  await expect(page.getByRole('button', { name: 'Activar micrófono' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Encender cámara' })).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('us06-server-event', { detail: {
+    event: 'screen:state', payload: { fromUserId: 'luis', payload: { sharing: true } },
+  } })));
+  await expect(page.getByRole('region', { name: 'Presentación de Luis Herrera' })).toBeVisible();
+});
+
 test('TS-03 muestra los estados visuales de medios y presentación', async ({ page }, info) => {
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
@@ -874,6 +904,16 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
     participants: ['us06-owner', 'luis', 'mateo', 'laura'],
     participantNames: { luis: 'Luis Herrera', mateo: 'Mateo Gómez', laura: 'Laura Díaz' },
   } })));
+  await page.evaluate(() => {
+    const states = [
+      ['luis', { microphone: false, camera: true }],
+      ['mateo', { microphone: true, camera: false }],
+      ['laura', { microphone: false, camera: false }],
+    ] as const;
+    for (const [fromUserId, payload] of states) window.dispatchEvent(new CustomEvent('us06-server-event', {
+      detail: { event: 'media:state', payload: { fromUserId, payload } },
+    }));
+  });
   await expect(page.getByText('Probando audio y coordinación.')).toBeAttached();
   const chatPanel = page.getByRole('complementary', { name: 'Chat de sala' });
   const chatToggle = page.locator('button[aria-label="Chat"]:visible').first();
@@ -883,14 +923,31 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
 
   const stage = page.getByRole('region', { name: 'Participantes', exact: true });
   await expect(stage.getByRole('article', { name: 'María · Tú' }).getByAltText('Micrófono apagado')).toBeVisible();
+  await expect(stage.getByRole('article', { name: 'Luis Herrera' }).getByAltText('Cámara activa')).toBeVisible();
+  if (mobile) await stage.getByRole('button', { name: /Ver más participantes/ }).click();
+  await expect(stage.getByRole('article', { name: 'Mateo Gómez' }).getByAltText('Micrófono activo')).toBeVisible();
+  await expect(stage.getByRole('article', { name: 'Laura Díaz' }).getByAltText('Cámara apagada')).toBeVisible();
+  if (mobile) await stage.getByRole('button', { name: 'Página anterior' }).click();
   const evidence = process.env.TEAM_97_SCREENSHOTS;
   const device = mobile ? 'celular' : 'computador';
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-medios-apagados.png`, fullPage: true, scale: 'css' });
 
-  await controls.getByRole('button', { name: 'Micrófono silenciado' }).click();
-  await controls.getByRole('button', { name: 'Cámara apagada' }).click();
-  await expect(stage.getByAltText('Micrófono activo')).toBeVisible();
-  await expect(stage.getByAltText('Cámara activa')).toBeVisible();
+  const micButton = controls.getByRole('button', { name: 'Activar micrófono' });
+  await micButton.focus();
+  await page.keyboard.press('Enter');
+  const silenceButton = controls.getByRole('button', { name: 'Silenciar micrófono' });
+  await expect(silenceButton).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(micButton).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await micButton.evaluate(element => getComputedStyle(element).transitionProperty)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  await controls.getByRole('button', { name: 'Activar micrófono' }).click();
+  await controls.getByRole('button', { name: 'Encender cámara' }).click();
+  const selfCard = stage.getByRole('article', { name: 'María · Tú' });
+  await expect(selfCard.getByAltText('Micrófono activo')).toBeVisible();
+  await expect(selfCard.getByAltText('Cámara activa')).toBeVisible();
   await expect(stage.getByLabel('Cámara de María · Tú')).toBeVisible();
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-preferencias-av.png`, fullPage: true, scale: 'css' });
 

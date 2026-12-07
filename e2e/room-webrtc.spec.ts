@@ -87,6 +87,9 @@ async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, 
   await page.route('**/api/rooms/**', route => route.fulfill({
     json: { success: true, data: new URL(route.request().url()).pathname.endsWith('/messages') ? [] : room },
   }));
+  await page.route('**/api/media/provider', route => route.fulfill({
+    json: { success: true, data: { provider: 'legacy', ready: true } },
+  }));
   await page.goto(`/salas/${room.id}`);
   await expect(page.getByRole('region', { name: 'Participantes', exact: true })).toBeVisible();
 }
@@ -109,15 +112,15 @@ test('la sala real renderiza y transmite medios entre participantes de dos sesio
   expect(noticeBox!.width).toBeLessThan(stageBox!.width - 20);
   await remote.click();
 
-  await sender.getByRole('button', { name: 'Micrófono silenciado' }).click();
+  await sender.getByRole('button', { name: 'Activar micrófono' }).click();
   await expect(remote).toHaveAttribute('data-speaking', 'true');
   await expect(remote).toHaveClass(/ring-link/);
-  await sender.getByRole('button', { name: 'Micrófono activo' }).click();
+  await sender.getByRole('button', { name: 'Silenciar micrófono' }).click();
   await expect(remote).not.toHaveAttribute('data-speaking', 'true');
   await expect(incoming).not.toHaveAttribute('data-recently-joined', 'true');
   for (const [button, label] of [
-    ['Micrófono silenciado', 'Audio de Ana Martínez'],
-    ['Cámara apagada', 'Cámara de Ana Martínez'],
+    ['Activar micrófono', 'Audio de Ana Martínez'],
+    ['Encender cámara', 'Cámara de Ana Martínez'],
     ['Compartir pantalla', 'Pantalla de Ana Martínez'],
   ]) {
     await sender.getByRole('button', { name: button }).click();
@@ -131,7 +134,7 @@ test('la sala real renderiza y transmite medios entre participantes de dos sesio
     await expect.poll(() => player.evaluate(element => (element as HTMLMediaElement).currentTime)).toBeGreaterThan(0);
   }
 
-  await receiver.getByRole('button', { name: 'Cámara apagada' }).click();
+  await receiver.getByRole('button', { name: 'Encender cámara' }).click();
   const reciprocalCamera = sender.getByLabel('Cámara de Luis Herrera', { exact: true });
   await expect(reciprocalCamera).toBeAttached();
   await expect.poll(() => reciprocalCamera.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
@@ -166,7 +169,7 @@ test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos ot
   await expect(guide).toBeVisible();
   await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
   await expect(page.getByText('Solo chat · A/V sin permiso').filter({ visible: true }).first()).toBeVisible();
-  await expect(page.getByText('ARIA-LIVE · Micrófono silenciado y cámara apagada').locator('..')).toHaveAttribute('aria-live', 'polite');
+  await expect(page.getByText('Micrófono silenciado. Cámara apagada.')).toHaveClass(/sr-only/);
   await expect(page.getByRole('textbox', { name: 'Mensaje para la sala' })).toBeVisible();
   await page.getByRole('button', { name: 'Cómo habilitar' }).click();
   await expect(guide.getByRole('button', { name: 'Reintentar acceso' })).toBeEnabled();
@@ -175,9 +178,9 @@ test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos ot
 test('US-12 mantiene el micrófono activo si se deniega la cámara', async ({ page }) => {
   await openRoom(page, new SocketRelay(), 'ana', ['camera']);
   await page.getByRole('button', { name: 'Permitir cámara y micrófono' }).click();
-  await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Silenciar micrófono' })).not.toHaveAttribute('aria-pressed');
   await expect(page.getByText(/Cámara sin permiso del navegador\. Sigues transmitiendo audio\./)).toBeVisible();
   await page.getByRole('button', { name: 'Salir', exact: true }).click();
   await page.getByRole('button', { name: 'Permanecer en la sala' }).click();
-  await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Silenciar micrófono' })).not.toHaveAttribute('aria-pressed');
 });

@@ -222,7 +222,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await page.goto(`/salas/${baseRoom.roomId}`);
   await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
   await expect(page.getByText('Conectando…')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Micrófono silenciado' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
   await captureAllViewports(page, info, mobile, 'interior-conectando');
 
   await page.evaluate(() => (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer('__connect'));
@@ -251,22 +251,22 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await captureAllViewports(page, info, mobile, 'interior-base');
 
   // Controles de presencia de micrófono
-  await page.getByRole('button', { name: 'Micrófono silenciado' }).click();
+  await page.getByRole('button', { name: 'Activar micrófono' }).click();
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('media:state', { fromUserId: 'us06-owner', payload: { microphone: true, camera: false } });
   });
-  await expect(page.getByRole('button', { name: 'Micrófono activo' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Silenciar micrófono' })).not.toHaveAttribute('aria-pressed');
   await captureAllViewports(page, info, mobile, 'interior-presencia-microfono');
 
   // Controles de presencia de cámara
-  await page.getByRole('button', { name: 'Cámara apagada' }).click();
+  await page.getByRole('button', { name: 'Encender cámara' }).click();
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('media:state', { fromUserId: 'us06-owner', payload: { microphone: true, camera: true } });
     emit('media:state', { fromUserId: 'carlos-01', payload: { microphone: true, camera: true } });
   });
-  await expect(page.getByRole('button', { name: 'Cámara activa' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Apagar cámara' })).not.toHaveAttribute('aria-pressed');
   await captureAllViewports(page, info, mobile, 'interior-presencia-camara');
 
   // Indicador de pantalla compartida
