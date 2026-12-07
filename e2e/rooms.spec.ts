@@ -210,6 +210,26 @@ test('crea una sala propia, copia el ID real y confirma el ingreso como anfitri�
   await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
   await expectRoomState(page, 'EN VIVO', mobile);
   await page.screenshot({ path: info.outputPath('sala-anfitrion.png'), scale: 'css' });
+  await page.getByRole('button', { name: 'Chat', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  const roomOptions = page.locator('.room-header summary');
+  await expect(roomOptions).toBeFocused();
+  expect(await roomOptions.evaluate(element => element.matches(':focus-visible'))).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await page.locator('.participant-card').evaluate(element => getComputedStyle(element).transitionDuration)).toBe('0s');
+  expect(await page.locator('.room-side-panel').evaluate(element => getComputedStyle(element).transitionProperty)).toContain('opacity');
+  expect(await page.locator('.room-side-panel').evaluate(element => getComputedStyle(element).transform)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  if (!mobile) {
+    for (const [width, height] of [[320, 640], [360, 800], [390, 844], [768, 1024], [800, 360], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      const toolbar = page.locator('.room-media-toolbar');
+      await expect(toolbar, `toolbar bounds at ${width}x${height}: ${JSON.stringify(await toolbar.boundingBox())}`).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`sala-${width}x${height}.png`), scale: 'css' });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
   await page.evaluate(() => window.dispatchEvent(new Event('us06-disconnect')));
   await expectRoomState(page, 'Realtime no disponible', mobile);
   await expect(page.locator('.room-header').getByText('Tu sesión no tiene autorización para el ingreso en tiempo real.')).toBeInViewport({ ratio: 1 });
@@ -534,7 +554,7 @@ test('US-06 conserva la geometría visual de /salas/unirse y JoinRoomForm', asyn
 
   await submit.click();
   await expect(page.getByRole('alert')).toBeVisible();
-  expect(await input.evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(248, 113, 113)');
+  await expect(input).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
 
   await input.fill('CALC-8F2K');
   await submit.click();
@@ -603,7 +623,7 @@ test('Fase 4A conserva la geometría visual del dashboard, tarjetas y estados', 
   await expect(card).toHaveCount(1);
   const cardBox = await card.boundingBox();
   expect(cardBox).not.toBeNull();
-  if (!mobile) expect(cardBox!.width).toBeLessThanOrEqual(524);
+  if (!mobile) expect(Math.round(cardBox!.width)).toBe(648);
   const idTypography = await card.locator('.room-card-id').evaluate(node => ({
     fontSize: getComputedStyle(node).fontSize,
     lineHeight: getComputedStyle(node).lineHeight,
@@ -627,14 +647,14 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   const copyBtn = page.getByRole('button', { name: 'Copiar ID' }).first();
   const copyBox = await copyBtn.boundingBox();
   expect(copyBox).not.toBeNull();
-  expect(Math.round(copyBox!.width)).toBe(28);
-  expect(Math.round(copyBox!.height)).toBe(28);
+  expect(Math.round(copyBox!.width)).toBe(44);
+  expect(Math.round(copyBox!.height)).toBe(44);
 
   await page.getByRole('button', { name: '＋ Crear sala' }).click();
   const createDialog = page.getByRole('dialog', { name: 'Crear sala' });
   await expect(createDialog).toBeVisible();
-  const backdropBg = await createDialog.evaluate(el => getComputedStyle(el, '::backdrop').backgroundColor);
-  expect(backdropBg).toBe('rgba(2, 6, 23, 0.72)');
+  await expect.poll(() => createDialog.evaluate(el => getComputedStyle(el, '::backdrop').backgroundColor))
+    .toBe('rgba(2, 6, 23, 0.72)');
   const createBox = await createDialog.boundingBox();
   expect(createBox).not.toBeNull();
   expect(createBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
@@ -658,12 +678,15 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   expect(Math.round(readonlyBox!.height)).toBe(48);
   await editDialog.getByLabel('Nombre de la sala').fill('');
   await editDialog.getByRole('button', { name: 'Guardar cambios' }).click();
-  expect(await editDialog.getByLabel('Nombre de la sala').evaluate(el => getComputedStyle(el).borderTopColor)).toBe('rgb(248, 113, 113)');
+  await expect(editDialog.getByLabel('Nombre de la sala')).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
   await editDialog.getByRole('button', { name: 'Cancelar' }).click();
 
   await page.getByRole('button', { name: '＋ Unirse a sala' }).click();
   const joinDialog = page.getByRole('dialog', { name: 'Unirse a sala' });
   await expect(joinDialog).toBeVisible();
+  await joinDialog.evaluate(async element => {
+    await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+  });
   const joinBox = await joinDialog.boundingBox();
   expect(joinBox).not.toBeNull();
   expect(joinBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
@@ -838,8 +861,11 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
+  await page.route('**/api/media/provider', route => route.fulfill({
+    json: { success: true, data: { provider: 'legacy', ready: true } },
+  }));
   await page.route(`**/api/rooms/${room.roomId}/messages*`, route => route.fulfill({ json: {
-    success: true, data: [],
+    success: true, data: [{ id: 'm1', roomId: room.roomId, authorId: 'u2', authorName: 'Luis Herrera', text: 'Probando audio y coordinación.', createdAt: '2026-01-01T12:00:00Z' }],
   } }));
   await page.goto(`/salas/${room.roomId}`);
   const controls = page.getByLabel('Controles multimedia');
@@ -848,9 +874,11 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
     participants: ['us06-owner', 'luis', 'mateo', 'laura'],
     participantNames: { luis: 'Luis Herrera', mateo: 'Mateo Gómez', laura: 'Laura Díaz' },
   } })));
-  await expect(page.getByText('Sin mensajes anteriores. Esta sala aún no tiene conversación.')).toBeAttached();
+  await expect(page.getByText('Probando audio y coordinación.')).toBeAttached();
   const chatPanel = page.getByRole('complementary', { name: 'Chat de sala' });
-  if (await chatPanel.isVisible()) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  const chatToggle = page.locator('button[aria-label="Chat"]:visible').first();
+  if (await chatToggle.getAttribute('aria-expanded') === 'true') await chatToggle.click();
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(chatPanel).toBeHidden();
 
   const stage = page.getByRole('region', { name: 'Participantes', exact: true });
@@ -883,12 +911,65 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
 
   await controls.getByRole('button', { name: 'Dejar de compartir' }).click();
   await expect(surface).toHaveCount(0);
-  const chatToggle = page.getByRole('button', { name: 'Chat', exact: true });
-  if (!(await chatPanel.isVisible())) await chatToggle.click();
-  await expect(chatPanel).toBeVisible();
+  await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'true');
+  await page.waitForTimeout(80);
+  const panelFrame = await page.locator('#room-side-panel').evaluate(element => {
+    const { height, width } = element.getBoundingClientRect();
+    return { height, width, duration: getComputedStyle(element).transitionDuration };
+  });
+  expect(panelFrame.duration).toContain('0.26s');
+  expect(mobile ? panelFrame.height : panelFrame.width).toBeGreaterThan(0);
+  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 580 : 420);
+  if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-transicion-80ms.png`, fullPage: true, scale: 'css' });
+  await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(chatPanel).toBeHidden();
   await chatToggle.click();
+  await expect(chatPanel).toBeVisible();
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(chatPanel).toHaveCSS('opacity', '1');
+  if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-abierto.png`, fullPage: true, scale: 'css' });
+  await chatToggle.click();
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeHidden();
   await expect(chatToggle).toBeFocused();
+  if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-cerrado.png`, fullPage: true, scale: 'css' });
+  const participantCard = page.locator('.participant-card').first();
+  await participantCard.evaluate(element => element.setAttribute('data-recently-joined', 'true'));
+  expect(await participantCard.evaluate(element => getComputedStyle(element).animationName)).toBe('room-participant-arrive');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await page.locator('#room-side-panel').evaluate(element => getComputedStyle(element).transitionDuration)).toContain('0.08s');
+  expect(await participantCard.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
+  await participantCard.evaluate(element => element.removeAttribute('data-recently-joined'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  const roomOptions = page.locator('.room-header summary');
+  await roomOptions.click();
+  const roomMenu = page.locator('.room-header details[open] > div');
+  await expect(roomMenu).toHaveCSS('opacity', '1');
+  if (evidence) await page.screenshot({ path: `${evidence}/${device}-menu-abierto.png`, fullPage: true, scale: 'css' });
+  await page.getByRole('button', { name: 'Editar sala' }).click();
+  const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
+  await expect(editDialog).toBeVisible();
+  await expect(editDialog).toHaveCSS('opacity', '1');
+  if (evidence) await page.screenshot({ path: `${evidence}/${device}-dialogo-editar.png`, fullPage: true, scale: 'css' });
+  await page.keyboard.press('Escape');
+  await expect(editDialog).toBeHidden();
+  if (!(await page.locator('.room-header details').evaluate(element => element.open))) await roomOptions.click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
+  await page.keyboard.press('Escape');
+  await expect(editDialog).toBeHidden();
+  if (!mobile) {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await chatToggle.click();
+    await expect(chatPanel).toBeVisible();
+    await expect(chatPanel).toHaveCSS('opacity', '1');
+    if (evidence) await page.screenshot({ path: `${evidence}/tablet-chat-abierto.png`, fullPage: true, scale: 'css' });
+    await chatToggle.click();
+    await expect(chatPanel).toBeHidden();
+    if (evidence) await page.screenshot({ path: `${evidence}/tablet-chat-cerrado.png`, fullPage: true, scale: 'css' });
+  }
 });
 
 test('la sala pagina hasta seis participantes según el ancho disponible', async ({ page }, info) => {
@@ -936,13 +1017,22 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
   await expectRoomState(page, 'EN VIVO', mobile);
   const chatToggle = page.getByRole('button', { name: 'Chat', exact: true });
   const chatPanel = page.getByRole('complementary', { name: 'Chat de sala' });
-  if (!(await chatPanel.isVisible())) await chatToggle.click();
+  if (await chatToggle.getAttribute('aria-expanded') !== 'true') {
+    await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
+  }
+  await expect(chatToggle).toHaveAttribute('aria-expanded', 'true');
   const panel = page.locator('#room-side-panel');
   const message = panel.locator('.room-chat-message').first();
   const avatar = message.locator('.room-chat-avatar');
   await expect(panel).toBeVisible();
   await expect(message).toBeVisible();
 
+  if (mobile) {
+    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.height ?? 0)))
+      .toBeGreaterThanOrEqual(540);
+  } else {
+    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(418);
+  }
   const [panelBox, panelStyle, avatarBox] = await Promise.all([
     panel.boundingBox(),
     panel.evaluate(el => ({ minHeight: getComputedStyle(el).minHeight, paddingLeft: getComputedStyle(el).paddingLeft })),
@@ -952,10 +1042,8 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
   expect(Math.round(avatarBox!.width)).toBe(30);
   expect(Math.round(avatarBox!.height)).toBe(30);
   if (mobile) {
-    expect(Number.parseFloat(panelStyle.minHeight)).toBeGreaterThanOrEqual(420);
     expect(panelStyle.paddingLeft).toBe('16px');
   } else {
-    expect(Math.round(panelBox!.width)).toBe(await page.evaluate(() => window.innerWidth - 48));
     expect(panelBox!.height).toBeGreaterThanOrEqual(540);
   }
 });
