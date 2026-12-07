@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
@@ -71,6 +71,7 @@ type Props = {
 export function RoomParticipantGrid({ participants, panelOpen }: Props) {
   const mobile = useMobileRoom();
   const stageRef = useRef<HTMLDivElement>(null);
+  const previousLayout = useRef(new Map<string, DOMRect>());
   const [stageWidth, setStageWidth] = useState(0);
   useEffect(() => {
     const stage = stageRef.current;
@@ -87,6 +88,41 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
   const current = Math.min(page, pages - 1);
   const others = participants.length - size;
   const visible = participants.slice(current * size, (current + 1) * size);
+  const layoutSignature = `${mobile}:${narrowStage}:${panelOpen}:${current}:${visible.map(participant => participant.id ?? participant.name).join('|')}`;
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const items = Array.from(stage.querySelectorAll<HTMLElement>('.participant-grid-item[data-participant-key]'));
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const nextLayout = new Map<string, DOMRect>();
+    const frames: number[] = [];
+    for (const item of items) {
+      const key = item.dataset.participantKey;
+      if (!key) continue;
+      const rect = item.getBoundingClientRect();
+      const previous = previousLayout.current.get(key);
+      if (!reducedMotion && previous) {
+        const dx = previous.left - rect.left;
+        const dy = previous.top - rect.top;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          item.style.transition = 'none';
+          item.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          void item.offsetWidth;
+          item.style.transition = '';
+          frames.push(requestAnimationFrame(() => { item.style.transform = ''; }));
+        }
+      }
+      nextLayout.set(key, rect);
+    }
+    previousLayout.current = nextLayout;
+    return () => {
+      for (const frame of frames) cancelAnimationFrame(frame);
+      for (const item of items) {
+        item.style.transition = '';
+        item.style.transform = '';
+      }
+    };
+  }, [layoutSignature]);
   const count = visible.length;
   const desktopLayout = narrowStage
     ? 'md:max-w-[600px]'
@@ -119,15 +155,16 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           const hiddenByPanel = condensed && index > 1;
           if (hiddenByPanel) return null;
           return (
-            <li key={participant.id ?? participant.name} className={`min-w-0 ${columns}`}>
+            <li key={participant.id ?? participant.name} data-participant-key={participant.id ?? participant.name} className={`participant-grid-item min-w-0 ${columns}`}>
               <article
                 className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border h-full max-md:aspect-[3/4] max-md:rounded-xl ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
                 aria-label={participant.name}
                 data-speaking={participant.speaking || undefined}
                 data-recently-joined={participant.recentlyJoined || undefined}
+                data-camera-active={Boolean(participant.cameraTrack) || undefined}
               >
                 {participant.cameraTrack && !participant.reconnecting ? (
-                  <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full object-cover" />
+                  <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="room-camera-feed absolute inset-0 size-full object-cover" />
                 ) : (
                   <ParticipantAvatar participant={participant} index={current * size + index} />
                 )}

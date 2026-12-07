@@ -102,8 +102,14 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
     });
   }, [currentUserId, currentUserName, updateParticipants]);
 
-  const reconcile = useCallback((ids: string[], names: ParticipantProfiles, avatars: ParticipantProfiles, media: Record<string, ParticipantMediaState>) => {
+  const reconcile = useCallback((ids: string[], names: ParticipantProfiles, avatars: ParticipantProfiles, media: Record<string, ParticipantMediaState>, announceChanges = false) => {
     const nameFor = (id: string) => names[id];
+    const currentIds = new Set(participantsRef.current.map(participant => participant.id).filter((id): id is string => Boolean(id)));
+    const nextIds = new Set(ids);
+    const joinedId = announceChanges ? ids.find(id => !currentIds.has(id) && id !== currentUserId) : undefined;
+    const leftParticipant = announceChanges
+      ? participantsRef.current.find(participant => participant.id && !nextIds.has(participant.id) && !participant.active)
+      : undefined;
     updateParticipants(current => {
       const existing = new Map(current.map(participant => [participant.id, participant]));
       let next: RoomParticipant[] | undefined = current.length === ids.length ? undefined : [];
@@ -147,6 +153,13 @@ export function useRoomParticipants(roomId: string, currentUserId?: string, curr
       }
       return next ?? current;
     });
+    if (joinedId) {
+      const participant = participantsRef.current.find(item => item.id === joinedId);
+      const identity = participant ?? participantIdentity(joinedId, currentUserId, currentUserName, nameFor(joinedId));
+      setAnnouncement({ kind: 'join', text: `${identity.name} se unió a la sala. ${participantsRef.current.length} participantes.` });
+    } else if (leftParticipant) {
+      setAnnouncement({ kind: 'leave', text: `${leftParticipant.name} salió de la sala. ${participantsRef.current.length} participantes.` });
+    }
   }, [currentUserId, currentUserName, updateParticipants]);
 
   const remove = useCallback((participantId: string) => {

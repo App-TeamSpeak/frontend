@@ -3,6 +3,7 @@ import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLoc
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomPage } from './RoomPage';
 import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
+import * as callSounds from '../domains/rooms/sounds/callSounds';
 
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
@@ -70,6 +71,66 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it('reproduce la confirmación de ingreso propio una vez aunque la sala reconecte', async () => {
+    const sound = vi.spyOn(callSounds, 'playCallSound');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+    });
+    await waitFor(() => expect(sound).toHaveBeenCalledTimes(1));
+    expect(sound).toHaveBeenCalledWith('joined');
+
+    act(() => listeners.disconnect('transport close'));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+    });
+    expect(sound).toHaveBeenCalledTimes(1);
+    sound.mockRestore();
+  });
+
+  it('silencia el snapshot de presencia inicial y sonoriza diffs confirmados de Metered', async () => {
+    const sound = vi.spyOn(callSounds, 'playCallSound');
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Ana' } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u2: { microphone: false, camera: false, sharing: false } } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+    expect(sound.mock.calls.map(([event]) => event)).toEqual(['joined']);
+
+    act(() => listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1',
+      sessions: { u1: 'u1:1', u2: 'u2:1', u3: 'u3:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u2: { microphone: false, camera: false, sharing: false }, u3: { microphone: false, camera: false, sharing: false } } }));
+    await waitFor(() => expect(sound).toHaveBeenCalledWith('participant-joined'));
+    act(() => listeners['room:media-snapshot']({ roomId: 'room-1', revision: 3, selfSessionId: 'u1:1',
+      sessions: { u1: 'u1:1', u3: 'u3:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u3: { microphone: false, camera: false, sharing: false } } }));
+    await waitFor(() => expect(sound).toHaveBeenCalledWith('participant-left'));
+    sound.mockRestore();
+  });
+
   it('mantiene Metered activo durante la caída de Socket.IO y renueva la sesión al reingresar', async () => {
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
@@ -508,7 +569,7 @@ describe('RoomPage', () => {
     act(() => connections[0].ontrack?.({ transceiver: connections[0].getTransceivers()[1], track: camera }));
     expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
     act(() => listeners['media:state']({ fromUserId: 'u2', payload: { camera: true } }));
-    expect(screen.queryByLabelText('Cámara de Luis Gómez')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Cámara de Luis Gómez')).toBeInTheDocument();
     expect(screen.getByText('Presentando')).toBeInTheDocument();
     act(() => listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: false } }));
     expect(screen.getByLabelText('Cámara de Luis Gómez')).toBeInTheDocument();
@@ -558,13 +619,15 @@ describe('RoomPage', () => {
     expect(screen.getByRole('button', { name: 'Encender cámara' })).toBeEnabled();
   });
 
-  it('no duplica la cámara del presentador en las miniaturas mientras comparte pantalla', () => {
+  it('muestra la cámara del presentador en su miniatura mientras comparte pantalla', () => {
     vi.stubGlobal('MediaStream', class { constructor(readonly tracks: MediaStreamTrack[]) {} });
     const screenTrack = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false });
-    const presenter = { id: 'u2', name: 'Laura Díaz', initials: 'LD', microphone: 'off' as const, camera: 'on' as const, sharing: true, cameraTrack: screenTrack as MediaStreamTrack };
+    const cameraTrack = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false });
+    const presenter = { id: 'u2', name: 'Laura Díaz', initials: 'LD', microphone: 'on' as const, camera: 'on' as const, sharing: true, cameraTrack: cameraTrack as MediaStreamTrack };
     const { container } = render(<RoomPresentation presenter={presenter} participants={[presenter]} screenTrack={screenTrack as MediaStreamTrack} />);
 
-    expect(container.querySelector('video[aria-label="Cámara de Laura Díaz"]')).not.toBeInTheDocument();
+    expect(container.querySelector('video[aria-label="Cámara de Laura Díaz"]')).toBeInTheDocument();
+    expect(container.querySelector('video[aria-label="Pantalla de Laura Díaz"]')).toBeInTheDocument();
     expect(screen.getByText('Presentando')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Presentación de Laura Díaz' })).toBeVisible();
   });
