@@ -34,7 +34,7 @@ export function CopyRoomId({ id, compact = false }: { id: string; compact?: bool
   return <div className={`${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
     <span className="room-card-id text-xs leading-4 text-muted">ID {id}</span>
     <button
-      className={`inline-grid h-7 w-7 shrink-0 place-items-center rounded-[7px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
+      className={`inline-grid h-11 w-11 shrink-0 place-items-center rounded-[9px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:scale-[0.98] motion-reduce:active:not-disabled:scale-100 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
       type="button"
       aria-label="Copiar ID"
       title="Copiar ID"
@@ -252,7 +252,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
   </>;
 
   const panelClass = `w-[min(500px,100%)] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-6 shadow-[0_24px_64px_var(--dialog-shadow)] [overflow-wrap:anywhere] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] ${created ? 'min-h-[348px] pt-8 pb-6 max-md:min-h-[min(352px,calc(100dvh-32px))] max-md:[&_h2]:text-[26px] [&_h2]:focus:outline-none [&_h2]:focus:shadow-none [&>p]:mt-6 [&>p]:max-w-[44ch] [&>p]:text-[15px] [&>p]:text-muted' : 'min-h-[330px] max-md:min-h-[min(360px,calc(100dvh-32px))]'}`;
-  const dialogClass = `${panelClass} fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto text-text backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))]${!created && (saving || notice) ? ' max-md:min-h-[min(416px,calc(100dvh-32px))]' : ''}`;
+  const dialogClass = `room-form-dialog ${panelClass} fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto text-text backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))]${!created && (saving || notice) ? ' max-md:min-h-[min(416px,calc(100dvh-32px))]' : ''}`;
   return <>{(protectNavigation || (dialog && shared)) && <CreationNavigation operation={operation} />}{dialog ? <dialog ref={modal} className={dialogClass}
     aria-labelledby="create-room-title" onCancel={event => {
       event.preventDefault();

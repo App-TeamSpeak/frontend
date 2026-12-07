@@ -134,7 +134,13 @@ test('consulta, edición, recuperación de errores y descarte de perfil', async 
   await page.goto('/perfil');
   const main = page.getByRole('main');
   await expect(main.getByRole('status')).toContainText('Cargando perfil');
+  const skeleton = main.locator('.profile-page .skeleton-shimmer').first();
+  await expect(skeleton).toBeVisible();
+  expect(await skeleton.evaluate(element => getComputedStyle(element).animationName)).toBe('dashboard-skeleton-shimmer');
   await page.screenshot({ path: info.outputPath('cargando.png'), scale: 'css' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await skeleton.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   releaseLoad();
   await expect(main.getByRole('alert')).toContainText('El servicio no está disponible');
   await page.screenshot({ path: info.outputPath('error-consulta.png'), scale: 'css' });

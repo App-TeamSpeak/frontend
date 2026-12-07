@@ -105,7 +105,17 @@
   --canvas-light-subtle: var(--color-canvas-light-subtle);
   --motion-fast: 120ms;
   --motion-base: 180ms;
+  --motion-layout: 240ms;
+  --motion-panel-enter: 260ms;
+  --motion-panel-exit: 150ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --shadow-room-stage: 0 12px 32px rgb(2 6 23 / 18%), inset 0 1px 0 rgb(248 250 252 / 3%);
+  --shadow-participant-card: 0 8px 24px rgb(2 6 23 / 18%), inset 0 1px 0 rgb(248 250 252 / 3%);
+  --shadow-room-toolbar: 0 8px 24px rgb(2 6 23 / 38%), 0 2px 8px rgb(2 6 23 / 18%);
+  --shadow-room-card: 0 8px 22px rgb(2 6 23 / 14%), inset 0 1px 0 rgb(248 250 252 / 3%);
+  --shadow-room-card-raised: 0 14px 28px rgb(2 6 23 / 22%), inset 0 1px 0 rgb(248 250 252 / 4%);
   background: var(--canvas);
   color: var(--text);
 }

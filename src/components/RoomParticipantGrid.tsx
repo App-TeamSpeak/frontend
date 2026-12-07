@@ -96,7 +96,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
         : 'md:max-w-[1250px]';
   const condensed = panelOpen && mobile;
   return (
-    <div ref={stageRef} className="relative flex min-w-0 flex-1 flex-col justify-center">
+    <div ref={stageRef} className="participant-grid-stage relative flex min-w-0 flex-1 flex-col justify-center">
       {pages > 1 && (
         <p className="mb-2 self-end rounded-full border border-border bg-surface px-3 text-xs text-muted" aria-live="polite">
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}

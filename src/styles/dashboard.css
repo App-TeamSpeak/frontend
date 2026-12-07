@@ -1,0 +1,105 @@
+@layer utilities {
+  .room-card {
+    box-shadow: var(--shadow-room-card);
+    transition-property: transform, box-shadow, border-color, background-color;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-standard);
+  }
+
+  .room-card-enter {
+    animation: room-card-enter 360ms var(--ease-standard) both;
+    animation-delay: calc(var(--room-card-index, 0) * 45ms);
+  }
+
+  .room-card:active {
+    transform: scale(0.995);
+  }
+
+  .room-form-dialog[open] {
+    animation: room-dialog-enter 240ms var(--ease-standard) both;
+  }
+
+  .room-form-dialog[open]::backdrop {
+    animation: room-backdrop-enter 180ms ease-out both;
+  }
+
+  .room-form-dialog input:not([readonly]),
+  .room-join-page input {
+    transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+  }
+
+  .room-form-dialog button:not(:disabled),
+  .room-join-page button:not(:disabled) {
+    transition-property: transform, box-shadow, background-color, border-color, color;
+    transition-duration: 140ms;
+    transition-timing-function: var(--ease-standard);
+  }
+
+  .room-form-dialog button:not(:disabled):active,
+  .room-join-page button:not(:disabled):active {
+    transform: scale(0.98);
+  }
+
+  .room-join-page {
+    animation: room-page-enter 300ms var(--ease-standard) both;
+  }
+}
+
+@media (hover: hover) {
+  .room-form-dialog input:not([readonly]):hover:not(:disabled),
+  .room-join-page input:hover:not(:disabled) {
+    border-color: var(--input-border);
+  }
+}
+
+@keyframes room-card-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes room-dialog-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes room-backdrop-enter {
+  from { background-color: rgb(2 6 23 / 0%); }
+  to { background-color: rgb(2 6 23 / 72%); }
+}
+
+@keyframes room-page-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes room-menu-enter {
+  from { opacity: 0; transform: translateY(-5px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .room-card:hover {
+    box-shadow: var(--shadow-room-card-raised);
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-card,
+  .room-form-dialog[open],
+  .room-form-dialog[open]::backdrop,
+  .room-join-page,
+  .room-form-dialog button:not(:disabled),
+  .room-join-page button:not(:disabled) {
+    animation: none;
+    transition: none;
+  }
+
+  .room-card-enter {
+    animation: none;
+  }
+
+  .room-card:active {
+    transform: none;
+  }
+}

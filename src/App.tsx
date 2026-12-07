@@ -23,6 +23,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then(page => ({
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(page => ({ default: page.ProfilePage })));
 const RoomPage = lazy(() => import('./pages/RoomPage').then(page => ({ default: page.RoomPage })));
 const RoomEntryPage = lazy(() => import('./pages/RoomEntryPage').then(page => ({ default: page.RoomEntryPage })));
+const CreateRoomPage = lazy(() => import('./pages/RoomEntryPage').then(page => ({ default: () => <page.RoomEntryPage create /> })));
 
 function lazyPage(Page: ComponentType) {
   return <Suspense fallback={<RouteLoadingCard />}><Page /></Suspense>;
@@ -47,7 +48,7 @@ const routes = createRoutesFromElements(
     <Route element={<ProtectedRoute allowIncomplete allowUnverified>{lazyPage(EmailVerificationPage)}</ProtectedRoute>} path="/verificar-correo" />
     <Route element={<ProtectedRoute>{lazyPage(DashboardPage)}</ProtectedRoute>} path="/dashboard" />
     <Route element={<ProtectedRoute showProfileStatus>{lazyPage(ProfilePage)}</ProtectedRoute>} path="/perfil" />
-    <Route element={<ProtectedRoute>{lazyPage(RoomEntryPage)}</ProtectedRoute>} path="/salas/crear" />
+    <Route element={<ProtectedRoute>{lazyPage(CreateRoomPage)}</ProtectedRoute>} path="/salas/crear" />
     <Route element={<ProtectedRoute>{lazyPage(RoomEntryPage)}</ProtectedRoute>} path="/salas/unirse" />
     <Route element={<ProtectedRoute>{lazyPage(RoomPage)}</ProtectedRoute>} path="/salas/:id" />
     <Route element={lazyPage(HelpPage)} path="/ayuda" />

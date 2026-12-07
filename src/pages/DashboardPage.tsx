@@ -64,7 +64,7 @@ function RoomLoadError({ onRetry, message }: { onRetry: () => void; message: str
 }
 
 function EmptyRoomsState({ onCreate }: { onCreate: () => void }) {
-  return <article className="mx-auto my-[75px] flex min-h-[350px] w-[min(780px,100%)] flex-col items-center justify-start rounded-[24px] border border-border bg-surface px-6 pt-[33px] pb-8 text-center max-md:mt-8 max-md:mb-5 max-md:items-stretch max-md:px-[29px] max-md:pt-[26px] max-md:pb-[31px] max-md:text-start">
+  return <article className="mx-auto my-[75px] flex min-h-[350px] w-[min(780px,100%)] flex-col items-center justify-start rounded-[24px] border border-border bg-surface px-6 pt-[33px] pb-8 text-center shadow-[var(--shadow-room-card)] max-md:mt-8 max-md:mb-5 max-md:items-stretch max-md:px-[29px] max-md:pt-[26px] max-md:pb-[31px] max-md:text-start">
     <div className="grid h-[84px] w-[84px] shrink-0 place-items-center rounded-[24px] bg-surface-soft max-md:h-[70px] max-md:w-[70px] max-md:self-center" aria-hidden="true"><img className="block h-9 w-9" src="/assets/figma/add-room.svg" alt="" /></div>
     <h3 className="mt-[26px] font-['Inter_Variable',sans-serif] text-[26px] leading-[31px] font-semibold text-text max-md:mt-[35px]">No tienes salas</h3>
     <p className="mt-[13px] text-[15px] leading-[18px] text-muted max-md:mt-4 max-md:max-w-full max-md:text-sm max-md:leading-5">Cuando crees una sala, aparecerá aquí.</p>
@@ -105,7 +105,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
     <dialog
       ref={modal}
       onCancel={cancel}
-      className={`fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))] max-md:min-h-[min(360px,calc(100dvh-32px))] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] max-md:[&:has(.room-management-status)]:min-h-[min(416px,calc(100dvh-32px))] max-md:[&:has(.room-management-status)_.room-management-dialog-join-helper]:hidden${invalid ? ' room-management-dialog-join-error' : ''}`}
+      className={`room-form-dialog fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))] max-md:min-h-[min(360px,calc(100dvh-32px))] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] max-md:[&:has(.room-management-status)]:min-h-[min(416px,calc(100dvh-32px))] max-md:[&:has(.room-management-status)_.room-management-dialog-join-helper]:hidden${invalid ? ' room-management-dialog-join-error' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="manage-room-title"
@@ -141,42 +141,44 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
   );
 }
 
-function RoomCard({ room, openMenu, onToggleMenu, onEdit, onDelete, menuButtonRef }: { room: RoomPreview; openMenu: boolean; onToggleMenu: () => void; onEdit: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
+function RoomCard({ room, index, openMenu, onToggleMenu, onEdit, onDelete, menuButtonRef }: { room: RoomPreview; index: number; openMenu: boolean; onToggleMenu: () => void; onEdit: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
   const activityLabel = formatRoomActivity(room);
   const connectedCount = typeof room.connected === 'number' && Number.isFinite(room.connected)
     ? Math.max(0, Math.trunc(room.connected))
     : undefined;
-  const menuItemBase = "flex min-h-10 w-full items-center border-0 bg-transparent px-[15px] py-[10px] text-left font-['Source_Sans_3_Variable',sans-serif] text-[15px] leading-5 font-normal transition-[background-color,color] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
-  return <article className="room-card min-w-0 min-h-[244px] max-md:min-h-[148px] overflow-visible rounded-[20px] max-md:rounded-[15px] border border-border-strong bg-surface [background-image:linear-gradient(to_bottom,var(--room-accent)_0_6px,transparent_6px)] transition-[background-color,border-color] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-soft active:border-link active:bg-canvas focus-within:border-focus-ring focus-within:bg-surface focus-within:outline-2 focus-within:outline-focus-ring" style={{ '--room-accent': room.accent } as React.CSSProperties}>
+  const menuItemBase = "flex min-h-11 w-full items-center border-0 bg-transparent px-[15px] py-[10px] text-left font-['Source_Sans_3_Variable',sans-serif] text-[15px] leading-5 font-normal transition-[background-color,color] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
+  return <article className="room-card room-card-enter min-w-0 min-h-[244px] max-md:min-h-[148px] overflow-visible rounded-[20px] max-md:rounded-[15px] border border-border-strong bg-surface [background-image:linear-gradient(to_bottom,var(--room-accent)_0_6px,transparent_6px)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-soft active:border-link active:bg-canvas focus-within:border-focus-ring focus-within:bg-surface focus-within:outline-2 focus-within:outline-focus-ring" style={{ '--room-accent': room.accent, '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
     <div className="h-[6px] w-full overflow-hidden rounded-t-[19px]" />
     <div className="relative flex min-h-[238px] flex-col gap-3 px-6 pt-[19px] pb-5 max-md:min-h-[142px] max-md:gap-[5px] max-md:px-[17px] max-md:py-3 [&_.room-card-id]:text-xs [&_.room-card-id]:leading-4 [&_.room-card-id]:text-muted">
       <div className="flex min-h-8 items-center justify-between gap-3">
         <h3 className="min-w-0 font-['Inter_Variable',sans-serif] text-[20px] max-md:text-lg leading-[1.25] font-semibold [overflow-wrap:anywhere]">{room.name}</h3>
         <div className="relative shrink-0" data-room-menu>
-          <button ref={menuButtonRef} className="grid h-8 w-8 place-items-center border-0 bg-transparent p-0 transition-[background-color,border-color,color] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] [&_img]:h-8 [&_img]:w-8" type="button" aria-label={`Más opciones de ${room.name}`} aria-haspopup="menu" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>
+          <button ref={menuButtonRef} className="grid h-11 w-11 place-items-center rounded-[10px] border border-transparent bg-transparent p-0 text-muted transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-link-strong active:scale-[0.98] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] [&_img]:h-8 [&_img]:w-8" type="button" aria-label={`Más opciones de ${room.name}`} aria-haspopup="menu" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>
             <img src="/assets/figma/more-options.svg" alt="" />
           </button>
-          {openMenu && <div className="room-card-menu absolute top-[38px] right-0 z-[3] grid w-[200px] origin-top-right animate-[menu-enter_var(--motion-fast)_var(--ease-standard)] motion-reduce:animate-none rounded-[10px] border border-input-border bg-stage-active py-1 shadow-[0_8px_20px_-4px_rgb(0_0_0_/_28%)]" id={`room-menu-${room.id}`} role="menu">
-            <button className={`${menuItemBase} text-text hover:bg-subtle focus-visible:bg-subtle active:bg-canvas`} type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
+          {openMenu && <div className="room-card-menu absolute top-[46px] right-0 z-[3] grid w-[200px] origin-top-right animate-[room-menu-enter_200ms_var(--ease-standard)_both] motion-reduce:animate-none rounded-[10px] border border-input-border bg-stage-active py-1 shadow-[0_8px_20px_-4px_rgb(0_0_0_/_28%)]" id={`room-menu-${room.id}`} role="menu">
+            <button className={`${menuItemBase} min-h-11 text-text hover:bg-subtle focus-visible:bg-subtle active:bg-canvas`} type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
             <div className="mx-[15px] my-1.5 h-px bg-input-border" role="separator" />
-            <button className={`${menuItemBase} text-error hover:bg-danger-surface focus-visible:bg-danger-surface active:bg-danger-deep`} type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
+            <button className={`${menuItemBase} min-h-11 text-error hover:bg-danger-surface focus-visible:bg-danger-surface active:bg-danger-deep`} type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
           </div>}
         </div>
       </div>
       {activityLabel && <p className="text-sm leading-5 text-muted">{activityLabel}</p>}
       <CopyRoomId id={room.id} compact />
-      {room.participants !== undefined && <p className="text-xs leading-4 text-muted">{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
-      {connectedCount !== undefined && (
-        connectedCount > 0 ? (
-          <p className="flex items-center gap-2 pt-1 text-xs leading-4 text-success">
-            <img className="h-2 w-2 shrink-0" src="/assets/figma/status-dot.svg" alt="" />
-            {connectedCount} {connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}
-          </p>
-        ) : (
-          <p className="flex items-center gap-2 pt-1 text-xs leading-4 text-muted">Sin personas conectadas ahora</p>
-        )
-      )}
-      <Link className="mt-auto inline-flex min-h-[34px] items-center self-end font-['Inter_Variable',sans-serif] text-[13px] font-semibold text-link-strong" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar&nbsp; →</Link>
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 max-md:pt-2">
+        {room.participants !== undefined && <p className="text-xs leading-4 text-muted">{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
+        {connectedCount !== undefined && (
+          connectedCount > 0 ? (
+            <p className="flex items-center gap-2 text-xs leading-4 text-success">
+              <img className="h-2 w-2 shrink-0" src="/assets/figma/status-dot.svg" alt="" />
+              {connectedCount} {connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 text-xs leading-4 text-muted">Sin personas conectadas ahora</p>
+          )
+        )}
+        <Link className="ml-auto inline-flex min-h-11 items-center rounded-lg px-3 font-['Inter_Variable',sans-serif] text-[13px] font-semibold text-link-strong transition-[background-color,color,transform] duration-[120ms] ease-out hover:bg-subtle hover:text-text active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar&nbsp; →</Link>
+      </div>
     </div>
   </article>;
 }
@@ -378,11 +380,11 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const error = status === 'error';
   const actionBtnBase = "inline-flex min-h-[48px] items-center justify-center gap-3 rounded-[10px] border px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:border-dashed disabled:border-border-strong disabled:bg-surface disabled:text-muted disabled:opacity-100! max-md:min-w-0 max-md:min-h-[46px] max-md:px-2 max-md:rounded-[9px]";
   const roomsGridClass = roomList.length === 1
-    ? 'grid min-w-0 gap-6 grid-cols-[minmax(0,524px)] max-md:grid-cols-1 max-md:gap-4'
+    ? 'grid min-w-0 gap-6 grid-cols-[minmax(0,648px)] max-md:grid-cols-1 max-md:gap-4'
     : roomList.length === 2 || roomList.length === 3
       ? 'grid min-w-0 gap-6 grid-cols-2 max-md:grid-cols-1 max-md:gap-4'
       : 'grid min-w-0 gap-6 grid-cols-3 max-[1100px]:grid-cols-2 max-md:grid-cols-1 max-md:gap-4';
-  return <section className="mx-auto max-w-[1136px] px-8 max-md:px-0">
+  return <section className="dashboard-page mx-auto max-w-[1136px] px-8 max-md:px-0">
     {typeof exitedRoom?.id === 'string' && typeof exitedRoom.name === 'string' && (
       <div className="mb-8 flex items-center justify-between gap-4 rounded-2xl border border-[#226f54] bg-[#102a27] px-5 py-4 max-sm:flex-wrap">
         <div className="flex items-center gap-3" role="status">
@@ -395,22 +397,22 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
         <Link className="flex min-h-11 shrink-0 items-center rounded-xl border border-border bg-subtle px-4 text-sm font-semibold" to={`/salas/${encodeURIComponent(exitedRoom.id)}`}>Volver a entrar</Link>
       </div>
     )}
-    <div className="flex items-center justify-between gap-6 max-[1100px]:flex-col max-[1100px]:items-start max-md:gap-5">
+    <div className="dashboard-page-header flex items-center justify-between gap-6 max-[1100px]:flex-col max-[1100px]:items-start max-md:gap-5">
       <div><PageTitle title="Tus salas" /><p className="mt-1.5 text-muted">Continúa donde lo dejaste o crea una sala para tu próximo encuentro.</p></div>
       <div className="flex flex-wrap gap-3 max-md:grid max-md:w-full max-md:grid-cols-2">
         <button className={`${actionBtnBase} min-w-[176px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover active:not-disabled:bg-primary-hover active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'create' })}>＋ Crear sala</button>
         <button ref={joinTrigger} className={`${actionBtnBase} border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle active:not-disabled:bg-canvas active:not-disabled:border-link active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'join' })}>＋ Unirse a sala</button>
       </div>
     </div>
-    <section className="mt-[18px]" data-state={status} aria-labelledby="recent-rooms-title" aria-busy={loading}>
-      <div className={`mb-4 flex items-center justify-between gap-4 ${(status === 'empty' || status === 'error') ? 'sr-only' : ''}`}><h2 className="text-[20px]" id="recent-rooms-title">Salas recientes</h2>{status === 'success' && roomList.length > 0 && <span className="text-xs text-muted">{roomList.length} {roomList.length === 1 ? 'sala' : 'salas'}</span>}</div>
+    <section className="mt-7 md:mt-8" data-state={status} aria-labelledby="recent-rooms-title" aria-busy={loading}>
+      <div className={`mb-5 flex items-center justify-between gap-4 ${(status === 'empty' || status === 'error') ? 'sr-only' : ''}`}><h2 className="text-[20px]" id="recent-rooms-title">Salas recientes</h2>{status === 'success' && roomList.length > 0 && <span className="rounded-full border border-border bg-surface-soft px-2.5 py-1 text-xs font-medium text-muted">{roomList.length} {roomList.length === 1 ? 'sala' : 'salas'}</span>}</div>
       {partial && <p className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-3 text-sm leading-5 text-error [overflow-wrap:anywhere]" role="status">No pudimos actualizar el listado completo.{' '}
         <button className="inline-flex min-h-10 items-center justify-center rounded-[10px] border border-border-strong bg-surface px-4 py-2 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => void loadRooms()}>Reintentar</button>
       </p>}
       {loading ? <>
         <div className="mt-3 mb-4" role="status" aria-live="polite"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p></div>
         <div className="grid min-w-0 grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">{['#2857c5', '#0f766e', '#7c3aed', '#7c3aed'].map((accent, index) => <RoomCardSkeleton key={`${accent}-${index}`} accent={accent} />)}</div>
-      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map(room => <RoomCard key={room.id} room={room} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onEdit={() => { setOpenMenu(null); setManagementDialog({ kind: 'edit', room }); }} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
+      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onEdit={() => { setOpenMenu(null); setManagementDialog({ kind: 'edit', room }); }} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
     </section>
     <p className="mt-6 max-md:mt-5 flex items-center gap-2 text-xs text-muted"><img src="/assets/figma/status-dot.svg" alt="" /> Comparte el ID solo con las personas invitadas.</p>
     {managementDialog?.kind === 'create' && <RoomCreation dialog onClose={() => setManagementDialog(null)} onCreated={handleCreateRoom} onReviewed={rooms => { sequence.current++; acceptRooms(rooms); setPartial(false); }} />}
