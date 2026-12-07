@@ -20,9 +20,9 @@ export function PictureInPictureStrip({ participants }: { participants: Particip
             data-speaking={participant.speaking || undefined}
             className={`room-pip-card border bg-subtle ${participantBorder(participant)}`}
           >
-            {participant.cameraTrack && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" />}
+            {participant.cameraTrack && !participant.sharing && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" />}
             {participant.sharing && <span className="absolute top-2 left-2 rounded-lg bg-secondary px-2 py-0.5 text-[10px] text-success">Presentando</span>}
-            {!participant.cameraTrack && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><ParticipantAvatar participant={participant} index={index} compact /></div>}
+            {(!participant.cameraTrack || participant.sharing) && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><ParticipantAvatar participant={participant} index={index} compact /></div>}
             <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
               <p className="min-w-0 truncate text-xs font-semibold">{participant.name}</p>
               <ParticipantIndicators participant={participant} />
@@ -89,7 +89,7 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
         <div className="room-presentation-frame">
           {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${presenter.name}`} className="absolute inset-0 size-full object-contain" /> : <div className="flex flex-col items-center gap-2">
             <img className="size-6" src="/assets/figma/share.svg" alt="" />
-            <p role="status" className="text-sm text-muted">Vista previa de pantalla no disponible</p>
+            <p role="status" className="text-sm text-muted">Conectando pantalla compartida…</p>
           </div>}
         </div>
       </section>
