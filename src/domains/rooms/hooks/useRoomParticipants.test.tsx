@@ -82,4 +82,19 @@ describe('useRoomParticipants', () => {
     act(() => result.current.applyMediaState('late', { microphone: true, camera: false }));
     expect(result.current.participants[0]).toMatchObject({ mediaStateKnown: true, microphone: 'on', camera: 'off' });
   });
+
+  it('announces only presence changes from a later authoritative snapshot', () => {
+    const { result } = renderHook(() => useRoomParticipants('room-1', 'self', 'Yo'));
+    act(() => result.current.reconcile(['self', 'alice'], { alice: 'Ana' }, {}, {}, false));
+    expect(result.current.announcement).toBeNull();
+
+    act(() => result.current.reconcile(['self', 'alice'], { alice: 'Ana' }, {}, {}, true));
+    expect(result.current.announcement).toBeNull();
+
+    act(() => result.current.reconcile(['self', 'alice', 'bea'], { alice: 'Ana', bea: 'Bea' }, {}, {}, true));
+    expect(result.current.announcement).toMatchObject({ kind: 'join', text: expect.stringContaining('Bea se unió') });
+
+    act(() => result.current.reconcile(['self', 'bea'], { bea: 'Bea' }, {}, {}, true));
+    expect(result.current.announcement).toMatchObject({ kind: 'leave', text: expect.stringContaining('Ana salió') });
+  });
 });

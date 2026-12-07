@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import { dismissRoomPermissionPrompt, stubRoomMedia } from './room-media-fixture';
 
 test.beforeEach(async ({ page }) => { await dismissRoomPermissionPrompt(page); });
@@ -202,6 +203,101 @@ test('interior de sala: estados REST de carga, sala inexistente y acceso denegad
   await page.goto(`/salas/${baseRoom.roomId}?caso=denegado`);
   await expect(page.getByRole('alert')).toContainText('No tienes acceso a esta sala.');
   await captureAllViewports(page, info, mobile, 'interior-denegado');
+});
+
+test('interior de sala: sonidos de llamada y preferencia local', async ({ page }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  await stubRoomMedia(page);
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await page.addInitScript(() => {
+    const NativeAudioContext = window.AudioContext;
+    const audioWindow = window as typeof window & { __teamSpeakAudioContext?: AudioContext; __teamSpeakSoundStream?: MediaStream; __teamSpeakRecorder?: MediaRecorder; __teamSpeakAudioChunks?: Blob[] };
+    window.AudioContext = new Proxy(NativeAudioContext, {
+      construct(target, args) {
+        const context = Reflect.construct(target, args) as AudioContext;
+        const destination = context.createMediaStreamDestination();
+        Object.defineProperty(context, 'destination', { configurable: true, value: destination });
+        audioWindow.__teamSpeakAudioContext = context;
+        audioWindow.__teamSpeakSoundStream = destination.stream;
+        const recorder = new MediaRecorder(destination.stream, { mimeType: 'audio/webm;codecs=opus' });
+        audioWindow.__teamSpeakAudioChunks = [];
+        recorder.ondataavailable = event => { if (event.data.size > 0) audioWindow.__teamSpeakAudioChunks!.push(event.data); };
+        audioWindow.__teamSpeakRecorder = recorder;
+        recorder.start();
+        return context;
+      },
+    });
+  });
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({
+    json: { success: true, data: { ...baseRoom, ownerId: 'us06-owner' } },
+  }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route => route.fulfill({
+    json: { success: true, data: historyMessages },
+  }));
+
+  await page.goto(`/salas/${baseRoom.roomId}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  const soundMenuTrigger = page.locator('.room-header details > summary');
+  await page.evaluate(() => (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer('__connect'));
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
+    emit('room:joined', { roomId, participants: ['us06-owner'] });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+
+  await page.waitForFunction(() => (window as typeof window & { __teamSpeakAudioContext?: AudioContext }).__teamSpeakAudioContext?.state === 'running');
+  await page.screenshot({ path: info.outputPath('interior-llamada-antes-preferencias.png'), scale: 'css' });
+  await soundMenuTrigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(soundMenuTrigger).toBeFocused();
+  await expect(page.getByRole('checkbox', { name: 'Sonidos de llamada' })).toBeChecked();
+  await expect(page.getByRole('slider', { name: 'Volumen de efectos' })).toBeEnabled();
+  await expect.poll(() => page.locator('.room-header details > div').evaluate(menu => getComputedStyle(menu).opacity)).toBe('1');
+  await page.screenshot({ path: info.outputPath('interior-preferencias-sonido.png'), scale: 'css' });
+  const soundVolume = page.getByRole('slider', { name: 'Volumen de efectos' });
+  await soundVolume.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(soundVolume).toHaveValue('50');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teamspeak.call-sounds.v1') ?? '{}'))).toMatchObject({ volume: 50 });
+  const soundToggle = page.getByRole('checkbox', { name: 'Sonidos de llamada' });
+  await soundToggle.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('slider', { name: 'Volumen de efectos' })).toBeDisabled();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teamspeak.call-sounds.v1') ?? '{}'))).toMatchObject({ enabled: false });
+  await page.keyboard.press('Space');
+  await page.screenshot({ path: info.outputPath('interior-preferencias-sonido-activadas.png'), scale: 'css' });
+  await page.evaluate(() => (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer('room:participant-joined', { userId: 'carlos-01', authorName: 'Carlos Cruz' }));
+  await expect(page.locator('[data-presence-notice="join"]')).toContainText('Carlos Cruz se unió');
+  await expect.poll(() => page.locator('.participant-grid-item').last().evaluate(item => getComputedStyle(item).transitionProperty)).toContain('transform');
+  await page.screenshot({ path: info.outputPath('interior-participante-ingresa.png'), scale: 'css' });
+  await page.evaluate(() => (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer('room:participant-left', { userId: 'carlos-01' }));
+  await expect(page.locator('[data-presence-notice="leave"]')).toContainText('Carlos Cruz salió');
+  await page.screenshot({ path: info.outputPath('interior-participante-sale.png'), scale: 'css' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => page.locator('.room-presence-notice').evaluate(element => getComputedStyle(element).animationName)).toBe('none');
+  await expect.poll(() => page.locator('.participant-grid-item').first().evaluate(item => getComputedStyle(item).transitionDuration)).toBe('0s');
+  await page.getByRole('button', { name: 'Salir', exact: true }).click();
+  await page.getByRole('dialog', { name: '¿Salir de «Cálculo II - Grupo A»?' }).getByRole('button', { name: 'Salir y detener A/V' }).click();
+  await expect(page).toHaveURL(/dashboard/);
+  await page.waitForTimeout(350);
+  const completedSoundPreview = await page.evaluate(async () => {
+    const audioWindow = window as typeof window & { __teamSpeakRecorder?: MediaRecorder; __teamSpeakAudioChunks?: Blob[] };
+    const recorder = audioWindow.__teamSpeakRecorder!;
+    const chunks = audioWindow.__teamSpeakAudioChunks!;
+    const blob = await new Promise<Blob>(resolve => {
+      recorder.onstop = () => resolve(new Blob(chunks, { type: recorder.mimeType }));
+      recorder.stop();
+    });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  });
+  expect(completedSoundPreview.length).toBeGreaterThan(1000);
+  await writeFile(info.outputPath('teamSpeak-call-sounds.webm'), Buffer.from(completedSoundPreview, 'base64'));
 });
 
 test('interior de sala: conexión en tiempo real, anfitrión, participantes, controles AV y pantalla compartida', async ({ page }, info) => {

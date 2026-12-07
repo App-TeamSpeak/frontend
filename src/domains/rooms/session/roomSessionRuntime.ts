@@ -273,6 +273,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
           setNotice('');
           roster.clear();
+          roster.reconcile(confirmedParticipants ?? [], confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates, false);
+          hasPresenceSnapshot = true;
           const local: MediaTracks = {};
           const legacyProvider = loadedMediaProvider?.kind === 'legacy' ? loadedMediaProvider : null;
           if (mediaProviderCompatible && legacyProvider) mediaSignals = new legacyProvider.MediaSignalQueue(socket, (target, payload) => {
@@ -390,6 +392,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         let latestMediaStates: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> = {};
         let ownMediaSession = '';
         let mediaSnapshotRevision = 0;
+        let hasPresenceSnapshot = false;
         const reconcileMedia = () => {
           if (!valid() || !joined || !latestMediaSessions || !ownMediaSession) return;
           const owner = latestMediaSessions[authenticatedId] === ownMediaSession;
@@ -496,7 +499,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           const ids = Object.keys(latestMediaSessions);
           confirmedParticipants = ids;
           for (const uid of ids) media?.addParticipant(uid);
-          roster.reconcile(ids, confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates);
+          roster.reconcile(ids, confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates, hasPresenceSnapshot);
+          hasPresenceSnapshot = true;
         };
         socket.on('room:media-snapshot', (snapshot: { roomId: string; sessions: Record<string, string>; selfSessionId: string; revision: number; media: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> }) => {
           if (!valid() || snapshot.roomId !== roomId || (!joining && !joined)) return;
@@ -512,7 +516,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         mediaSyncTimer = setInterval(() => {
           if (valid() && joined && socket.connected) socket.emit('room:media-sync');
         }, 5000);
-        socket.on('disconnect', () => { latestMediaSessions = undefined; ownMediaSession = ''; mediaSnapshotRevision = 0; });
+        socket.on('disconnect', () => { latestMediaSessions = undefined; ownMediaSession = ''; mediaSnapshotRevision = 0; hasPresenceSnapshot = false; });
 
         if (mediaProviderCompatible && mediaProvider === 'legacy') socket.on('webrtc:config', (message: { iceServers?: RTCIceServer[] } | undefined) => {
           if (!valid() || (!joining && !joined) || !Array.isArray(message?.iceServers)) return;

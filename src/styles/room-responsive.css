@@ -122,14 +122,20 @@
   }
 
   .room-presentation-layout {
+    --room-pip-width: clamp(13.75rem, 19vw, 17rem);
+    --room-presentation-gap: clamp(0.75rem, 1.6vw, 1.5rem);
+
     display: grid;
     min-width: 0;
     min-height: 0;
     flex: 1 1 auto;
-    grid-template-columns: minmax(0, 1fr) minmax(13.75rem, clamp(13.75rem, 19vw, 17rem));
+    grid-template-columns:
+      minmax(0, min(calc(100% - var(--room-pip-width) - var(--room-presentation-gap)), calc((100dvh - 13rem) * 16 / 9)))
+      var(--room-pip-width);
     grid-template-rows: auto minmax(0, 1fr);
     align-items: stretch;
-    column-gap: clamp(0.75rem, 1.6vw, 1.5rem);
+    justify-content: center;
+    column-gap: var(--room-presentation-gap);
     row-gap: 0.5rem;
     margin-top: 1rem;
   }
@@ -141,7 +147,7 @@
   .room-presentation-frame {
     position: relative;
     display: grid;
-    width: min(100%, calc((100dvh - 19rem) * 16 / 9));
+    width: 100%;
     aspect-ratio: 16 / 9;
     min-width: 0;
     place-items: center;
@@ -203,6 +209,26 @@
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
 
+  @keyframes room-presence-enter {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes room-camera-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes room-avatar-return {
+    from { opacity: 0.65; }
+    to { opacity: 1; }
+  }
+
+  @keyframes room-presentation-enter {
+    from { opacity: 0; transform: scale(0.99); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .room-content {
       transition: grid-template-columns var(--motion-layout) var(--ease-standard), gap var(--motion-layout) var(--ease-standard);
@@ -216,6 +242,10 @@
     .room-side-panel button:not(:disabled),
     .room-side-panel input {
       transition: border-color var(--motion-base) var(--ease-standard), box-shadow var(--motion-base) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard), scale var(--motion-fast) var(--ease-standard);
+    }
+
+    .participant-grid-item {
+      transition: transform var(--motion-layout) var(--ease-enter);
     }
 
     .room-side-panel {
@@ -237,6 +267,22 @@
 
     .participant-card[data-recently-joined='true'] {
       animation: room-participant-arrive 220ms var(--ease-enter) both;
+    }
+
+    .room-presence-notice {
+      animation: room-presence-enter var(--motion-base) var(--ease-enter) both;
+    }
+
+    .room-camera-feed {
+      animation: room-camera-reveal 160ms var(--ease-enter) both;
+    }
+
+    .participant-card:not([data-camera-active='true']) .participant-avatar {
+      animation: room-avatar-return 140ms var(--ease-enter) both;
+    }
+
+    .room-presentation-frame {
+      animation: room-presentation-enter 320ms var(--ease-enter) both;
     }
 
     .room-header details > div {
@@ -349,7 +395,7 @@
     }
 
     .room-presentation-layout {
-      grid-template-columns: minmax(0, 1fr) minmax(13rem, 17rem);
+      --room-pip-width: clamp(13rem, 24vw, 17rem);
     }
 
     .room-presentation-layout--solo {
