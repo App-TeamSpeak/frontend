@@ -81,7 +81,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
   }, []);
   const narrowStage = !mobile && stageWidth > 0 && stageWidth < 760;
   const [page, setPage] = useState(0);
-  const size = mobile || narrowStage ? 2 : 6;
+  const size = mobile ? 4 : narrowStage ? 2 : 6;
   useEffect(() => setPage(0), [size]);
   const pages = Math.max(1, Math.ceil(participants.length / size));
   const current = Math.min(page, pages - 1);
@@ -105,10 +105,12 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
         </p>
       )}
-      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:grid-cols-1 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
+      <div className={`mx-auto grid w-full grid-cols-6 gap-4 max-md:grid-cols-2 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
         {visible.map((participant, index) => {
-          const columns = mobile || narrowStage
-            ? 'col-span-6 max-md:col-span-1'
+          const columns = mobile
+            ? 'col-span-3 max-md:col-span-1'
+            : narrowStage
+              ? 'col-span-6'
             : count === 1
             ? 'col-span-6'
             : count === 3 && index === 2
@@ -119,7 +121,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
           return (
             <article
               key={participant.id ?? participant.name}
-              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
+              className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border max-md:aspect-[3/4] max-md:rounded-xl ${columns} ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
               aria-label={participant.name}
               data-speaking={participant.speaking || undefined}
               data-recently-joined={participant.recentlyJoined || undefined}

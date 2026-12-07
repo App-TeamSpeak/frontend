@@ -804,7 +804,7 @@ test('Fase 5B.1 conserva las tarjetas de participantes, avatares y distribución
 
   expect(metrics.avatarW).toBe(mobile ? 48 : 64);
   expect(metrics.avatarH).toBe(mobile ? 48 : 64);
-  expect(metrics.columns).toBe(mobile ? 1 : 6);
+  expect(metrics.columns).toBe(mobile ? 2 : 6);
   expect(metrics.minHeight).toBe('auto');
 });
 
@@ -924,10 +924,8 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   const stage = page.getByRole('region', { name: 'Participantes', exact: true });
   await expect(stage.getByRole('article', { name: 'María · Tú' }).getByAltText('Micrófono apagado')).toBeVisible();
   await expect(stage.getByRole('article', { name: 'Luis Herrera' }).getByAltText('Cámara activa')).toBeVisible();
-  if (mobile) await stage.getByRole('button', { name: /Ver más participantes/ }).click();
   await expect(stage.getByRole('article', { name: 'Mateo Gómez' }).getByAltText('Micrófono activo')).toBeVisible();
   await expect(stage.getByRole('article', { name: 'Laura Díaz' }).getByAltText('Cámara apagada')).toBeVisible();
-  if (mobile) await stage.getByRole('button', { name: 'Página anterior' }).click();
   const evidence = process.env.TEAM_97_SCREENSHOTS;
   const device = mobile ? 'celular' : 'computador';
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-medios-apagados.png`, fullPage: true, scale: 'css' });
@@ -1026,6 +1024,14 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
     await chatToggle.click();
     await expect(chatPanel).toBeHidden();
     if (evidence) await page.screenshot({ path: `${evidence}/tablet-chat-cerrado.png`, fullPage: true, scale: 'css' });
+  } else {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }));
+    expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport);
+    await expect(stage.getByRole('article')).toHaveCount(4);
+    await expect(controls.getByRole('button', { name: 'Silenciar micrófono' })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Apagar cámara' })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Compartir pantalla' })).toBeVisible();
   }
 });
 
@@ -1042,7 +1048,7 @@ test('la sala pagina hasta seis participantes según el ancho disponible', async
   } })), people);
 
   const grid = page.getByLabel('Cuadrícula de participantes');
-  const capacity = mobile ? 2 : 6;
+  const capacity = mobile ? 4 : 6;
   await expect(grid.getByRole('article')).toHaveCount(capacity);
   await expect(grid.getByRole('article', { name: 'María · Tú' })).toBeVisible();
   if (mobile) {
