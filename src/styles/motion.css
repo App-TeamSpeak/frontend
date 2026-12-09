@@ -20,14 +20,49 @@
   }
 }
 
-@keyframes room-loading-progress {
-  0% {
-    transform: translateX(-120%);
-  }
+@keyframes progress-indeterminate {
+  0% { transform: translateX(-120%) scaleX(0.28); }
+  45% { transform: translateX(62%) scaleX(1); }
+  100% { transform: translateX(290%) scaleX(0.36); }
+}
 
-  50%,
-  100% {
-    transform: translateX(290%);
+@keyframes progress-indeterminate-reduced {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 0.92; }
+}
+
+.progress-indicator {
+  width: min(18rem, 100%);
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--link);
+}
+
+.progress-indicator--compact {
+  width: min(7rem, 100%);
+  height: 2px;
+}
+
+.progress-indicator__bar {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+  transform-origin: left center;
+}
+
+.progress-indicator--determinate .progress-indicator__bar {
+  width: 100%;
+  transform: scaleX(var(--progress-value, 0));
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .progress-indicator:not(.progress-indicator--determinate) .progress-indicator__bar {
+    animation: progress-indeterminate 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
 }
 
@@ -43,5 +78,13 @@
 
   html .skeleton-block {
     background: #263449;
+  }
+
+  .progress-indicator--determinate .progress-indicator__bar {
+    transition: none;
+  }
+
+  .progress-indicator:not(.progress-indicator--determinate) .progress-indicator__bar {
+    animation: progress-indeterminate-reduced 1.8s ease-in-out infinite;
   }
 }

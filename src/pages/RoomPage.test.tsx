@@ -71,6 +71,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it('mantiene el efecto espejo de cámara desactivado por defecto y guarda la preferencia local', async () => {
+    window.localStorage.removeItem('teamspeak.room.mirrorSelfCamera');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    renderRoom();
+    await screen.findByRole('heading', { name: 'Sala' });
+
+    fireEvent.click(screen.getByLabelText('Opciones de sala'));
+    const mirrorPreference = screen.getByRole('checkbox', { name: 'Efecto espejo de mi cámara' });
+    expect(mirrorPreference).not.toBeChecked();
+    fireEvent.click(mirrorPreference);
+    expect(mirrorPreference).toBeChecked();
+    expect(window.localStorage.getItem('teamspeak.room.mirrorSelfCamera')).toBe('true');
+  });
+
   it('reproduce la confirmación de ingreso propio una vez aunque la sala reconecte', async () => {
     const sound = vi.spyOn(callSounds, 'playCallSound');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
@@ -84,8 +99,10 @@ describe('RoomPage', () => {
     act(() => {
       listeners.connect();
       acknowledgeJoin();
-      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
     });
+    expect(sound).not.toHaveBeenCalled();
+
+    act(() => listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }));
     await waitFor(() => expect(sound).toHaveBeenCalledTimes(1));
     expect(sound).toHaveBeenCalledWith('joined');
 
@@ -540,7 +557,7 @@ describe('RoomPage', () => {
       listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
     });
 
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     act(acknowledgeJoin);
 
     await waitFor(() => {
@@ -584,14 +601,17 @@ describe('RoomPage', () => {
 
   it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
     const participants = Array.from({ length: 6 }, (_, index) => ({ id: `u${index}`, name: `Persona ${index}`, initials: 'P', microphone: 'off' as const, camera: 'off' as const, avatarUrl: `https://cdn.test/${index}.png` }));
-    render(<PictureInPictureStrip participants={participants} />);
+    const { rerender } = render(<PictureInPictureStrip participants={participants} />);
     expect(screen.getAllByRole('article')).toHaveLength(4);
+    expect(document.querySelector('.room-pip-grid')).not.toHaveClass('room-pip-grid--single');
     expect(screen.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' })).toHaveTextContent('+2');
     expect(screen.getByRole('article', { name: 'Miniatura de Persona 0' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/0.png');
     fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
     expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 4');
     expect(screen.getByRole('dialog', { name: 'Participantes adicionales' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
+    rerender(<PictureInPictureStrip participants={participants.slice(0, 1)} />);
+    expect(document.querySelector('.room-pip-grid')).toHaveClass('room-pip-grid--single');
   });
   it('mantiene el área de pantalla compartida con una proporción panorámica en todos los tamaños', () => {
     const presenter = { id: 'u1', name: 'Ana Martínez', initials: 'AM', microphone: 'off' as const, camera: 'off' as const, active: true };
@@ -689,8 +709,8 @@ describe('RoomPage', () => {
     mocks.getRoom.mockReturnValue(new Promise(() => {}));
     mocks.listMessages.mockReturnValue(new Promise(() => {}));
     renderRoom();
-    expect(screen.getByRole('status')).toHaveTextContent('Preparando tu sala');
-    expect(screen.getByRole('link', { name: 'Volver a mis salas' })).toHaveAttribute('href', '/dashboard');
+    expect(screen.getByRole('heading', { name: 'Verificando el acceso a la sala' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Cancelar ingreso' })).toHaveAttribute('href', '/dashboard');
   });
 
   it('carga una sala, inicia medios apagados, procesa participantes y deduplica ecos propios', async () => {
@@ -707,12 +727,12 @@ describe('RoomPage', () => {
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalled());
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     act(() => listeners['connect']());
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
     act(() => listeners['room:joined']({ roomId: 'another-room', participants: ['u2'] }));
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     act(() => listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] }));
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     act(acknowledgeJoin);
     expect(screen.getByText('EN VIVO')).toBeVisible();
     expect(screen.getByText('2 participantes')).toBeVisible();
@@ -759,7 +779,7 @@ describe('RoomPage', () => {
     act(() => listeners['connect']());
     const join = mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join').at(-1);
     act(() => join?.[2]({ ok: false, error: { code: 'EVENT_FAILED' } }));
-    expect(screen.getByText('Realtime no disponible')).toBeVisible();
+    expect(screen.getAllByText('Realtime no disponible')[0]).toBeVisible();
     expect(screen.getByText('No pudimos ingresar a la sala en tiempo real.')).toBeVisible();
   });
 
@@ -977,7 +997,7 @@ describe('RoomPage', () => {
       ack?.({ ok: false, error: { code: 'EVENT_FAILED' } });
       listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
     });
-    expect(screen.getByText('Realtime no disponible')).toBeVisible();
+    expect(screen.getAllByText('Realtime no disponible')[0]).toBeVisible();
     expect(screen.getByText('Tu sesión no tiene autorización para el ingreso en tiempo real.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
     expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
@@ -1037,17 +1057,17 @@ describe('RoomPage', () => {
       listeners.disconnect('transport close');
       listeners['room:joined']({ roomId: 'room-1' });
     });
-    expect(screen.getByText('Reconectando…')).toBeVisible();
+    expect(screen.getAllByText('Reconectando…')[0]).toBeVisible();
     act(() => {
       mocks.socket.connected = true;
       listeners.connect();
       listeners.connect();
       first?.({ ok: false });
     });
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join')).toHaveLength(2);
     act(() => listeners['room:joined']({ roomId: 'room-1' }));
-    expect(screen.getByText('Confirmando ingreso…')).toBeVisible();
+    expect(screen.getAllByText('Confirmando ingreso…')[0]).toBeVisible();
     act(acknowledgeJoin);
     expect(screen.getByText('EN VIVO')).toBeVisible();
   });
@@ -1231,7 +1251,7 @@ describe('RoomPage', () => {
   it('trata un handshake AUTH_INVALID como terminal y sin reintento', async () => {
     const { listeners } = await setupRealtime();
     act(() => listeners.connect_error({ data: { code: 'AUTH_INVALID' } }));
-    expect(screen.getByText('Realtime no disponible')).toBeVisible();
+    expect(screen.getAllByText('Realtime no disponible')[0]).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
     expect(mocks.socket.emit).not.toHaveBeenCalled();
   });
@@ -1285,7 +1305,7 @@ describe('RoomPage', () => {
       oldJoined?.({ roomId: 'room-1', participants: ['u1'] });
       oldAck?.({ ok: true });
     });
-    expect(screen.getByText('Conectando…')).toBeVisible();
+    expect(screen.getAllByText('Conectando…')[0]).toBeVisible();
     expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join')).toHaveLength(1);
   });

@@ -389,7 +389,8 @@ describe('Tailwind v4 foundation (Fase 0A)', () => {
 
     expect(motionCss).toContain('@keyframes menu-enter');
     expect(motionCss).toContain('@keyframes dashboard-skeleton-shimmer');
-    expect(motionCss).toContain('@keyframes room-loading-progress');
+    expect(motionCss).toContain('@keyframes progress-indeterminate');
+    expect(motionCss).toContain('.progress-indicator__bar');
     expect(motionCss).toContain('@media (prefers-reduced-motion: reduce)');
     expect(indexCss).not.toContain('@keyframes ');
     expect(indexCss).not.toContain('@media (prefers-reduced-motion: reduce)');

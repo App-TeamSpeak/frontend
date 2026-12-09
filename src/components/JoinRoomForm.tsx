@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { api, ApiError, type Room } from '../services/api';
 import { roomError } from '../utils/roomError';
 import { validateRoomId } from '../utils/roomId';
+import { ProgressIndicator } from './ProgressIndicator';
 
 export type JoinRoomFormProps = {
   inputId: string;
@@ -130,6 +131,7 @@ export function JoinRoomForm({
         <div className="room-management-status mt-4 rounded-xl border border-[#355d95] bg-surface-soft px-4 py-[11px] text-text max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_strong]:font-semibold [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="status">
           <strong>Uniéndote a la sala…</strong>
           <p>Comprobando el ID de la sala.</p>
+          <ProgressIndicator label="Ingreso a la sala" />
         </div>
       ) : (
         apiError && (

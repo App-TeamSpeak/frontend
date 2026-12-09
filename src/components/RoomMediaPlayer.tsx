@@ -1,13 +1,15 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
 
 type Props = {
   track: MediaStreamTrack;
   muted?: boolean;
   label: string;
   className?: string;
+  mirrorPreview?: boolean;
+  onVideoDimensionsChange?: (dimensions: { width: number; height: number }) => void;
 };
 
-export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = false, label, className }: Props) {
+export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = false, label, className, mirrorPreview = false, onVideoDimensionsChange }: Props) {
   const ref = useRef<HTMLMediaElement | null>(null);
 
   const [blocked, setBlocked] = useState(false);
@@ -41,5 +43,10 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
   if (track.kind === 'audio') {
     return <audio ref={element => { ref.current = element; }} autoPlay controls={blocked} aria-label={label} />;
   }
-  return <video controls={blocked} ref={element => { ref.current = element; }} autoPlay playsInline muted={muted} aria-label={label} className={className} />;
+  const videoClassName = [className, mirrorPreview && 'room-camera-mirror-preview'].filter(Boolean).join(' ') || undefined;
+  const reportVideoDimensions = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const { videoWidth: width, videoHeight: height } = event.currentTarget;
+    if (width > 0 && height > 0) onVideoDimensionsChange?.({ width, height });
+  };
+  return <video controls={blocked} ref={element => { ref.current = element; }} onLoadedMetadata={reportVideoDimensions} onResize={reportVideoDimensions} autoPlay playsInline muted={muted} aria-label={label} className={videoClassName} />;
 });

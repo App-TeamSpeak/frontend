@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { PageTitle } from '../components/PageTitle';
+import { ProgressIndicator } from '../components/ProgressIndicator';
 import { ApiError, type UserProfile } from '../services/api';
 import { AuthError, refreshProfile, updateUserProfile } from '../services/auth';
 import { normalizeProfileDraft, profileDraftHasChanges, profileFields, profilePatchFromDraft, toProfileDraft, validateProfileDraft, type ProfileDraft, type ProfileDraftErrors } from '../domains/profiles/model/profileDraft';
@@ -221,6 +222,7 @@ function ProfileContent({ uid }: { uid: string }) {
         {!draft && identity}
         {query.status === 'loading' && <div className="my-7 text-muted" role="status">
           <p className="sr-only">Cargando perfil…</p>
+          <ProgressIndicator label="Carga de perfil" />
           <div className="mt-3 grid gap-6 max-[900px]:gap-5 [&>span]:block [&>span]:h-12 max-[900px]:[&>span]:h-14 [&>span]:rounded-[10px] [&>span]:bg-control-surface" aria-hidden="true"><span className="skeleton-block skeleton-shimmer" /><span className="skeleton-block skeleton-shimmer" /><span className="skeleton-block skeleton-shimmer" /></div>
         </div>}
         {query.status === 'error' && <>
@@ -255,7 +257,7 @@ function ProfileContent({ uid }: { uid: string }) {
                 <input className={inputClass} id="profile-email" value={profile.email} readOnly />
               </div>
             </fieldset>
-            {saving && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-primary bg-surface-soft`} role="status"><strong>Guardando cambios…</strong><p>Actualizando tu perfil.</p></div>}
+            {saving && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-primary bg-surface-soft`} role="status"><strong>Guardando cambios…</strong><p>Actualizando tu perfil.</p><ProgressIndicator label="Guardado de perfil" /></div>}
             {saved && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-[#286a56] bg-[#103c30] text-success`} role="status"><strong>Cambios guardados.</strong><p>Tu información se actualizó correctamente.</p></div>}
             {feedback && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-error-strong bg-danger-surface text-error`} role="alert"><strong>Error al guardar</strong><p>{feedback}</p></div>}
           </form> : <dl className="mb-[38px] max-[900px]:mb-0 [overflow-wrap:anywhere] [&>div]:py-[10px] [&>div+div]:border-t [&>div+div]:border-border max-[900px]:[&>div+div]:border-t-0 [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-[3px] [&_dd]:text-lg">
