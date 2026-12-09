@@ -72,12 +72,15 @@ test('presentation layout stays balanced across supported viewport sizes', async
       import('/node_modules/.vite/deps/react-dom_client.js'),
       import('/src/components/RoomPresentation.tsx'),
     ]);
+    const sourceCanvases = new WeakMap<MediaStreamTrack, HTMLCanvasElement>();
     const createVideoTrack = (width: number, height: number) => {
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
       canvas.getContext('2d')!.fillRect(0, 0, width, height);
-      return canvas.captureStream(10).getVideoTracks()[0]!;
+      const track = canvas.captureStream(10).getVideoTracks()[0]!;
+      sourceCanvases.set(track, canvas);
+      return track;
     };
     const cameraTrack = createVideoTrack(640, 360);
     const sourceRatios = [
@@ -147,13 +150,20 @@ test('presentation layout stays balanced across supported viewport sizes', async
       screenTrack = screenTracks[index]!.track;
       render(lastRender.panelOpen, lastRender.active, lastRender.count);
     };
+    const resizePresentationTrack = (width: number, height: number) => {
+      const canvas = sourceCanvases.get(screenTrack);
+      if (!canvas) return;
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d')!.fillRect(0, 0, width, height);
+    };
     const renderMultiple = () => root.render(React.createElement('div', { className: 'mt-4 grid min-w-0 gap-4 sm:grid-cols-2', role: 'region', 'aria-label': 'Pantallas compartidas' }, [
       React.createElement(RoomPresentation, { key: 'first', presenter: { ...participants[0]!, active: true }, participants: [], screenTrack, showParticipants: false }),
       React.createElement(RoomPresentation, { key: 'second', presenter: { ...participants[1]!, active: false }, participants: [], screenTrack: secondScreenTrack, showParticipants: false }),
       React.createElement(PictureInPictureStrip, { key: 'participants', participants: participants.slice(2) }),
     ]));
     render(false, true, 5);
-    Object.assign(window, { __presentationRoot: root, __presentationTracks: [cameraTrack, ...screenTracks.map(({ track }) => track)], __presentationOtherTrack: secondScreenTrack, __renderPresentation: render, __setPresentationAspect: setPresentationAspect, __renderMultiplePresentations: renderMultiple, __presentationContent: content, __presentationChat: chat, __presentationRatios: sourceRatios });
+    Object.assign(window, { __presentationRoot: root, __presentationTracks: [cameraTrack, ...screenTracks.map(({ track }) => track)], __presentationOtherTrack: secondScreenTrack, __renderPresentation: render, __setPresentationAspect: setPresentationAspect, __resizePresentationTrack: resizePresentationTrack, __renderMultiplePresentations: renderMultiple, __presentationContent: content, __presentationChat: chat, __presentationRatios: sourceRatios });
   });
 
   await expect.poll(() => page.locator('.room-presentation-frame > video').evaluate(video => (video as HTMLVideoElement).videoWidth)).toBe(640);
@@ -161,22 +171,22 @@ test('presentation layout stays balanced across supported viewport sizes', async
   expect(await page.locator('.room-presentation-frame').evaluate(frame => getComputedStyle(frame).opacity)).toBe('1');
   const originalScreenPlayer = await page.locator('.room-presentation-frame > video').elementHandle();
   const baselineStyle = await page.addStyleTag({ content: `
-    .room-presentation-layout { grid-template-columns: minmax(0, 1fr) minmax(13.75rem, clamp(13.75rem, 19vw, 17rem)); }
-    .room-presentation-frame { width: min(100%, calc((100dvh - 19rem) * 16 / 9)); height: auto; aspect-ratio: 16 / 9; }
+    .room-presentation-layout { grid-template-columns: minmax(0, 1fr) minmax(13.75rem, clamp(13.75rem, 19vw, 17rem)) !important; grid-template-rows: auto minmax(0, 1fr) !important; justify-content: stretch !important; align-content: stretch !important; }
+    .room-presentation-frame { width: min(100%, calc((100dvh - 19rem) * 16 / 9)) !important; height: auto !important; box-sizing: border-box !important; aspect-ratio: 16 / 9 !important; }
     .room-pip-grid { flex: 0 1 auto; justify-content: flex-start; }
     .room-pip-grid--single { justify-content: flex-start; }
     .room-pip-card { aspect-ratio: 2.1 / 1; min-height: 0; border-radius: 0.75rem; padding: 0.5rem; box-shadow: none; }
     .room-pip-card > div:last-child { min-height: 0; border: 0; border-radius: 0; background: transparent; padding: 0; box-shadow: none; }
     .room-pip-card > span { border: 0 !important; border-radius: 0.5rem !important; background: var(--color-secondary) !important; padding: 0.125rem 0.5rem !important; font-weight: 400 !important; box-shadow: none !important; }
     @media (max-width: 1279px) {
-      .room-presentation-layout:not(.room-presentation-layout--solo) { grid-template-columns: minmax(0, 1fr) minmax(13rem, 17rem); }
+      .room-presentation-layout:not(.room-presentation-layout--solo) { grid-template-columns: minmax(0, 1fr) minmax(13rem, 17rem) !important; }
     }
     @media (min-width: 768px) and (max-width: 1279px) {
       .room-pip-card { width: 100%; }
     }
     @media (max-width: 767px) {
-      .room-presentation-layout, .room-presentation-layout--solo { grid-template-columns: minmax(0, 1fr); }
-      .room-presentation-frame { width: min(100%, calc((100dvh - 17rem) * 16 / 9)); height: auto; aspect-ratio: 16 / 9; }
+      .room-presentation-layout, .room-presentation-layout--solo { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) auto auto !important; }
+      .room-presentation-frame { width: min(100%, calc((100dvh - 17rem) * 16 / 9)) !important; height: auto !important; box-sizing: border-box !important; aspect-ratio: 16 / 9 !important; }
       .room-pip-card { aspect-ratio: 16 / 9; min-height: 0; border-radius: 0.75rem; padding: 0.5rem; }
     }
   ` });
@@ -286,10 +296,10 @@ test('presentation layout stays balanced across supported viewport sizes', async
     expect(frame.right).toBeLessThanOrEqual(stage.right - 1);
     expect(frame.y).toBeGreaterThanOrEqual(stage.y + 1);
     expect(frame.bottom, JSON.stringify({ viewport, stage, stageHeading: measurement.stageHeading, layout: measurement.layout, section: measurement.presentationSection, frame })).toBeLessThanOrEqual(stage.bottom - 1);
-    expect(Math.abs(frame.x - section.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(frame.y - section.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(frame.right - section.right)).toBeLessThanOrEqual(1);
-    expect(Math.abs(frame.bottom - section.bottom)).toBeLessThanOrEqual(1);
+    expect(frame.x).toBeGreaterThanOrEqual(section.x);
+    expect(frame.y).toBeGreaterThanOrEqual(section.y);
+    expect(frame.right).toBeLessThanOrEqual(section.right);
+    expect(frame.bottom).toBeLessThanOrEqual(section.bottom);
     expect(await page.locator('.room-presentation-frame > video').evaluate(video => getComputedStyle(video).objectFit)).toBe('contain');
     expect(measurement.scrollWidth).toBe(viewport.width);
     if (viewport.width >= 768) {
@@ -331,12 +341,28 @@ test('presentation layout stays balanced across supported viewport sizes', async
           const { x, y, right, bottom } = element.getBoundingClientRect();
           return { x, y, right, bottom };
         };
-        return { stage: box('.room-stage'), frame: box('.room-presentation-frame'), thumbnails: box('.room-presentation-layout > div:last-child') };
+        const frame = document.querySelector('.room-presentation-frame');
+        const video = frame?.querySelector('video');
+        const frameBox = frame?.getBoundingClientRect();
+        const videoBox = video?.getBoundingClientRect();
+        const frameStyle = frame ? getComputedStyle(frame) : null;
+        const frameContentWidth = frameStyle ? Number.parseFloat(frameStyle.width) : 0;
+        const frameContentHeight = frameStyle ? Number.parseFloat(frameStyle.height) : 0;
+        return {
+          stage: box('.room-stage'), frame: box('.room-presentation-frame'), thumbnails: box('.room-presentation-layout > div:last-child'),
+          frameAspect: frameContentHeight ? frameContentWidth / frameContentHeight : null,
+          videoAspect: video instanceof HTMLVideoElement && video.videoHeight ? video.videoWidth / video.videoHeight : null,
+          videoFill: frameContentWidth && frameContentHeight && videoBox ? { width: videoBox.width / frameContentWidth, height: videoBox.height / frameContentHeight } : null,
+        };
       });
       expect(ratioGeometry.frame!.x).toBeGreaterThanOrEqual(ratioGeometry.stage!.x + 1);
       expect(ratioGeometry.frame!.right).toBeLessThanOrEqual(ratioGeometry.stage!.right - 1);
       expect(ratioGeometry.frame!.y).toBeGreaterThanOrEqual(ratioGeometry.stage!.y + 1);
       expect(ratioGeometry.frame!.bottom).toBeLessThanOrEqual(ratioGeometry.stage!.bottom - 1);
+      expect(ratioGeometry.frameAspect).toBeCloseTo(ratio.width / ratio.height, 1);
+      expect(ratioGeometry.videoAspect).toBeCloseTo(ratio.width / ratio.height, 2);
+      expect(ratioGeometry.videoFill!.width).toBeCloseTo(1, 2);
+      expect(ratioGeometry.videoFill!.height, JSON.stringify(ratioGeometry)).toBeCloseTo(1, 2);
       expect(await page.locator('.room-presentation-frame > video').evaluate(video => getComputedStyle(video).objectFit)).toBe('contain');
       if (viewport.width >= 768) {
         expect(Math.abs(ratioGeometry.frame!.y - ratioGeometry.thumbnails!.y)).toBeLessThanOrEqual(1);
@@ -349,6 +375,18 @@ test('presentation layout stays balanced across supported viewport sizes', async
       await page.screenshot({ path: info.outputPath(`after-${viewport.width}x${viewport.height}-chat-${chatOpen ? 'open' : 'closed'}.png`), fullPage: true });
     }
   }
+  await page.evaluate(() => {
+    const testWindow = window as typeof window & { __setPresentationAspect?: (index: number) => void; __resizePresentationTrack?: (width: number, height: number) => void };
+    testWindow.__setPresentationAspect?.(2);
+    testWindow.__resizePresentationTrack?.(1600, 900);
+  });
+  await expect.poll(() => page.locator('.room-presentation-frame > video').evaluate(video => [(video as HTMLVideoElement).videoWidth, (video as HTMLVideoElement).videoHeight])).toEqual([1600, 900]);
+  const resizedFrameAspect = await page.locator('.room-presentation-frame').evaluate(frame => {
+    const style = getComputedStyle(frame);
+    return Number.parseFloat(style.width) / Number.parseFloat(style.height);
+  });
+  expect(resizedFrameAspect).toBeCloseTo(16 / 9, 1);
+  expect(await originalScreenPlayer?.evaluate(video => video === document.querySelector('.room-presentation-frame > video'))).toBe(true);
   console.log('PRESENTATION_LAYOUT_AFTER', JSON.stringify(measurements.map(({ viewport, frame, thumbnails, layout, chatOpen }) => ({
     viewport, chatOpen,
     gap: frame && thumbnails ? thumbnails.x - frame.right : null,
