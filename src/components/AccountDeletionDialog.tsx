@@ -5,6 +5,7 @@ import { api } from '../services/api';
 import { clearAuthProfileCache, currentFirebaseUser, deleteUserAccount, logoutUser, reauthenticateForDeletion } from '../services/auth';
 
 import { clearDeletionTracking, createDeletionToken, lastDeletionIdentity, readDeletionTracking, rememberDeletionIdentity, saveDeletionTracking, type DeletionTracking } from '../services/deletionTracking';
+import { ProgressIndicator } from './ProgressIndicator';
 
 type Phase = 'confirm' | 'reauth' | 'sending' | 'pending' | 'unknown' | 'blocked' | 'completed';
 type Attempt = {
@@ -365,6 +366,7 @@ export function AccountDeletionProvider({ children }: { children: ReactNode }) {
       {busy && phase !== 'completed' && <div className={`${statusInfo} ${sendingStatusSpacing}`} role="status">
         <strong>{phase === 'sending' ? 'Eliminando cuenta…' : canCheck ? 'Consultando estado…' : 'Comprobando identidad…'}</strong>
         {phase === 'sending' && <p>Esperando la respuesta del servidor.</p>}
+        <ProgressIndicator label="Operación de cuenta" />
       </div>}
       {phase === 'pending' && <div className={statusInfo} role="status">
         <strong>Eliminación pendiente</strong><p>La solicitud fue aceptada. La eliminación aún está pendiente.</p>

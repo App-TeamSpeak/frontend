@@ -6,6 +6,7 @@ import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { useRoomOperation } from './roomCreationState';
 import { CopyRoomId, RoomCreation } from './RoomCreation';
 import { PageTitle } from '../components/PageTitle';
+import { ProgressIndicator } from '../components/ProgressIndicator';
 import { api, type Room } from '../services/api';
 import { roomError } from '../utils/roomError';
 
@@ -410,7 +411,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
         <button className="inline-flex min-h-10 items-center justify-center rounded-[10px] border border-border-strong bg-surface px-4 py-2 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong hover:bg-subtle" type="button" onClick={() => void loadRooms()}>Reintentar</button>
       </p>}
       {loading ? <>
-        <div className="mt-3 mb-4" role="status" aria-live="polite"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p></div>
+        <div className="mt-3 mb-4 grid gap-2" role="status" aria-live="polite" aria-busy="true"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p><ProgressIndicator label="Carga de salas" /></div>
         <div className="grid min-w-0 grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">{['#2857c5', '#0f766e', '#7c3aed', '#7c3aed'].map((accent, index) => <RoomCardSkeleton key={`${accent}-${index}`} accent={accent} />)}</div>
       </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onEdit={() => { setOpenMenu(null); setManagementDialog({ kind: 'edit', room }); }} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
     </section>

@@ -5,9 +5,10 @@ type Props = {
   muted?: boolean;
   label: string;
   className?: string;
+  mirrorPreview?: boolean;
 };
 
-export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = false, label, className }: Props) {
+export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = false, label, className, mirrorPreview = false }: Props) {
   const ref = useRef<HTMLMediaElement | null>(null);
 
   const [blocked, setBlocked] = useState(false);
@@ -41,5 +42,6 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
   if (track.kind === 'audio') {
     return <audio ref={element => { ref.current = element; }} autoPlay controls={blocked} aria-label={label} />;
   }
-  return <video controls={blocked} ref={element => { ref.current = element; }} autoPlay playsInline muted={muted} aria-label={label} className={className} />;
+  const videoClassName = [className, mirrorPreview && 'room-camera-mirror-preview'].filter(Boolean).join(' ') || undefined;
+  return <video controls={blocked} ref={element => { ref.current = element; }} autoPlay playsInline muted={muted} aria-label={label} className={videoClassName} />;
 });

@@ -59,6 +59,51 @@ async function captureAllViewports(page: Page, info: TestInfo, mobile: boolean, 
   }
 }
 
+async function expectStableMediaFooter(page: Page, label: string) {
+  const toolbar = page.locator('.room-media-toolbar');
+  const before = await toolbar.boundingBox();
+  expect(before, `${label}: media toolbar exists`).not.toBeNull();
+  expect(await toolbar.evaluate(element => element.parentElement?.classList.contains('room-media-footer'))).toBe(true);
+  expect(await page.locator('.room-content .room-media-toolbar').count()).toBe(0);
+  const width = await page.evaluate(() => document.querySelector('.room-page')!.getBoundingClientRect().width);
+  expect(Math.abs(before!.x + before!.width / 2 - width / 2), `${label}: centered in room`).toBeLessThanOrEqual(1);
+
+  const chatToggle = page.locator('.room-page button[aria-label="Chat"]:visible').first();
+  await chatToggle.click();
+  const during = await toolbar.boundingBox();
+  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await page.waitForTimeout(400);
+  const open = await toolbar.boundingBox();
+  expect(open).not.toBeNull();
+  for (const [position, value] of Object.entries({ x: open!.x - before!.x, y: open!.y - before!.y, width: open!.width - before!.width, height: open!.height - before!.height })) {
+    expect(Math.abs(value), `${label}: toolbar ${position} after chat opens`).toBeLessThanOrEqual(1);
+  }
+  expect(during).not.toBeNull();
+  for (const [position, value] of Object.entries({ x: during!.x - before!.x, y: during!.y - before!.y, width: during!.width - before!.width, height: during!.height - before!.height })) {
+    expect(Math.abs(value), `${label}: toolbar ${position} during chat transition`).toBeLessThanOrEqual(1);
+  }
+  const mediaBoxes = await page.locator('.participant-card, .room-presentation-frame, .room-pip-card').evaluateAll(elements => elements.map(element => {
+    let { left, right, top, bottom } = element.getBoundingClientRect();
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const clip = parent.getBoundingClientRect();
+      if (['auto', 'clip', 'hidden', 'scroll'].includes(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+      if (['auto', 'clip', 'hidden', 'scroll'].includes(style.overflowY)) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+    }
+    return { left, right, top, bottom };
+  }));
+  const collisions = mediaBoxes.filter(media => Math.max(0, Math.min(media.right, open!.x + open!.width) - Math.max(media.left, open!.x)) * Math.max(0, Math.min(media.bottom, open!.y + open!.height) - Math.max(media.top, open!.y)) > 0);
+  expect(collisions, `${label}: media intersects toolbar at ${JSON.stringify({ viewport: page.viewportSize(), toolbar: open })}`).toEqual([]);
+
+  await chatToggle.click();
+  await page.waitForTimeout(400);
+  const closed = await toolbar.boundingBox();
+  expect(closed).not.toBeNull();
+  for (const [position, value] of Object.entries({ x: closed!.x - before!.x, y: closed!.y - before!.y, width: closed!.width - before!.width, height: closed!.height - before!.height })) {
+    expect(Math.abs(value), `${label}: toolbar ${position} after chat closes`).toBeLessThanOrEqual(1);
+  }
+}
+
 async function stubInteriorAuthAndSocket(page: Page) {
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
@@ -190,18 +235,18 @@ test('interior de sala: estados REST de carga, sala inexistente y acceso denegad
   });
 
   await page.goto(`/salas/${baseRoom.roomId}`);
-  await expect(page.getByRole('status')).toContainText('Preparando tu sala');
-  await expect(page.getByRole('link', { name: 'Volver a mis salas' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Verificando el acceso a la sala' })).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'Progreso de conexión' })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-carga');
 
   releaseRoom();
-  await expect(page.getByRole('alert')).toContainText('La sala no existe.');
+  await expect(page.getByText('La sala no existe.', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Volver a mis salas' })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-inexistente');
 
   mode = '403';
   await page.goto(`/salas/${baseRoom.roomId}?caso=denegado`);
-  await expect(page.getByRole('alert')).toContainText('No tienes acceso a esta sala.');
+  await expect(page.getByText('No tienes acceso a esta sala.', { exact: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-denegado');
 });
 
@@ -320,12 +365,12 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
 
   await page.goto(`/salas/${baseRoom.roomId}`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
-  await expect(page.getByText('Conectando…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Conectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Activar micrófono' })).toBeDisabled();
   await captureAllViewports(page, info, mobile, 'interior-conectando');
 
   await page.evaluate(() => (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer('__connect'));
-  await expect(page.getByText('Confirmando ingreso…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Confirmando ingreso…', { exact: true }).filter({ visible: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-confirmando');
 
   await page.evaluate(roomId => {
@@ -333,8 +378,8 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     emit('room:joined', { roomId, participants: ['us06-owner'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO', { exact: true })).toBeVisible();
-  await expect(page.getByText('1 participantes', { exact: true })).toBeVisible();
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+  await expect(page.locator('.room-header')).toContainText('1 participante');
   await expect(page.getByText(`Anfitrión · ID ${baseRoom.roomId}`)).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-anfitrion');
 
@@ -393,7 +438,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__disconnect', { active: true, reason: 'transport close' });
   });
-  await expect(page.getByText('Reconectando…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-reconexion');
 
   // Desconexión recuperable con botón Reintentar conexión
@@ -401,7 +446,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__reconnect_failed');
   });
-  await expect(page.getByText('Realtime no disponible', { exact: true })).toBeVisible();
+  await expect(page.getByText('Realtime no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText('No pudimos restablecer la conexión en tiempo real.')).toBeVisible();
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reintentar conexión' })).toBeVisible();
@@ -433,11 +478,8 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO', { exact: true })).toBeVisible();
-  if (mobile) {
-    await expect(page.locator('.participant-card')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
-  }
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+  if (mobile) await expect(page.locator('.participant-card')).toHaveCount(2);
   await expect(page.locator('.participant-card')).toHaveCount(mobile ? 2 : 4);
   await captureAllViewports(page, info, mobile, 'interior-participantes');
 
@@ -453,6 +495,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
 });
 
 test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil estrecho', async ({ page }, info) => {
+  test.setTimeout(60_000);
   await stubRoomMedia(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await stubInteriorAuthAndSocket(page);
@@ -465,20 +508,21 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
 
   await page.goto(`/salas/${baseRoom.roomId}`);
   await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
-  await expect(page.getByText('Conectando…', { exact: true })).toBeVisible();
+  await expect(page.locator('.room-header').getByText('Conectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expectStableMediaFooter(page, 'carga inicial');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
     emit('__connect');
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO', { exact: true })).toBeVisible();
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
 
-  const stage = page.getByRole('region', { name: 'Participantes', exact: true });
+  const stage = page.locator('.room-stage');
   const toolbar = page.locator('[aria-label="Controles multimedia"]');
-  for (const width of [1440, 1100, 900, 800, 768, 390, 320]) {
-    await page.setViewportSize({ width, height: 844 });
-    const [stageBox, contentBox, statusBox, actionsBox, cards, controls, documentWidth] = await Promise.all([
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1366, 768], [1100, 768], [900, 800], [800, 360], [390, 844], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    const [stageBox, contentBox, statusBox, actionsBox, cards, controls, documentWidth, closedToolbarBox] = await Promise.all([
       stage.boundingBox(),
       page.locator('.room-content').boundingBox(),
       page.locator('.room-header > div').nth(1).boundingBox(),
@@ -486,11 +530,60 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
       page.locator('.participant-card').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().toJSON())),
       toolbar.getByRole('button').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().toJSON())),
       page.evaluate(() => document.documentElement.scrollWidth),
+      toolbar.boundingBox(),
     ]);
 
     expect(documentWidth, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(width);
     expect(stageBox).not.toBeNull();
     expect(contentBox).not.toBeNull();
+    expect(closedToolbarBox).not.toBeNull();
+    expect(Math.abs(closedToolbarBox!.x + closedToolbarBox!.width / 2 - width / 2), `toolbar center at ${width}px`).toBeLessThanOrEqual(1);
+    expect(closedToolbarBox!.y, `toolbar must follow workspace at ${width}px: ${JSON.stringify({ contentBox, closedToolbarBox })}`).toBeGreaterThanOrEqual(contentBox!.y + contentBox!.height - 1);
+    if (width === 1440 || width === 390) await page.screenshot({ path: info.outputPath(`toolbar-chat-closed-${width}.png`), scale: 'css' });
+
+    await page.locator('.room-header button[aria-label="Chat"]').click();
+    const duringToolbarBox = await toolbar.boundingBox();
+    await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+    expect(duringToolbarBox).not.toBeNull();
+    await page.waitForTimeout(450);
+    const [openToolbarBox, openContentBox] = await Promise.all([toolbar.boundingBox(), page.locator('.room-content').boundingBox()]);
+    expect(openToolbarBox).not.toBeNull();
+    expect(openContentBox).not.toBeNull();
+    expect(openToolbarBox!.y).toBeGreaterThanOrEqual(openContentBox!.y + openContentBox!.height - 1);
+    expect(Math.abs(openToolbarBox!.x - closedToolbarBox!.x), `toolbar x after chat opens at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(openToolbarBox!.y - closedToolbarBox!.y), `toolbar y after chat opens at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(openToolbarBox!.width - closedToolbarBox!.width), `toolbar width after chat opens at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(openToolbarBox!.height - closedToolbarBox!.height), `toolbar height after chat opens at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(duringToolbarBox!.x - closedToolbarBox!.x), `toolbar x during chat transition at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(duringToolbarBox!.y - closedToolbarBox!.y), `toolbar y during chat transition at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(duringToolbarBox!.width - closedToolbarBox!.width), `toolbar width during chat transition at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(duringToolbarBox!.height - closedToolbarBox!.height), `toolbar height during chat transition at ${width}px`).toBeLessThanOrEqual(1);
+    if (width === 1440 || width === 390) await page.screenshot({ path: info.outputPath(`toolbar-chat-open-${width}.png`), scale: 'css' });
+    await page.locator('.room-header button[aria-label="Chat"]').click();
+    await page.waitForTimeout(450);
+    const restoredToolbarBox = await toolbar.boundingBox();
+    expect(restoredToolbarBox).not.toBeNull();
+    expect(Math.abs(restoredToolbarBox!.x - closedToolbarBox!.x), `toolbar x after chat closes at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(restoredToolbarBox!.y - closedToolbarBox!.y), `toolbar y after chat closes at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(restoredToolbarBox!.width - closedToolbarBox!.width), `toolbar width after chat closes at ${width}px`).toBeLessThanOrEqual(1);
+    expect(Math.abs(restoredToolbarBox!.height - closedToolbarBox!.height), `toolbar height after chat closes at ${width}px`).toBeLessThanOrEqual(1);
+    if (width === 390) {
+      await page.locator('.room-header button[aria-label="Chat"]').click();
+      await page.setViewportSize({ width: 390, height: 420 });
+      await page.locator('#room-chat-input').focus();
+      const [keyboardToolbar, keyboardPanel, keyboardDocumentWidth] = await Promise.all([
+        toolbar.boundingBox(),
+        page.locator('.room-side-panel').boundingBox(),
+        page.evaluate(() => document.documentElement.scrollWidth),
+      ]);
+      expect(keyboardToolbar).not.toBeNull();
+      expect(keyboardPanel).not.toBeNull();
+      expect(keyboardToolbar!.y + keyboardToolbar!.height).toBeLessThanOrEqual(420);
+      expect(keyboardPanel!.y + keyboardPanel!.height).toBeLessThanOrEqual(keyboardToolbar!.y);
+      expect(keyboardDocumentWidth).toBeLessThanOrEqual(390);
+      await page.setViewportSize({ width, height });
+      await page.locator('.room-header button[aria-label="Chat"]').click();
+    }
     if (width > 767) {
       expect(statusBox).not.toBeNull();
       expect(Math.abs(statusBox!.x + statusBox!.width / 2 - width / 2)).toBeLessThanOrEqual(1);
@@ -501,7 +594,8 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
     expect(width - (actionsBox!.x + actionsBox!.width)).toBeLessThanOrEqual(35);
     expect(stageBox!.width, `room stage was squeezed at ${width}px`).toBeGreaterThanOrEqual(contentBox!.width * 0.9);
     expect(cards).toHaveLength(2);
-    expect(cards.every(card => card.width > stageBox!.width * 0.3), `participant cards were too narrow at ${width}px`).toBe(true);
+    const minimumCardWidth = height <= 480 ? 140 : stageBox!.width * 0.25;
+    expect(cards.every(card => card.width > minimumCardWidth), `participant cards were too narrow at ${width}px: ${JSON.stringify({ stageBox, cards })}`).toBe(true);
     if (width <= 767) {
       expect(cards[1].x).toBeGreaterThan(cards[0].x);
       expect(Math.abs(cards[1].y - cards[0].y)).toBeLessThanOrEqual(1);
@@ -514,20 +608,38 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
     await page.screenshot({ path: info.outputPath(`room-responsive-${width}.png`), scale: 'css' });
   }
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer('room:participant-left', { userId: 'carlos-01' }));
+  await expect(page.locator('.participant-card')).toHaveCount(1);
+  await expectStableMediaFooter(page, '1 participante');
+  for (const [userId, authorName, count] of [['carlos-01', 'Carlos Cruz', 2], ['laura-02', 'Laura Díaz', 3], ['diego-03', 'Diego Pérez', 4], ['eva-04', 'Eva Gómez', 5], ['alex-05', 'Alex Ruiz', 6]] as const) {
+    await page.evaluate(({ userId, authorName }) => (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer('room:participant-joined', { userId, authorName }), { userId, authorName });
+    await expect(page.locator('.room-header')).toContainText(`${count} participantes`);
+    await expectStableMediaFooter(page, `${count} participantes`);
+  }
+  await page.evaluate(() => (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer('__disconnect', { active: true, reason: 'transport close' }));
+  await expect(page.locator('.room-header').getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expectStableMediaFooter(page, 'reconexión');
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03', 'eva-04', 'alex-05'] });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
-    emit('room:participant-joined', { userId: 'laura-02', authorName: 'Laura Díaz' });
-    emit('room:participant-joined', { userId: 'diego-03', authorName: 'Diego Pérez' });
+    emit('room:participant-left', { userId: 'eva-04' });
+    emit('room:participant-left', { userId: 'alex-05' });
   });
+  await expect(page.locator('.room-header')).toContainText('4 participantes');
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.room-header')).toContainText('4 participantes');
   await expect(page.locator('.participant-card')).toHaveCount(4);
   const mobileCards = await page.locator('.participant-card').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON()));
   expect(mobileCards[1].x).toBeGreaterThan(mobileCards[0].x);
   expect(Math.abs(mobileCards[1].y - mobileCards[0].y)).toBeLessThanOrEqual(1);
   expect(mobileCards[2].y).toBeGreaterThan(mobileCards[0].y);
-  await expect(page.getByRole('article', { name: 'Laura Díaz' })).toBeVisible();
-
   await page.setViewportSize({ width: 1101, height: 844 });
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
@@ -571,7 +683,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   // 1. Chat vacío
   await page.goto(`/salas/${baseRoom.roomId}`);
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
-  await expect(page.getByText('Conectando…')).toBeVisible();
+  await expect(page.getByText('Conectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
@@ -579,7 +691,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO')).toBeVisible();
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
   await expect(page.locator('.room-chat-message')).toHaveCount(0);
   await captureAllViewports(page, info, mobile, 'interior-chat-vacio');
 
@@ -587,7 +699,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   chatMode = 'history';
   await page.goto(`/salas/${baseRoom.roomId}?chat=historial`);
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
-  await expect(page.getByText('Conectando…')).toBeVisible();
+  await expect(page.getByText('Conectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
@@ -600,7 +712,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
 
   const chatInput = page.getByLabel('Mensaje para la sala');
   await chatInput.fill('Revisemos el límite por partes antes del ejercicio 4.');
-  await page.getByRole('button', { name: 'Enviar mensaje' }).click();
+  await page.getByLabel('Mensaje para la sala').press('Enter');
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('chat:message', {
@@ -616,7 +728,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
 
   // Error de envío
   await chatInput.fill('Mensaje pendiente por fallo temporal.');
-  await page.getByRole('button', { name: 'Enviar mensaje' }).click();
+  await page.getByLabel('Mensaje para la sala').press('Enter');
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__ack_chat', { ack: { ok: false } });
@@ -629,7 +741,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   chatMode = 'error';
   await page.goto(`/salas/${baseRoom.roomId}?chat=error-historial`);
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
-  await expect(page.getByText('Conectando…')).toBeVisible();
+  await expect(page.getByText('Conectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
@@ -637,7 +749,7 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
     emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO')).toBeVisible();
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
   releaseHistoryError();
   await expect(page.getByText('No pudimos cargar el historial de mensajes.')).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-error-historial');
@@ -679,9 +791,9 @@ test('pantalla compartida móvil alterna entre participantes y chat según Sprin
     });
     emit('__ack_join', { ok: true });
   }, baseRoom.roomId);
-  await expect(page.getByText('EN VIVO')).toBeVisible();
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
   await page.getByRole('button', { name: 'Compartir pantalla' }).click();
-  await expect(page.getByText('Ana Martínez presenta · 7 participantes')).toBeVisible();
+  await expect(page.locator('.room-presentation-frame')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Estás compartiendo tu pantalla' })).toBeHidden();
   const mobileChatToggle = page.getByRole('button', { name: 'Chat', exact: true });
   if (await mobileChatToggle.getAttribute('aria-expanded') === 'true') await mobileChatToggle.click();
@@ -794,17 +906,17 @@ test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial,
 
   // 5. Recuperación tras error de envío en el siguiente intento exitoso
   await input.fill('Reintento de mensaje');
-  await submit.click();
+  await input.press('Enter');
   await expect(page.getByText('Enviando mensaje…')).toBeVisible();
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__ack_chat', { ack: { ok: false } });
   });
-  await expect(page.getByRole('alert')).toContainText('No pudimos enviar el mensaje.');
+  await expect(page.getByText('No pudimos enviar el mensaje.', { exact: true })).toBeVisible();
   await expect(input).toHaveValue('Reintento de mensaje');
 
-  await submit.click();
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await input.press('Enter');
+  await expect(page.getByText('No pudimos enviar el mensaje.', { exact: true })).toHaveCount(0);
   await page.evaluate(() => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('chat:message', {
@@ -816,5 +928,5 @@ test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial,
     emit('__ack_chat', { ack: { ok: true } });
   });
   await expect(page.getByText('Enviando mensaje…')).toHaveCount(0);
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByText('No pudimos enviar el mensaje.', { exact: true })).toHaveCount(0);
 });

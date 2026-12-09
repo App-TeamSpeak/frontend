@@ -3,6 +3,7 @@ import { Link, useBlocker } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { firebaseAuth } from '../firebase';
 import { api, ApiError, type Room } from '../services/api';
+import { ProgressIndicator } from '../components/ProgressIndicator';
 import { roomError } from '../utils/roomError';
 import {
   RoomOperationContext, useRoomOperation, withRoomDeadline,
@@ -227,13 +228,14 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
       {saving ? <div role="status" className="my-3 text-[13px] text-muted max-md:my-4 max-md:min-h-[76px] max-md:rounded-xl max-md:border max-md:border-[#355d95] max-md:bg-surface-soft max-md:px-4 max-md:py-[11px] max-md:text-text [&_strong]:font-normal max-md:[&_strong]:block max-md:[&_strong]:font-['Inter_Variable',sans-serif] max-md:[&_strong]:text-[15px] max-md:[&_strong]:leading-5 max-md:[&_strong]:font-semibold [&_p]:hidden max-md:[&_p]:mt-1.5 max-md:[&_p]:block max-md:[&_p]:text-[13px] max-md:[&_p]:leading-[18px] max-md:[&_p]:text-muted">
         <strong>Creando sala…</strong>
         <p>Preparando tu espacio.</p>
+        <ProgressIndicator label="Creación de sala" />
       </div> :
         !notice && !fieldError && <p className="my-3 text-[13px] text-muted">El identificador se asigna al crear la sala.</p>}
       {notice && <div className="my-4 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-[11px] text-error [overflow-wrap:anywhere] max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="alert">
         <strong>{uncertain ? 'Resultado sin confirmar' : 'Error al crear'}</strong>
         <p>{notice}</p>
       </div>}
-      {reviewing && <p role="status">Actualizando tus salas…</p>}
+      {reviewing && <div role="status"><p>Actualizando tus salas…</p><ProgressIndicator label="Actualización de salas" size="compact" /></div>}
       {uncertain && reviewed && <section className="my-4 max-h-[180px] overflow-auto rounded-xl border border-border bg-surface-soft px-4 py-[11px] [overflow-wrap:anywhere]" aria-label="Salas actualizadas">
         <p>Comprueba las salas y sus identificadores antes de decidir si vuelves a enviar.</p>
         {reviewed.length ? <ul>{reviewed.map(room => <li key={room.id}>{room.name} · ID {room.id}</li>)}</ul> : <p>La lista está vacía.</p>}

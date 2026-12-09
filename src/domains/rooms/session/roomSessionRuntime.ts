@@ -34,6 +34,7 @@ type RoomSessionRuntimeContext = {
     setNotice: Dispatch<SetStateAction<string>>;
     setCanRetry: Dispatch<SetStateAction<boolean>>;
     setRealtime: Dispatch<SetStateAction<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>>;
+    setParticipantsSynced: Dispatch<SetStateAction<boolean>>;
     setMediaOwner: Dispatch<SetStateAction<boolean>>;
     setMediaProviderReady: Dispatch<SetStateAction<boolean>>;
     setReception: Dispatch<SetStateAction<Record<string, Record<string, string>>>>;
@@ -65,7 +66,7 @@ type RoomSessionRuntimeContext = {
 
 export function startRoomSession(context: RoomSessionRuntimeContext): () => void {
   const { roomId, currentUserId, retry, mediaProvider, mediaProviderValid, chat, roster } = context;
-  const { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setMediaOwner, setMediaProviderReady,
+  const { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setParticipantsSynced, setMediaOwner, setMediaProviderReady,
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
   const { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
@@ -136,6 +137,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       clearTimeout(joinTimer);
       lifecycle.invalidateAttempt();
       roster.clear();
+      setParticipantsSynced(false);
       joining = false;
       joined = false;
       acknowledged = false;
@@ -274,6 +276,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setNotice('');
           roster.clear();
           roster.reconcile(confirmedParticipants ?? [], confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates, false);
+          setParticipantsSynced(true);
           hasPresenceSnapshot = true;
           const local: MediaTracks = {};
           const legacyProvider = loadedMediaProvider?.kind === 'legacy' ? loadedMediaProvider : null;

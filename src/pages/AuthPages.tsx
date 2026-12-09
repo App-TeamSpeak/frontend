@@ -2,6 +2,7 @@ import { useAccountDeletionCompleted } from '../components/AccountDeletionDialog
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { PageTitle } from '../components/PageTitle';
+import { ProgressIndicator } from '../components/ProgressIndicator';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { AuthError, continueWithGoogle, loginUser, registerUser } from '../services/auth';
 type AuthStatus = 'idle' | 'loading' | 'error' | 'success';
@@ -161,6 +162,7 @@ export function AuthPage({ register = false }: { register?: boolean }) {
         <button className={authSubmitClass} type="submit" disabled={pending}>
           {pending ? (register ? 'Creando…' : 'Ingresando…') : register ? 'Crear cuenta' : 'Ingresar'}
         </button>
+        {pending && <ProgressIndicator label={register ? 'Creación de cuenta' : 'Inicio de sesión'} />}
       </form>
       {!pending && <div className="mt-[14px] grid gap-[14px] [&>*]:m-0">
         <button className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 [&>span]:text-[17px] [&>span]:text-[#4285f4]" type="button" onClick={() => void google()}><span aria-hidden="true">G</span>Continuar con Google</button>
@@ -168,7 +170,7 @@ export function AuthPage({ register = false }: { register?: boolean }) {
         {!register && <p className="text-center text-xs text-muted">Al continuar aceptas las condiciones de uso y privacidad.</p>}
       </div>}
     </div>
-    {googlePending && <button className={authSubmitClass} type="button" disabled>Conectando…</button>}
+    {googlePending && <><button className={authSubmitClass} type="button" disabled>Conectando…</button><ProgressIndicator label="Inicio con Google" /></>}
     {googleError && <div className="mt-[14px] grid gap-[14px] [&>*]:m-0">
       <p className="mt-[14px] rounded-lg border border-[#fca5a5] bg-[#33151b] px-3 py-[10px] text-[13px] leading-[19px] text-[#fca5a5] [overflow-wrap:anywhere]" role="alert">{serverError}</p>
       <button className={authSubmitClass} type="button" onClick={() => void google()}>Reintentar</button>

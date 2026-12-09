@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useOptionalAuth } from '../auth/AuthContext';
+import { ProgressIndicator } from './ProgressIndicator';
 export function Header() {
   const { pathname } = useLocation();
   const isDashboardPage = pathname === '/dashboard';
@@ -94,6 +95,7 @@ export function Header() {
         </>}
         {logoutState === 'loading' && <>
           <p className="mt-3.5 text-base leading-6 text-muted" role="status">Espera un momento.</p>
+          <ProgressIndicator label="Cierre de sesión" />
           <div className="mt-3.5 grid gap-3.5">
             <button className={logoutPrimaryClass} type="button" disabled>Cerrando sesión…</button>
           </div>

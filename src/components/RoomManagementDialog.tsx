@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Room } from '../services/api';
 import { roomError } from '../utils/roomError';
+import { ProgressIndicator } from './ProgressIndicator';
 
 export type RoomManagementDialogState = {
   kind: 'edit' | 'delete';
@@ -62,6 +63,7 @@ export function RoomManagementDialog({ dialog, onClose, onSave, onDelete, errorF
   const notice = busy ? <div className={`${statusBase} border-[#355d95] bg-surface-soft text-text`} role="status">
     <strong>{loadingLabel[0]}</strong>
     <p>{loadingLabel[1]}</p>
+    <ProgressIndicator label={dialog.kind === 'edit' ? 'Guardado de sala' : 'Eliminación de sala'} />
   </div> : feedback && <div className={`${statusBase} border-[#995360] bg-[#3a202b] text-error [&_strong]:text-error`} role="alert">
     <strong>{errorHeading}</strong>
     <p>{feedback}</p>

@@ -25,6 +25,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const [retry, setRetry] = useState(0);
   const [canRetry, setCanRetry] = useState(false);
   const [realtime, setRealtime] = useState<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>('connecting');
+  const [participantsSynced, setParticipantsSynced] = useState(false);
   const [mediaOwner, setMediaOwner] = useState(true);
   const [mediaProviderReady, setMediaProviderReady] = useState(false);
   const [reception, setReception] = useState<Record<string, Record<string, string>>>({});
@@ -74,7 +75,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
   useEffect(() => startRoomSession({
     roomId, currentUserId, retry, mediaProvider, mediaProviderValid, chat, roster,
-    state: { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setMediaOwner, setMediaProviderReady,
+    state: { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setParticipantsSynced, setMediaOwner, setMediaProviderReady,
       setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
     resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
@@ -119,7 +120,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
     account: user,
     room: { room, status, notice, currentUserId },
     connection: { realtime, realtimeLabel, connected: realtime === 'joined', canRetry, retryJoin: () => setRetry(value => value + 1) },
-    presence: { roster, participants },
+    presence: { roster, participants, synced: participantsSynced },
     media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
     chat,
     ui: { showChat, setShowChat, managementDialog, setManagementDialog },

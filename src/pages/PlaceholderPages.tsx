@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageTitle } from '../components/PageTitle';
+import { ProgressIndicator } from '../components/ProgressIndicator';
 import { useAuth } from '../auth/AuthContext';
 import { AuthError, completeProfile, refreshCurrentUser, resendVerification, resetPassword } from '../services/auth';
 import { ApiError } from '../services/api';
@@ -50,6 +51,7 @@ export function EmailVerificationPage() {
       <button className={authSubmitClass} type="button" onClick={() => void check()} disabled={loading}>
         {loading ? 'Comprobando…' : 'Ya verifiqué mi correo'}
       </button>
+      {loading && <ProgressIndicator label="Verificación de cuenta" />}
       <button className="auth-submit mt-[14px] inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:bg-border disabled:text-muted disabled:opacity-100!" type="button" onClick={() => void resend()}>Reenviar correo</button>
     </div>
   </AuthFrame>;
@@ -103,6 +105,7 @@ export function CompleteUsernamePage() {
       <button className={authSubmitClass} type="submit" disabled={status === 'loading'}>
         {status === 'loading' ? 'Guardando…' : 'Guardar nombre'}
       </button>
+      {status === 'loading' && <ProgressIndicator label="Guardado de nombre de usuario" />}
     </form>
   </AuthFrame>;
 }
@@ -133,6 +136,7 @@ export function RecoveryPage() {
       </div>
       <AuthFeedback notice={notice} />
       <button className={authSubmitClass} type="submit" disabled={loading}>{loading ? 'Enviando…' : 'Enviar enlace'}</button>
+      {loading && <ProgressIndicator label="Envío del enlace de recuperación" />}
     </form>
     <Link className="mt-[10px] block py-2 text-center text-sm font-semibold text-link transition-[background-color,border-color,color] duration-[120ms] ease-out motion-reduce:transition-none" to="/login">Volver al ingreso</Link>
   </AuthFrame>;

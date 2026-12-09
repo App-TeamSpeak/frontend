@@ -66,9 +66,10 @@ function useMobileRoom() {
 type Props = {
   participants: Participant[];
   panelOpen: boolean;
+  mirrorSelfCamera?: boolean;
 };
 
-export function RoomParticipantGrid({ participants, panelOpen }: Props) {
+export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera = false }: Props) {
   const mobile = useMobileRoom();
   const stageRef = useRef<HTMLDivElement>(null);
   const previousLayout = useRef(new Map<string, DOMRect>());
@@ -164,7 +165,7 @@ export function RoomParticipantGrid({ participants, panelOpen }: Props) {
                 data-camera-active={Boolean(participant.cameraTrack) || undefined}
               >
                 {participant.cameraTrack && !participant.reconnecting ? (
-                  <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="room-camera-feed absolute inset-0 size-full object-cover" />
+                  <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="room-camera-feed absolute inset-0 size-full object-cover" mirrorPreview={participant.active && mirrorSelfCamera} />
                 ) : (
                   <ParticipantAvatar participant={participant} index={current * size + index} />
                 )}
