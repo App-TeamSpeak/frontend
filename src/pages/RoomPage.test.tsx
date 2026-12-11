@@ -239,6 +239,40 @@ describe('RoomPage', () => {
     expect(screen.getByText(/sin recepción/)).toBeInTheDocument();
   });
 
+  it('reconstruye una sola vez la sesión local tras agotar la recuperación del proveedor', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: {
+          u1: { microphone: false, camera: false, sharing: false },
+          u2: { microphone: false, camera: true, sharing: false },
+        } });
+    });
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
+
+    vi.useFakeTimers();
+    try {
+      act(() => mocks.meteredPeers[0]!.emit('error', {
+        err: Object.assign(new Error('provider reconnect exhausted'), { name: 'ReconcileTimeoutError' }),
+      }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(mocks.meteredPeers).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('serializa el estado de cámara y micrófono cuando la autorización está ocupada', async () => {
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });

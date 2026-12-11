@@ -46,6 +46,21 @@ describe('RoomMediaPlayer', () => {
     expect(play).toHaveBeenCalledOnce();
   });
 
+  it('no marca como bloqueo de autoplay los errores de reproducción de otro tipo', async () => {
+    class FakeMediaStream { constructor(readonly tracks: MediaStreamTrack[]) {} }
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' }) as unknown as MediaStreamTrack;
+    const playbackStates: unknown[] = [];
+    track.addEventListener('teamspeak-playback-state', event => playbackStates.push((event as CustomEvent).detail));
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('decoder unavailable'));
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    render(<RoomMediaPlayer track={track} label="Cámara remota" />);
+    const player = screen.getByLabelText('Cámara remota') as HTMLVideoElement;
+
+    await waitFor(() => expect(playbackStates).toContain('waiting'));
+    expect(player.controls).toBe(false);
+  });
+
   it('updates its accessible label and stream when track props change', async () => {
     const streams: Array<{ tracks: MediaStreamTrack[] }> = [];
     class RecordingMediaStream {
