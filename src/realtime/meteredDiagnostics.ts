@@ -30,6 +30,10 @@ export function reportMediaPlayback(track: MediaStreamTrack, state: 'playing' | 
   for (const diagnostics of activeDiagnostics) diagnostics.playback(track, state);
 }
 
+export function reportMediaPlayerMounted(track: MediaStreamTrack, mounted: boolean) {
+  track.dispatchEvent(new CustomEvent('teamspeak-playback-state', { detail: mounted ? 'attached' : 'detached' }));
+}
+
 async function correlatePair(report: RTCStatsReport) {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return undefined;

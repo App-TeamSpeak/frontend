@@ -190,9 +190,10 @@ describe('MeteredRoomMedia session stability', () => {
     const onRemote = vi.fn();
     const onPeerState = vi.fn();
     const onReception = vi.fn();
+    const onPlayback = vi.fn();
     const session = new MeteredRoomMedia({
       token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
-      onLocal: vi.fn(), onRemote, onPeerState, onReception, onRoomState: vi.fn(), onError: vi.fn(),
+      onLocal: vi.fn(), onRemote, onPeerState, onReception, onPlayback, onRoomState: vi.fn(), onError: vi.fn(),
     });
     await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
     const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
@@ -214,8 +215,12 @@ describe('MeteredRoomMedia session stability', () => {
     remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'camera' } });
     expect(onRemote).toHaveBeenLastCalledWith('guest', { camera: camera.track });
     expect(onReception).toHaveBeenLastCalledWith('guest', 'camera', 'receiving');
+    camera.track.dispatchEvent(new CustomEvent('teamspeak-playback-state', { detail: 'attached' }));
+    expect(onPlayback).toHaveBeenLastCalledWith('guest', 'camera', 'attached');
     camera.track.dispatchEvent(new CustomEvent('teamspeak-playback-state', { detail: 'autoplay-blocked' }));
-    expect(onReception).toHaveBeenLastCalledWith('guest', 'camera', 'autoplay-blocked');
+    expect(onPlayback).toHaveBeenLastCalledWith('guest', 'camera', 'autoplay-blocked');
+    camera.track.dispatchEvent(new CustomEvent('teamspeak-playback-state', { detail: 'playing' }));
+    expect(onPlayback).toHaveBeenLastCalledWith('guest', 'camera', 'playing');
     remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'unknown' } });
     expect(onRemote).toHaveBeenCalledTimes(1);
     remote.emit('state-change', { to: 'connected' });
@@ -282,6 +287,47 @@ describe('MeteredRoomMedia session stability', () => {
     expect(camera.track.applyConstraints).toHaveBeenCalledWith({
       width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 },
     });
+    await session.close();
+  });
+
+  it('degrades the local camera after repeated outbound packet loss and reports remote reception', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const camera = stream();
+    const getUserMedia = vi.fn().mockResolvedValue(camera.stream);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    const onReception = vi.fn();
+    const session = new MeteredRoomMedia({
+      token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
+      onLocal: vi.fn(), onRemote: vi.fn(), onPeerState: vi.fn(), onReception, onRoomState: vi.fn(), onError: vi.fn(),
+    });
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+    const peer = sdkState.instances[0] as unknown as {
+      emit(event: string, payload: unknown): void;
+      remotePeers: Array<{ id: string; pc: { getStats(): Promise<Map<string, unknown>> } }>;
+    };
+    let packetsReceived = 100;
+    let packetsLost = 0;
+    const stats = () => new Map([['video', {
+      id: 'video', type: 'inbound-rtp', kind: 'video', packetsReceived, packetsLost, framesDecoded: packetsReceived,
+    }]]);
+    const remote = remotePeer('guest') as ReturnType<typeof remotePeer> & { pc: { getStats(): Promise<Map<string, unknown>> } };
+    const getStats = vi.fn(async () => stats());
+    remote.pc = { getStats };
+    peer.remotePeers.push(remote as unknown as typeof peer.remotePeers[number]);
+    peer.emit('peer-joined', { peer: remote });
+    remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'camera' } });
+    await session.enable('camera');
+    const sample = (session as unknown as { sampleOutboundQuality(): Promise<void> }).sampleOutboundQuality.bind(session);
+
+    await sample();
+    for (let index = 0; index < 3; index += 1) {
+      packetsReceived += 5;
+      packetsLost += 20;
+      await sample();
+    }
+    expect(getStats).toHaveBeenCalled();
+    expect((session as unknown as { qualityProfile: string }).qualityProfile).toBe('degraded');
+    expect(onReception).toHaveBeenCalledWith('guest', 'camera', 'receiving');
     await session.close();
   });
 

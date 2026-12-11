@@ -6,7 +6,7 @@ import { api } from '../../../services/api';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
 import type { RoomMedia, PeerDiagnostic, SignalEvent } from '../../../realtime/roomMedia';
-import { reconcileRemoteMediaTracks, type MediaTracks } from '../../../realtime/mediaTypes';
+import { reconcileRemoteMediaTracks, type MediaKind, type MediaTracks } from '../../../realtime/mediaTypes';
 import type { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
 import { MeteredDiagnostics } from '../../../realtime/meteredDiagnostics';
 import type { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
@@ -426,20 +426,36 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         let meteredManagerClosing: Promise<void> | null = null;
         let meteredRemoteTracks: Record<string, MediaTracks> = {};
         const meteredReception = new Map<string, string>();
+        const meteredPlayback = new Map<string, 'attached' | 'detached' | 'playing' | 'waiting' | 'autoplay-blocked'>();
         const verifyMeteredRecovery = (): boolean | undefined => {
           if (!valid() || !joined || !meteredMediaRef.current || !latestMediaSessions) return undefined;
+          const playbackUnconfirmed = (uid: string, kind: MediaKind) => {
+            const playback = meteredPlayback.get(`${uid}:${kind}`);
+            // Audio players stay mounted for every participant; video players are paged.
+            if (kind === 'microphone') return playback !== 'playing';
+            return playback === 'attached' || playback === 'waiting' || playback === 'autoplay-blocked';
+          };
+          const receptionUnconfirmed = (uid: string, kind: MediaKind) => {
+            const reception = meteredReception.get(`${uid}:${kind}`);
+            return !['receiving', 'quiet', 'playing'].includes(reception ?? '');
+          };
+          const mediaIncomplete = (uid: string, kind: MediaKind, enabled: boolean, track?: MediaStreamTrack) => {
+            if (!enabled) return false;
+            const reception = meteredReception.get(`${uid}:${kind}`) ?? '';
+            return track?.readyState !== 'live'
+              || ['failed', 'autoplay-blocked'].includes(reception)
+              || receptionUnconfirmed(uid, kind)
+              || playbackUnconfirmed(uid, kind);
+          };
           const incomplete = Object.keys(latestMediaSessions).some(uid => {
             if (uid === authenticatedId) return false;
             const expected = latestMediaStates[uid];
             if (!expected || (!expected.microphone && !expected.camera && !expected.sharing)) return false;
             if (connectionStatesRef.current[uid] !== 'connected') return true;
             const tracks = meteredRemoteTracks[uid];
-            return (expected.microphone && (tracks?.microphone?.readyState !== 'live'
-              || ['failed', 'autoplay-blocked'].includes(meteredReception.get(`${uid}:microphone`) ?? '')))
-              || (expected.camera && (tracks?.camera?.readyState !== 'live'
-                || ['failed', 'autoplay-blocked'].includes(meteredReception.get(`${uid}:camera`) ?? '')))
-              || (expected.sharing && (tracks?.screen?.readyState !== 'live'
-                || ['failed', 'autoplay-blocked'].includes(meteredReception.get(`${uid}:screen`) ?? '')));
+            return mediaIncomplete(uid, 'microphone', expected.microphone, tracks?.microphone)
+              || mediaIncomplete(uid, 'camera', expected.camera, tracks?.camera)
+              || mediaIncomplete(uid, 'screen', expected.sharing, tracks?.screen);
           });
           if (!incomplete) {
             clearTimeout(meteredRecoveryTimer);
@@ -553,6 +569,10 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               },
               onRemote: (uid, tracks) => {
                 if (!isCurrentManager()) return;
+                const previousTracks = meteredRemoteTracks[uid];
+                for (const kind of ['microphone', 'camera', 'screen'] as const) {
+                  if (previousTracks?.[kind] !== tracks[kind]) meteredPlayback.delete(`${uid}:${kind}`);
+                }
                 meteredRemoteTracks = reconcileRemoteMediaTracks(meteredRemoteTracks, uid, tracks);
                 setRemoteTracks(meteredRemoteTracks);
                 roster.applyRemoteTracks(uid, tracks);
@@ -565,6 +585,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 // room snapshot still expects it, stream removal is a receive failure.
                 const receptionState = state === 'off' && expected ? 'failed' : state;
                 meteredReception.set(`${uid}:${kind}`, receptionState);
+                if (state === 'off') meteredPlayback.delete(`${uid}:${kind}`);
                 setReception(current => current[uid]?.[kind] === receptionState
                   ? current
                   : { ...current, [uid]: { ...current[uid], [kind]: receptionState } });
@@ -587,6 +608,26 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 if (!receptionFailed && ![...meteredReception.values()].includes('failed')) setMeteredRetryAvailable(false);
                 verifyMeteredRecovery();
               },
+              onPlayback: (uid, kind, state) => {
+                if (!isCurrentManager()) return;
+                meteredPlayback.set(`${uid}:${kind}`, state);
+                if (state === 'attached' || state === 'detached') {
+                  if (state === 'attached') scheduleMeteredRecovery(30_000);
+                  verifyMeteredRecovery();
+                  return;
+                }
+                if (state === 'waiting' || state === 'autoplay-blocked') scheduleMeteredRecovery(30_000);
+                const receptionState = state === 'waiting' ? 'degraded' : state;
+                meteredReception.set(`${uid}:${kind}`, receptionState);
+                setReception(current => current[uid]?.[kind] === receptionState
+                  ? current
+                  : { ...current, [uid]: { ...current[uid], [kind]: receptionState } });
+                if (state === 'autoplay-blocked') {
+                  const name = confirmedParticipantNames[uid] || 'un participante';
+                  setMediaNotice({ kind: 'connection', text: `El navegador bloqueó la reproducción de ${kind === 'microphone' ? 'audio' : kind === 'camera' ? 'la cámara' : 'la presentación'} de ${name}. Usa los controles del reproductor para activarla.` });
+                }
+                verifyMeteredRecovery();
+              },
               onPeerFailure: uid => {
                 if (!isCurrentManager()) return;
                 const name = confirmedParticipantNames[uid] || 'un participante';
@@ -600,6 +641,9 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 if (!unchanged && state === 'closed') delete next[uid];
                 else if (!unchanged) next[uid] = state;
                 connectionStatesRef.current = next;
+                if (state !== 'connected') {
+                  for (const key of meteredPlayback.keys()) if (key.startsWith(`${uid}:`)) meteredPlayback.delete(key);
+                }
                 if (!unchanged) setConnectionStates(next);
                 if (state !== 'connected' && meteredRemoteTracks[uid]) {
                   meteredRemoteTracks = reconcileRemoteMediaTracks(meteredRemoteTracks, uid, {});

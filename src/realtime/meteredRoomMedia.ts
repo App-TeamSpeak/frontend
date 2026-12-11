@@ -12,6 +12,7 @@ type Callbacks = {
   onPeerState(uid: string, state: MediaState): void;
   onPeerFailure?(uid: string): void;
   onReception?(uid: string, kind: MediaKind, state: MeteredReceptionState): void;
+  onPlayback?(uid: string, kind: MediaKind, state: 'attached' | 'detached' | 'playing' | 'waiting' | 'autoplay-blocked'): void;
   onRoomState(state: string): void;
   onError(retryable?: boolean, terminal?: boolean): void;
   diagnostics?: MeteredDiagnostics;
@@ -275,8 +276,8 @@ export class MeteredRoomMedia {
       const onPlaybackState = (event: Event) => {
         if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
         const state = (event as CustomEvent<unknown>).detail;
-        if (state === 'playing' || state === 'autoplay-blocked' || state === 'waiting') {
-          this.callbacks.onReception?.(uid, kind, state === 'waiting' ? 'degraded' : state);
+        if (state === 'attached' || state === 'detached' || state === 'playing' || state === 'autoplay-blocked' || state === 'waiting') {
+          this.callbacks.onPlayback?.(uid, kind, state);
         }
       };
       const cleanup = () => {

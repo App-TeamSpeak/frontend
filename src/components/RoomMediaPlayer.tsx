@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { reportMediaPlayback } from '../realtime/meteredDiagnostics';
+import { reportMediaPlayback, reportMediaPlayerMounted } from '../realtime/meteredDiagnostics';
 
 const trackStreams = new WeakMap<MediaStreamTrack, MediaStream>();
 
@@ -32,6 +32,7 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
     if (player.srcObject !== stream) player.srcObject = stream;
     let current = true;
     setBlocked(false);
+    reportMediaPlayerMounted(track, true);
     const play = () => {
       if (!current || track.readyState === 'ended') return;
       void Promise.resolve(player.play()).then(
@@ -56,6 +57,7 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
     return () => {
       current = false; player.removeEventListener('playing', playSucceeded); player.removeEventListener('waiting', waiting);
       track.removeEventListener('unmute', play); track.removeEventListener('ended', ended);
+      reportMediaPlayerMounted(track, false);
       player.pause(); player.srcObject = null;
     };
   }, [track]);
