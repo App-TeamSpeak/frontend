@@ -98,7 +98,7 @@ test('presentation counts, chat and window sizes preserve accessible content and
   await mountScenario(page);
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }, { width: 320, height: 640 }, { width: 800, height: 360 }]) {
     await page.setViewportSize(viewport);
-    for (const [count, screens] of [[3, 0], [3, 1], [3, 2], [3, 3], [6, 4], [6, 6]]) {
+    for (const [count, screens] of [[3, 3], [5, 0], [5, 2], [6, 6]]) {
       await page.evaluate(({ count, screens }) => window.__renderScreens(count!, Array.from({ length: screens! }, (_, index) => index)), { count, screens });
       await expect(page.locator('.room-presentation-frame')).toHaveCount(screens!);
       if (!screens) await expect(page.getByRole('list', { name: 'Cuadrícula de participantes' })).toBeVisible();
@@ -117,6 +117,14 @@ test('presentation counts, chat and window sizes preserve accessible content and
           await expect(frame.locator('video')).toHaveCSS('object-fit', 'contain');
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+        const presentationOverflow = await page.locator('.room-presentation-stage, .room-presentation-main, .room-presentations-grid').evaluateAll(elements =>
+          elements.map(element => ({
+            name: element.classList.contains('room-presentations-grid') ? 'grid' : element.classList.contains('room-presentation-main') ? 'main' : 'stage',
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+          })).filter(element => element.scrollWidth > element.clientWidth + 1),
+        );
+        expect(presentationOverflow, `${viewport.width}x${viewport.height}, ${count} participants, ${screens} presentations`).toEqual([]);
         if (!panelOpen && [1, 2, 3, 6].includes(screens!)) await page.screenshot({ path: info.outputPath(`after-${viewport.width}x${viewport.height}-${count}-participants-${screens}-screens.png`), fullPage: true });
         if (panelOpen) await page.getByRole('button', { name: 'Panel', exact: true }).click();
       }

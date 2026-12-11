@@ -270,7 +270,15 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         const authenticatedId = identity.uid;
         const socket = io(realtimeUrl, { auth: callback => {
           void identity.getIdToken().then(token => callback({ token }), () => callback({}));
-        }, reconnection: true, reconnectionAttempts: 3, autoConnect: false });
+        },
+          // Free Render instances can take about a minute to wake up. Keep a
+          // bounded retry window beyond that, including immediate HTTP 503s.
+          reconnection: true,
+          reconnectionAttempts: 20,
+          reconnectionDelay: 1000,
+          reconnectionDelayMax: 5000,
+          autoConnect: false,
+        });
         socketRef.current = socket;
         function denyOrFail(code: string | undefined, fallback: string) {
           const denied = code !== undefined && authorizationCodes.has(code);
