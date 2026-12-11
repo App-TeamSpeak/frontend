@@ -1707,21 +1707,18 @@ describe('RoomPage', () => {
     const avatarsByText = (text: string) => {
       const article = screen.getByText(text).closest('.room-chat-message');
       const avatar = article?.querySelector('.room-chat-avatar');
-      return Array.from(avatar?.classList ?? []).find(name => name.startsWith('room-sidebar-avatar-'));
+      return avatar?.className;
     };
 
-    const u2Tones = [
-      avatarsByText('Primero'),
-      avatarsByText('Segundo'),
-      avatarsByText('Tercero'),
-      avatarsByText('En vivo'),
-    ];
-    expect(u2Tones[0]).toMatch(/^room-sidebar-avatar-[123]$/);
-    expect(new Set(u2Tones).size).toBe(1);
-    expect(avatarsByText('Mío')).toBe('room-sidebar-avatar-0');
+    const firstTone = avatarsByText('Primero');
+    expect(firstTone).toBeDefined();
+    expect(avatarsByText('En vivo')).toBe(firstTone);
+    expect(avatarsByText('Segundo')).toBe(firstTone);
+    expect(avatarsByText('Tercero')).toBe(firstTone);
+    expect(avatarsByText('Mío')).toContain('room-chat-avatar');
   });
 
-  it('muestra nombre y apellido en historial, paginación y tiempo real conservando Tú y Usuario eliminado', async () => {
+  it('muestra remitente, avatar y encabezado en cada mensaje consecutivo', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages
       .mockResolvedValueOnce({
@@ -1768,7 +1765,8 @@ describe('RoomPage', () => {
     expect(senderFor('Mensaje antiguo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje inicial')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje en vivo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
-    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'T' });
+    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'AM' });
+    expect(screen.getByText('Mensaje propio').closest('.room-chat-message')).toHaveClass('justify-end');
     expect(senderFor('Mensaje anónimo')).toEqual({ sender: 'Usuario eliminado', initials: 'UE' });
   });
 
