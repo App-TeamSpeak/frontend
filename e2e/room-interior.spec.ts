@@ -104,14 +104,14 @@ async function expectStableMediaFooter(page: Page, label: string) {
   }
 }
 
-async function stubInteriorAuthAndSocket(page: Page) {
+async function stubInteriorAuthAndSocket(page: Page, userId = 'us06-owner') {
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));
   await page.route(/\/src\/firebase\.ts(\?.*)?$/, route =>
     route.fulfill({
       contentType: 'application/javascript',
-      body: `export const firebaseAuth = { currentUser: { uid: 'us06-owner', emailVerified: true,
+      body: `export const firebaseAuth = { currentUser: { uid: ${JSON.stringify(userId)}, emailVerified: true,
         getIdToken: async () => 'synthetic-room-token' } };
         export const firebaseApp = {};
         export const assertFirebaseConfiguration = () => {};`,
@@ -130,7 +130,7 @@ async function stubInteriorAuthAndSocket(page: Page) {
         export * from ${JSON.stringify(url.pathname + url.search)};
         export const configureAuth = async () => {};
         export const subscribeToAuth = callback => {
-          callback({ id: 'us06-owner', name: 'Ana Martínez', apellido: 'Martínez', username: 'ana_martinez',
+          callback({ id: ${JSON.stringify(userId)}, name: 'Ana Martínez', apellido: 'Martínez', username: 'ana_martinez',
             emailVerified: true, email: 'ana@example.test', avatarUrl: null });
           return () => {};
         };`,
@@ -929,4 +929,88 @@ test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial,
   });
   await expect(page.getByText('Enviando mensaje…')).toHaveCount(0);
   await expect(page.getByText('No pudimos enviar el mensaje.', { exact: true })).toHaveCount(0);
+});
+
+test('las burbujas conservan simetría, autores y ancho desde dos sesiones', async ({ browser }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  for (const userId of ['us06-owner', 'carlos-01']) {
+    const page = await browser.newPage({ viewport: mobile ? { width: 320, height: 740 } : { width: 1440, height: 900 } });
+    try {
+      await dismissRoomPermissionPrompt(page);
+      await stubInteriorAuthAndSocket(page, userId);
+      await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: baseRoom } }));
+      const history = [
+        { ...historyMessages[0], authorName: 'Ana Martínez' },
+        { ...historyMessages[1], authorName: 'Ana Martínez' },
+        { ...historyMessages[1], id: 'msg-4', text: 'Los tengo listos.', createdAt: '2026-11-18T14:23:00Z' },
+      ];
+      await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route =>
+        route.fulfill({ json: { success: true, data: history } }),
+      );
+      await page.goto(`/salas/${baseRoom.roomId}`);
+      await page.getByRole('button', { name: 'Chat', exact: true }).click();
+      await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+      await page.evaluate(roomId => {
+        const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
+        emit('__connect');
+        emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
+        emit('__ack_join', { ok: true });
+      }, baseRoom.roomId);
+
+      const list = page.getByRole('region', { name: 'Historial de mensajes' });
+      const messages = list.getByRole('article');
+      const alignment = async (index: number) => messages.nth(index).evaluate(row => {
+        const avatar = row.querySelector('.room-chat-avatar')!.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        return Math.abs(avatar.right - bounds.right) < Math.abs(avatar.left - bounds.left) ? 'right' : 'left';
+      });
+      await expect(messages).toHaveCount(3);
+      expect(await alignment(0)).toBe(userId === 'carlos-01' ? 'right' : 'left');
+      expect(await alignment(1)).toBe(userId === 'us06-owner' ? 'right' : 'left');
+      for (const message of await messages.all()) {
+        await expect(message.locator('.room-chat-avatar')).toHaveCount(1);
+        await expect(message.locator('strong')).toHaveCount(1);
+        const avatar = await message.locator('.room-chat-avatar').boundingBox();
+        const bubble = await message.locator('.room-chat-message-meta').evaluate(element => element.parentElement!.getBoundingClientRect().toJSON());
+        expect(Math.abs(avatar!.y - bubble.y)).toBeLessThanOrEqual(1);
+      }
+      const shortBubbleWidths = await messages.evaluateAll(rows => rows.map(row => {
+        const bubble = row.querySelector('.room-chat-message-meta')?.parentElement;
+        return bubble?.getBoundingClientRect().width;
+      }));
+      expect(shortBubbleWidths.every(width => width !== undefined && width > 0)).toBe(true);
+      expect(new Set(shortBubbleWidths).size).toBe(1);
+      if (userId === 'us06-owner') await expect(messages.nth(1).locator('.room-chat-avatar')).toHaveText('AM');
+
+      const aside = page.getByRole('complementary', { name: 'Chat de sala' });
+      const asideBox = await aside.boundingBox();
+      const formBox = await aside.locator('form').boundingBox();
+      const listBox = await list.boundingBox();
+      expect(formBox!.y + formBox!.height).toBeLessThanOrEqual(asideBox!.y + asideBox!.height);
+      expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(formBox!.y);
+      expect(await list.evaluate(element => getComputedStyle(element).overflowY)).toBe('auto');
+      expect(await aside.evaluate(element => getComputedStyle(element).overflowY)).toBe('hidden');
+
+      await page.evaluate(() => {
+        const emit = (window as unknown as { __roomEmitServer: (e: string, p: unknown) => void }).__roomEmitServer;
+        emit('chat:message', {
+          messageId: 'msg-live',
+          authorId: 'us06-owner',
+          authorName: 'Ana Martínez',
+          text: 'https://example.test/' + 'material-de-clase'.repeat(9),
+          createdAt: '2026-11-18T14:24:00Z',
+        });
+      });
+      await expect(messages).toHaveCount(4);
+      expect(await alignment(3)).toBe(userId === 'us06-owner' ? 'right' : 'left');
+      await expect(messages.last().locator('.room-chat-avatar')).toHaveCount(1);
+      await expect(messages.last().locator('strong')).toHaveText(userId === 'us06-owner' ? 'Tú' : 'Ana Martínez');
+      const heights = await messages.evaluateAll(rows => rows.map(row => row.querySelector('.room-chat-message-meta')?.parentElement?.getBoundingClientRect().height));
+      expect(heights[3]).toBeGreaterThan(heights[0]!);
+      expect(await list.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(await list.evaluate(element => element.clientWidth));
+      await page.getByRole('complementary', { name: 'Chat de sala' }).screenshot({ path: info.outputPath(`chat-${userId}.png`) });
+    } finally {
+      await page.close();
+    }
+  }
 });
