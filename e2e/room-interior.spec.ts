@@ -755,6 +755,53 @@ test('interior de sala: estados del chat (vacío, historial, envío, error de hi
   await captureAllViewports(page, info, mobile, 'interior-error-historial');
 });
 
+test('presentaciones simultáneas mantienen los controles reales de la sala y el video local', async ({ page }, info) => {
+  await stubRoomMedia(page);
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: baseRoom } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/participants`, route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02'], participantNames: { 'carlos-01': 'Luis Herrera', 'laura-02': 'Laura Díaz' } });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+  const chatToggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await chatToggle.getAttribute('aria-expanded') === 'true') await chatToggle.click();
+  await page.getByRole('button', { name: 'Compartir pantalla', exact: true }).click();
+  const localVideo = page.getByLabel('Pantalla de Ana Martínez · Tú', { exact: true });
+  await expect(localVideo).toBeAttached();
+  const original = await localVideo.elementHandle();
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('screen:state', { fromUserId: 'carlos-01', payload: { sharing: true } });
+    emit('screen:state', { fromUserId: 'laura-02', payload: { sharing: true } });
+  });
+  await expect(page.locator('.room-presentation-tile')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Ampliar presentación de Luis Herrera', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Vista enfocada' })).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Activar micrófono', 'Encender cámara']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toBeEnabled();
+    const box = await button.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await button.click();
+  }
+  await expect(page.getByRole('button', { name: 'Silenciar micrófono', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Apagar cámara', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Cuadrícula', exact: true }).click();
+  expect(await original!.evaluate(video => video === document.querySelector('[aria-label="Pantalla de Ana Martínez · Tú"]'))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.screenshot({ path: info.outputPath('room-three-presentations.png'), fullPage: true });
+});
+
 test('pantalla compartida móvil alterna entre participantes y chat según Sprint 4', async ({ page }, info) => {
   test.skip(!info.project.name.endsWith('mobile'), 'La evidencia se captura en el viewport móvil.');
   await stubRoomMedia(page);
