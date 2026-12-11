@@ -505,6 +505,36 @@ describe('MeteredRoomMedia session stability', () => {
     expect(screen.track.stop).toHaveBeenCalledOnce();
   });
 
+  it('falls back only when capture constraints are unsupported', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const microphoneTrack = Object.assign(new EventTarget(), {
+      kind: 'audio', readyState: 'live', stop: vi.fn(),
+    }) as unknown as MediaStreamTrack;
+    const microphone = new FakeMediaStream([microphoneTrack]) as unknown as MediaStream;
+    const constraintError = Object.assign(new Error('Unsupported constraint'), { name: 'OverconstrainedError' });
+    const getUserMedia = vi.fn().mockRejectedValueOnce(constraintError).mockResolvedValueOnce(microphone);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    const session = manager();
+    await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+
+    await session.enable('microphone');
+
+    expect(getUserMedia).toHaveBeenNthCalledWith(1, { audio: {
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+    }, video: false });
+    expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: true, video: false });
+    await session.close();
+
+    const permissionError = new DOMException('Permission denied', 'NotAllowedError');
+    const deniedCapture = vi.fn().mockRejectedValue(permissionError);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: deniedCapture } });
+    const deniedSession = manager();
+    await vi.waitFor(() => expect(sdkState.instances[1]?.joined).toBe(true));
+    await expect(deniedSession.enable('microphone')).rejects.toBe(permissionError);
+    expect(deniedCapture).toHaveBeenCalledOnce();
+    await deniedSession.close();
+  });
+
   it('adopts existing live tracks and returns them without stopping during session replacement', async () => {
     vi.stubGlobal('MediaStream', FakeMediaStream);
     const local = stream();
