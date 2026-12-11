@@ -56,4 +56,31 @@ describe('computeGalleryGridLayout', () => {
     expect(mobileTwenty.rows).toBe(10);
     expect(mobileTwenty.cardHeight).toBeGreaterThanOrEqual(96);
   });
+
+  it('handles empty counts and unmeasured zero dimensions safely', () => {
+    expect(computeGalleryGridLayout(0, 1200, 700)).toEqual({
+      columns: 1,
+      rows: 1,
+      cardHeight: 120,
+      scrollable: false,
+    });
+    expect(computeGalleryGridLayout(0, 360, 500, { mobile: true })).toEqual({
+      columns: 1,
+      rows: 1,
+      cardHeight: 96,
+      scrollable: false,
+    });
+    expect(computeGalleryGridLayout(5, 0, 0)).toEqual({
+      columns: 3,
+      rows: 2,
+      cardHeight: 120,
+      scrollable: true,
+    });
+    expect(computeGalleryGridLayout(2, 0, 400, { mobile: true })).toEqual({
+      columns: 2,
+      rows: 1,
+      cardHeight: 96,
+      scrollable: false,
+    });
+  });
 });
