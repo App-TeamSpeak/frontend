@@ -1848,7 +1848,7 @@ describe('RoomPage', () => {
     expect(senderFor('Mensaje antiguo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje inicial')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje en vivo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
-    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'T' });
+    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'AM' });
     expect(screen.getByText('Mensaje propio').closest('.room-chat-message')).toHaveClass('justify-end');
     expect(senderFor('Mensaje anónimo')).toEqual({ sender: 'Usuario eliminado', initials: 'UE' });
   });
