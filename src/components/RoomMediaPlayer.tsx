@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { reportMediaPlayback } from '../realtime/meteredDiagnostics';
 
 const trackStreams = new WeakMap<MediaStreamTrack, MediaStream>();
 
@@ -35,17 +36,25 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
       if (!current || track.readyState === 'ended') return;
       void Promise.resolve(player.play()).then(
         () => { if (current) setBlocked(false); },
-        () => { if (current) setBlocked(true); },
+        error => {
+          if (!current) return;
+          const blockedByAutoplay = typeof error === 'object' && error !== null
+            && 'name' in error && error.name === 'NotAllowedError';
+          setBlocked(blockedByAutoplay);
+          reportMediaPlayback(track, blockedByAutoplay ? 'autoplay-blocked' : 'waiting');
+        },
       );
     };
     const ended = () => { player.pause(); };
     player.addEventListener('playing', playSucceeded);
-    function playSucceeded() { if (current) setBlocked(false); }
+    player.addEventListener('waiting', waiting);
+    function playSucceeded() { if (current) { setBlocked(false); reportMediaPlayback(track, 'playing'); } }
+    function waiting() { if (current) reportMediaPlayback(track, 'waiting'); }
     track.addEventListener('unmute', play);
     track.addEventListener('ended', ended);
     play();
     return () => {
-      current = false; player.removeEventListener('playing', playSucceeded);
+      current = false; player.removeEventListener('playing', playSucceeded); player.removeEventListener('waiting', waiting);
       track.removeEventListener('unmute', play); track.removeEventListener('ended', ended);
       player.pause(); player.srcObject = null;
     };

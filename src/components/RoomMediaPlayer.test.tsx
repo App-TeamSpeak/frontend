@@ -34,7 +34,7 @@ describe('RoomMediaPlayer', () => {
     vi.stubGlobal('MediaStream', FakeMediaStream);
     const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' }) as unknown as MediaStreamTrack;
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
-      .mockRejectedValueOnce(new Error('autoplay blocked'))
+      .mockRejectedValueOnce(Object.assign(new Error('autoplay blocked'), { name: 'NotAllowedError' }))
       .mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
     render(<RoomMediaPlayer track={track} label="Cámara remota" />);

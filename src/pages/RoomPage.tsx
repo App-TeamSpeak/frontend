@@ -118,6 +118,17 @@ function RoomView({ roomId }: { roomId: string }) {
   if (status === 'loading') return <RoomConnectionState phase="verifying-access" variant="page" cancelHref="/dashboard" />;
   if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
   const peerStates = Object.values(connectionStates);
+  const receptionIssues = Object.entries(reception).flatMap(([id, media]) => {
+    const participantName = participants.find(participant => participant.id === id)?.name ?? 'Participante';
+    return Object.entries(media).flatMap(([kind, state]) => {
+      if (!['degraded', 'failed', 'autoplay-blocked'].includes(state)) return [];
+      const medium = kind === 'microphone' ? 'audio' : kind === 'camera' ? 'cámara' : 'pantalla';
+      const detail = state === 'autoplay-blocked' ? 'reproducción bloqueada por el navegador'
+        : state === 'failed' ? 'sin recepción'
+          : 'recepción temporalmente degradada';
+      return [`${medium} de ${participantName}: ${detail}`];
+    });
+  }).slice(0, 3);
   const recoveringAv = meteredRetryAvailable || peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
   const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);
   const activeAv = expectedPeerIds.length > 0 && expectedPeerIds.every(id => connectionStates[id] === 'connected' && !degradedPeers.includes(id));
@@ -226,6 +237,7 @@ function RoomView({ roomId }: { roomId: string }) {
         onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
       />}
       {mediaNotice && !showConnectionState && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice.text}</p>}
+      {receptionIssues.length > 0 && <p role="status" aria-live="polite" className="relative z-1 mt-2 rounded-xl border border-warning bg-surface px-3 py-2 text-sm text-warning">Medios con problemas: {receptionIssues.join('; ')}.</p>}
       <p className="sr-only" role="status">{Object.entries(reception).flatMap(([id, media]) => Object.entries(media).map(([kind, state]) => `${id} ${kind}: ${state}`)).join('. ')}</p>
       {!canCaptureScreen && <p className="mb-2 text-xs text-muted" id="screen-capture-unsupported">Tu navegador no admite compartir pantalla. Puedes seguir usando el chat, el micrófono y la cámara.</p>}</div><aside className={`room-side-panel flex min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain rounded-[18px] border border-border bg-surface ${showChat ? 'room-side-panel--open' : ''}`} id="room-side-panel" aria-label="Chat de sala" inert={!showChat}><section aria-label="Participantes conectados" className="mb-3 max-h-[32dvh] shrink-0 overflow-auto border-b border-border pb-3">
       <h2 className="mb-2 text-base">{participantsSynced ? `En la sala (${visibleParticipants.length})` : 'Sincronizando participantes…'}</h2>

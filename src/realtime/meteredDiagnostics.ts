@@ -21,6 +21,14 @@ const rtpFields = [
   'bytesSent', 'bytesReceived', 'packetsSent', 'packetsReceived', 'packetsLost', 'framesEncoded',
   'framesDecoded', 'framesPerSecond', 'jitter',
 ] as const;
+const activeDiagnostics = new Set<MeteredDiagnostics>();
+const playbackStates = new WeakMap<MediaStreamTrack, 'playing' | 'autoplay-blocked' | 'waiting'>();
+
+export function reportMediaPlayback(track: MediaStreamTrack, state: 'playing' | 'autoplay-blocked' | 'waiting') {
+  playbackStates.set(track, state);
+  track.dispatchEvent(new CustomEvent('teamspeak-playback-state', { detail: state }));
+  for (const diagnostics of activeDiagnostics) diagnostics.playback(track, state);
+}
 
 async function correlatePair(report: RTCStatsReport) {
   const subtle = globalThis.crypto?.subtle;
@@ -73,7 +81,9 @@ function summarizeStats(pc: RTCPeerConnection, report: RTCStatsReport, roles: We
       }];
     });
   const describeTrack = (track: MediaStreamTrack | null) => track && ({
-    role: roles.get(track), kind: track.kind, enabled: track.enabled, muted: track.muted, readyState: track.readyState,
+    role: roles.get(track), kind: track.kind, enabled: track.enabled, voluntarilyDisabled: !track.enabled,
+    muted: track.muted, receiving: !track.muted, readyState: track.readyState,
+    playback: playbackStates.get(track) ?? 'not-observed',
   });
   const tracks = pc.getTransceivers().map(({ mid, sender, receiver }) => ({
     mid, outbound: describeTrack(sender.track), inbound: describeTrack(receiver.track),
@@ -111,10 +121,15 @@ export class MeteredDiagnostics {
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
   private sampling = false;
+  private readonly mutedSince = new WeakMap<MediaStreamTrack, number>();
 
   static startIfEnabled() {
     try {
-      if (sessionStorage.getItem('teamspeak.av-diagnostics') === '1') return new MeteredDiagnostics();
+      if (sessionStorage.getItem('teamspeak.av-diagnostics') === '1') {
+        const diagnostics = new MeteredDiagnostics();
+        activeDiagnostics.add(diagnostics);
+        return diagnostics;
+      }
     } catch { /* Storage can be unavailable in restricted browser contexts. */ }
     return undefined;
   }
@@ -125,6 +140,11 @@ export class MeteredDiagnostics {
 
   setTrackRole(track: MediaStreamTrack, role: MediaKind) {
     this.trackRoles.set(track, role);
+  }
+
+  playback(track: MediaStreamTrack, state: 'playing' | 'autoplay-blocked' | 'waiting') {
+    if (this.closed) return;
+    this.roomEvent('media-playback', { media: this.trackRoles.get(track) ?? track.kind, state });
   }
 
   samplePeer(remote: RemotePeer) {
@@ -169,6 +189,7 @@ export class MeteredDiagnostics {
 
   close() {
     this.closed = true;
+    activeDiagnostics.delete(this);
     clearInterval(this.timer);
     for (const peer of this.peers.values()) peer.stopObserving?.();
     this.peers.clear();
@@ -190,10 +211,26 @@ export class MeteredDiagnostics {
           const pairCorrelation = peer.pairCorrelation ?? await correlatePair(report);
           if (this.closed || this.peers.get(remote) !== peer || remote.pc !== pc) return;
           peer.pairCorrelation = pairCorrelation;
+          const mediaReception = browserPc.getTransceivers().flatMap(({ receiver }) => {
+            const track = receiver.track;
+            if (!track || track.readyState === 'ended') return [];
+            const mutedAt = this.mutedSince.get(track);
+            if (track.muted && mutedAt === undefined) this.mutedSince.set(track, Date.now());
+            if (!track.muted && mutedAt !== undefined) this.mutedSince.delete(track);
+            const startedMutedAt = this.mutedSince.get(track);
+            return [{
+              role: this.trackRoles.get(track) ?? track.kind,
+              available: true,
+              receiving: !track.muted,
+              temporarilyDegraded: track.muted && startedMutedAt !== undefined && Date.now() - startedMutedAt < 30_000,
+              receiveFailure: track.muted && startedMutedAt !== undefined && Date.now() - startedMutedAt >= 30_000,
+            }];
+          });
           console.info('[TeamSpeak A/V]', {
             at: new Date().toISOString(), event: 'rtp', session: this.session, peer: peer.label, connection, negotiation: peer.negotiation,
             ...(pairCorrelation ? { pairCorrelation } : {}),
             connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState, signalingState: pc.signalingState,
+            mediaReception,
             ...summarizeStats(browserPc, report, this.trackRoles),
           });
         } catch {
