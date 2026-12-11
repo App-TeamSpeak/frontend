@@ -845,7 +845,8 @@ test('pantalla compartida móvil alterna entre participantes y chat según Sprin
   const mobileChatToggle = page.getByRole('button', { name: 'Chat', exact: true });
   if (await mobileChatToggle.getAttribute('aria-expanded') === 'true') await mobileChatToggle.click();
   await expect(page.getByText('Participantes en sesión (7)')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ver 3 participantes adicionales' })).toContainText('+3 participantes');
+  await expect(page.locator('.room-pip-card')).toHaveCount(7);
+  await expect(page.getByRole('button', { name: /Ver \d+ participantes adicionales/ })).toContainText('participantes');
   const firstCard = page.getByRole('article', { name: 'Miniatura de Ana Martínez · Tú' });
   const [cardBox, avatarBox] = await Promise.all([firstCard.boundingBox(), firstCard.locator('.participant-avatar').boundingBox()]);
   expect(cardBox).not.toBeNull();

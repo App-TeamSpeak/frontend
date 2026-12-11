@@ -682,17 +682,15 @@ describe('RoomPage', () => {
     expect(screen.getAllByText('Sincronizando…').length).toBeGreaterThan(0);
   });
 
-  it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
+  it('renderiza todas las miniaturas en orden estable, conserva avatares y permite ampliar galería', () => {
     const participants = Array.from({ length: 6 }, (_, index) => ({ id: `u${index}`, name: `Persona ${index}`, initials: 'P', microphone: 'off' as const, camera: 'off' as const, avatarUrl: `https://cdn.test/${index}.png` }));
     const { rerender } = render(<PictureInPictureStrip participants={participants} />);
-    expect(screen.getAllByRole('article')).toHaveLength(4);
+    expect(screen.getAllByRole('article')).toHaveLength(6);
     expect(document.querySelector('.room-pip-grid')).not.toHaveClass('room-pip-grid--single');
     expect(screen.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' })).toHaveTextContent('+2');
     expect(screen.getByRole('article', { name: 'Miniatura de Persona 0' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/0.png');
-    fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
-    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 4');
-    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
+    expect(screen.getByRole('article', { name: 'Miniatura de Persona 4' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
+    expect(screen.getByRole('article', { name: 'Miniatura de Persona 5' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/5.png');
     rerender(<PictureInPictureStrip participants={participants.slice(0, 1)} />);
     expect(document.querySelector('.room-pip-grid')).toHaveClass('room-pip-grid--single');
   });

@@ -282,7 +282,7 @@ test('presentation layout stays balanced across supported viewport sizes', async
     expect(measurement.screenAspect).toBeCloseTo(4 / 3, 1);
     const expectedParticipants = viewport.width >= 1900 ? 1 : viewport.width >= 1400 ? 3 : 5;
     expect(measurement.headings[1]?.text).toContain(`(${expectedParticipants})`);
-    expect(measurement.pipCards).toBe(Math.min(expectedParticipants, 4));
+    expect(measurement.pipCards).toBe(expectedParticipants);
     expect(await page.locator('.room-presentation-frame > video').count()).toBe(1);
     expect(await page.locator('.room-pip-card video').count()).toBeGreaterThan(0);
     if (expectedParticipants > 1) expect(await page.locator('.room-pip-card img[alt="Cámara apagada"]').count()).toBeGreaterThan(0);

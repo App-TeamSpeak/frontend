@@ -142,14 +142,14 @@ test('focus, stop order, late arrivals and media toggles preserve the active str
   await expect(page.locator('.room-presentation-frame')).toHaveCount(3);
   await page.evaluate(() => window.__renderScreens(6, [2, 1, 0, 5]));
   await expect(page.locator('.room-presentation-frame')).toHaveCount(4);
-  await page.getByRole('button', { name: 'Ver 2 participantes adicionales' }).click();
-  await expect(page.getByRole('dialog', { name: 'Participantes adicionales' })).toContainText('Participante 6');
+  await expect(page.locator('.room-pip-card')).toHaveCount(6);
+  await expect(page.getByRole('article', { name: 'Miniatura de Participante 6' })).toBeAttached();
   await page.getByRole('button', { name: 'Cámara', exact: true }).click();
   await expect(page.locator('.room-pip-card video')).toHaveCount(0);
   await page.getByRole('button', { name: 'Micrófono', exact: true }).click();
-  await expect(page.locator('.room-pip-card img[alt="Micrófono apagado"]')).toHaveCount(4);
+  await expect(page.locator('.room-pip-card img[alt="Micrófono apagado"]')).toHaveCount(6);
   await page.getByRole('button', { name: 'Cámara', exact: true }).click();
-  await expect(page.locator('.room-pip-card video')).toHaveCount(4);
+  await expect(page.locator('.room-pip-card video')).toHaveCount(6);
   await page.evaluate(() => window.__renderScreens(6, [0, 2]));
   await expect(page.getByRole('button', { name: 'Cuadrícula', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => window.__renderScreens(3, [0]));

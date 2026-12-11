@@ -1,60 +1,196 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { ParticipantAvatar, ParticipantIndicators, participantBorder } from './RoomParticipantGrid';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
+import { computeGalleryGridLayout } from '../domains/rooms/presentation/galleryLayout';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
 export type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
-export function PictureInPictureStrip({ participants, mirrorSelfCamera = false }: { participants: Participant[]; mirrorSelfCamera?: boolean }) {
-  const visible = participants.slice(0, 4);
-  const hidden = participants.slice(visible.length);
-  const [showAll, setShowAll] = useState(false);
+type PictureInPictureStripProps = {
+  participants: Participant[];
+  mirrorSelfCamera?: boolean;
+  layout?: 'sidebar' | 'gallery';
+  onExpandGallery?: () => void;
+};
+
+export function PictureInPictureStrip({
+  participants,
+  mirrorSelfCamera = false,
+  layout = 'sidebar',
+  onExpandGallery,
+}: PictureInPictureStripProps) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const [hiddenAfter, setHiddenAfter] = useState(0);
+  const [mobile, setMobile] = useState(() => window.matchMedia?.('(max-width: 767px)')?.matches ?? false);
+
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 767px)');
+    if (!query) return;
+    const update = () => setMobile(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  const measureOverflow = useCallback(() => {
+    const grid = gridRef.current;
+    if (!grid || layout !== 'sidebar') {
+      setHiddenAfter(0);
+      return;
+    }
+    const horizontal = window.matchMedia?.('(max-width: 767px)')?.matches ?? false;
+    const cards = Array.from(grid.querySelectorAll<HTMLElement>('.room-pip-card'));
+    if (horizontal) {
+      if (grid.clientWidth <= 0) {
+        setHiddenAfter(0);
+        return;
+      }
+      const visibleEdge = grid.scrollLeft + grid.clientWidth + 24;
+      const hiddenCount = cards.filter((card, idx) => idx > 0 && card.offsetLeft + card.offsetWidth > visibleEdge).length;
+      setHiddenAfter(hiddenCount);
+      return;
+    }
+    if (grid.clientHeight <= 0) {
+      setHiddenAfter(0);
+      return;
+    }
+    const visibleEdge = grid.scrollTop + grid.clientHeight + 24;
+    const hiddenCount = cards.filter((card, idx) => idx > 0 && card.offsetTop + card.offsetHeight > visibleEdge).length;
+    setHiddenAfter(hiddenCount);
+  }, [layout]);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const updateSize = () => {
+      const width = Math.round(grid.clientWidth);
+      const height = Math.round(grid.clientHeight);
+      setContainerSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+      measureOverflow();
+    };
+    updateSize();
+    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(updateSize) : undefined;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : undefined;
+    observer?.observe(grid);
+    return () => {
+      if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [measureOverflow, participants.length, layout, mobile]);
+
+  const scrollToNextParticipants = () => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+    const behavior: ScrollBehavior = reducedMotion ? 'auto' : 'smooth';
+    if (mobile) {
+      const step = Math.max(140, Math.round(grid.clientWidth * 0.75));
+      grid.scrollBy({ left: step, behavior });
+      return;
+    }
+    const step = Math.max(160, Math.round(grid.clientHeight * 0.75));
+    grid.scrollBy({ top: step, behavior });
+  };
+
+  const galleryLayout = computeGalleryGridLayout(
+    participants.length,
+    containerSize.width,
+    containerSize.height,
+    { mobile },
+  );
+
+  const gridClassName = layout === 'gallery'
+    ? `room-pip-grid room-pip-grid--gallery${galleryLayout.scrollable ? ' room-pip-grid--gallery-scrollable' : ''}`
+    : `room-pip-grid${participants.length === 1 ? ' room-pip-grid--single' : ''}`;
+
+  const gridStyle = layout === 'gallery'
+    ? {
+        '--gallery-columns': galleryLayout.columns,
+        '--gallery-rows': galleryLayout.rows,
+        '--gallery-card-height': `${galleryLayout.cardHeight}px`,
+      } as CSSProperties
+    : undefined;
 
   return (
-    <aside className="relative flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface p-2.5 max-md:h-auto max-md:border-0 max-md:bg-transparent max-md:p-0" aria-label="Participantes de la presentación">
-      <div className={`room-pip-grid ${visible.length === 1 ? 'room-pip-grid--single' : ''}`}>
-        {visible.map((participant, index) => (
-          <article
-            key={participant.id ?? participant.name}
-            aria-label={`Miniatura de ${participant.name}`}
-            data-speaking={participant.speaking || undefined}
-            className={`room-pip-card border bg-subtle ${participantBorder(participant)}`}
-          >
-            {participant.cameraTrack && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" mirrorPreview={participant.active && mirrorSelfCamera} />}
-            {participant.sharing && <span className="absolute top-2 left-2 rounded-lg border border-[#226f54] bg-avatar-green px-2.5 py-1 text-[10px] font-semibold text-success shadow-[0_4px_12px_rgb(2_6_23_/_24%)]">Presentando</span>}
-            {!participant.cameraTrack && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><ParticipantAvatar participant={participant} index={index} compact /></div>}
-            <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
-              <p className="min-w-0 truncate text-xs font-semibold">{participant.name}</p>
-              <ParticipantIndicators participant={participant} />
-            </div>
-          </article>
-        ))}
+    <aside
+      className={`relative flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface p-2.5 ${layout === 'gallery' ? '' : 'max-md:h-auto max-md:border-0 max-md:bg-transparent max-md:p-0'}`}
+      aria-label="Participantes de la presentación"
+    >
+      <div
+        ref={gridRef}
+        className={gridClassName}
+        style={gridStyle}
+        data-gallery-scrollable={layout === 'gallery' && galleryLayout.scrollable ? 'true' : undefined}
+        tabIndex={0}
+        aria-label={layout === 'gallery' ? 'Cuadrícula expandida de cámaras' : 'Lista desplazable de cámaras'}
+        onScroll={measureOverflow}
+      >
+        {participants.map((participant, index) => {
+          const cameraLive = Boolean(participant.cameraTrack && !participant.reconnecting);
+          return (
+            <article
+              key={participant.id ?? participant.name}
+              aria-label={`Miniatura de ${participant.name}`}
+              data-speaking={participant.speaking || undefined}
+              data-recently-joined={participant.recentlyJoined || undefined}
+              data-camera-active={cameraLive || undefined}
+              className={`room-pip-card border bg-subtle ${participantBorder(participant)}`}
+            >
+              {cameraLive && (
+                <RoomMediaPlayer
+                  track={participant.cameraTrack!}
+                  muted
+                  label={`Cámara de ${participant.name}`}
+                  className="room-camera-feed absolute inset-0 size-full rounded-[inherit] object-cover"
+                  mirrorPreview={participant.active && mirrorSelfCamera}
+                />
+              )}
+              {participant.sharing && (
+                <span className="absolute top-2 left-2 rounded-lg border border-[#226f54] bg-avatar-green px-2.5 py-1 text-[10px] font-semibold text-success shadow-[0_4px_12px_rgb(2_6_23_/_24%)]">
+                  Presentando
+                </span>
+              )}
+              {participant.reconnecting && (
+                <span
+                  className={`absolute top-2 ${participant.sharing ? 'right-2' : 'left-2'} rounded-md bg-surface px-2 py-1 text-xs text-warning`}
+                  role="status"
+                >
+                  Reconectando…
+                </span>
+              )}
+              {!cameraLive && (
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+                  <ParticipantAvatar participant={participant} index={index} compact={layout !== 'gallery'} />
+                </div>
+              )}
+              <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
+                <p className="min-w-0 truncate text-xs font-semibold" title={participant.name}>{participant.name}</p>
+                <ParticipantIndicators participant={participant} />
+              </div>
+            </article>
+          );
+        })}
       </div>
-      {hidden.length > 0 && (
-        <div className="relative mt-2">
+      {layout === 'sidebar' && hiddenAfter > 0 && (
+        <div className="room-pip-overflow-bar" role="region" aria-label="Acceso a más participantes">
           <button
             type="button"
-            className="mx-auto flex min-h-8 items-center justify-center rounded-full border border-border-strong bg-subtle px-3 text-xs font-semibold text-text hover:border-link focus-visible:outline-2 focus-visible:outline-focus-ring"
-            aria-expanded={showAll}
-            aria-controls="presentation-overflow-participants"
-            aria-label={`Ver ${hidden.length} ${hidden.length === 1 ? 'participante adicional' : 'participantes adicionales'}`}
-            onClick={() => setShowAll(open => !open)}
+            className="room-pip-scroll-button"
+            aria-label={`Ver ${hiddenAfter} ${hiddenAfter === 1 ? 'participante adicional' : 'participantes adicionales'}`}
+            onClick={scrollToNextParticipants}
           >
-            +{hidden.length}
-            <span className="ml-1 hidden max-md:inline">{' participantes'}</span>
+            <span className="max-md:hidden">+{hiddenAfter} más ↓</span>
+            <span className="hidden max-md:inline">+{hiddenAfter} participantes →</span>
           </button>
-          {showAll && (
-            <div id="presentation-overflow-participants" role="dialog" aria-label="Participantes adicionales" className="absolute right-0 bottom-full z-20 mb-2 max-h-64 w-full min-w-56 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-xl">
-              <ul className="grid gap-1">
-                {hidden.map((participant, index) => (
-                  <li key={participant.id ?? participant.name} className="flex min-w-0 items-center gap-2 rounded-lg bg-subtle p-2">
-                    <ParticipantAvatar participant={participant} index={visible.length + index} compact />
-                    <span className="min-w-0 flex-1 truncate text-xs font-semibold">{participant.name}</span>
-                    <ParticipantIndicators participant={participant} />
-                  </li>
-                ))}
-              </ul>
-            </div>
+          {onExpandGallery && (
+            <button
+              type="button"
+              className="room-pip-expand-button"
+              aria-label="Abrir vista de galería expandida"
+              onClick={onExpandGallery}
+            >
+              Galería
+            </button>
           )}
         </div>
       )}
@@ -78,10 +214,7 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
   const [layoutElement, setLayoutElement] = useState<HTMLDivElement | null>(null);
   const [sectionElement, setSectionElement] = useState<HTMLElement | null>(null);
   const [participantsElement, setParticipantsElement] = useState<HTMLDivElement | null>(null);
-  const presenterIndex = participants.findIndex(participant => participant.id === presenter.id);
-  const thumbnails = presenterIndex < 4
-    ? participants
-    : [...participants.slice(0, 3), presenter, ...participants.slice(3).filter(participant => participant.id !== presenter.id)];
+  const thumbnails = participants;
   const reportVideoDimensions = useCallback(({ width, height }: { width: number; height: number }) => {
     setVideoDimensions(previous => previous?.width === width && previous.height === height ? previous : { width, height });
   }, []);
@@ -139,8 +272,8 @@ export function RoomPresentation({ presenter, participants, screenTrack, panelOp
   const layoutStyle = fittedFrameStyle && hasLayoutMetrics && !isMobileLayout
     ? {
       gridTemplateColumns: showParticipants
-        ? `${fittedFrameWidth + 2}px ${layoutMetrics.participantsWidth}px`
-        : `${fittedFrameWidth + 2}px`,
+        ? `minmax(0, ${fittedFrameWidth + 2}px) ${layoutMetrics.participantsWidth}px`
+        : `minmax(0, ${fittedFrameWidth + 2}px)`,
       gridTemplateRows: `${layoutMetrics.headingHeight}px ${fittedFrameHeight + 2}px`,
       justifyContent: 'center',
       alignContent: 'center',
