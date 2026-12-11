@@ -1,15 +1,4 @@
 import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { reportMediaPlayback, reportMediaPlayerMounted } from '../realtime/meteredDiagnostics';
-
-const trackStreams = new WeakMap<MediaStreamTrack, MediaStream>();
-
-function getStreamForTrack(track: MediaStreamTrack) {
-  const existing = trackStreams.get(track);
-  if (existing) return existing;
-  const created = new MediaStream([track]);
-  trackStreams.set(track, created);
-  return created;
-}
 
 type Props = {
   track: MediaStreamTrack;
@@ -28,36 +17,25 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
   useEffect(() => {
     const player = ref.current;
     if (!player) return;
-    const stream = getStreamForTrack(track);
-    if (player.srcObject !== stream) player.srcObject = stream;
+    player.srcObject = new MediaStream([track]);
     let current = true;
     setBlocked(false);
-    reportMediaPlayerMounted(track, true);
     const play = () => {
       if (!current || track.readyState === 'ended') return;
       void Promise.resolve(player.play()).then(
         () => { if (current) setBlocked(false); },
-        error => {
-          if (!current) return;
-          const blockedByAutoplay = typeof error === 'object' && error !== null
-            && 'name' in error && error.name === 'NotAllowedError';
-          setBlocked(blockedByAutoplay);
-          reportMediaPlayback(track, blockedByAutoplay ? 'autoplay-blocked' : 'waiting');
-        },
+        () => { if (current) setBlocked(true); },
       );
     };
     const ended = () => { player.pause(); };
     player.addEventListener('playing', playSucceeded);
-    player.addEventListener('waiting', waiting);
-    function playSucceeded() { if (current) { setBlocked(false); reportMediaPlayback(track, 'playing'); } }
-    function waiting() { if (current) reportMediaPlayback(track, 'waiting'); }
+    function playSucceeded() { if (current) setBlocked(false); }
     track.addEventListener('unmute', play);
     track.addEventListener('ended', ended);
     play();
     return () => {
-      current = false; player.removeEventListener('playing', playSucceeded); player.removeEventListener('waiting', waiting);
+      current = false; player.removeEventListener('playing', playSucceeded);
       track.removeEventListener('unmute', play); track.removeEventListener('ended', ended);
-      reportMediaPlayerMounted(track, false);
       player.pause(); player.srcObject = null;
     };
   }, [track]);

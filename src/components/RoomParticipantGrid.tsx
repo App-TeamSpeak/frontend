@@ -82,9 +82,8 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
     return () => observer.disconnect();
   }, []);
   const narrowStage = !mobile && stageWidth > 0 && stageWidth < 760;
-  const condensed = panelOpen && mobile;
   const [page, setPage] = useState(0);
-  const size = condensed ? 2 : mobile ? 4 : narrowStage ? 2 : 6;
+  const size = mobile ? 4 : narrowStage ? 2 : 6;
   useEffect(() => setPage(0), [size]);
   const pages = Math.max(1, Math.ceil(participants.length / size));
   const current = Math.min(page, pages - 1);
@@ -135,6 +134,7 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
       : count <= 4
         ? 'md:max-w-[1018px]'
         : 'md:max-w-[1250px]';
+  const condensed = panelOpen && mobile;
   return (
     <div ref={stageRef} className="participant-grid-stage relative flex min-w-0 flex-1 flex-col justify-center">
       {pages > 1 && (
@@ -153,6 +153,8 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
             : count === 3 && index === 2
               ? 'col-span-6 md:col-span-3 md:col-start-2 md:translate-x-[16.666%]'
               : count > 4 ? 'col-span-3 md:col-span-2' : 'col-span-3';
+          const hiddenByPanel = condensed && index > 1;
+          if (hiddenByPanel) return null;
           return (
             <li key={participant.id ?? participant.name} data-participant-key={participant.id ?? participant.name} className={`participant-grid-item min-w-0 ${columns}`}>
               <article

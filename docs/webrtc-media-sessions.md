@@ -2,12 +2,7 @@
 
 ## Presence and ownership
 
-A new room entry assigns `mediaSessionId = socket.id:roomGeneration`. After a
-transient Socket.IO disconnect, a still-valid detached media lease may resume its
-existing logical `mediaSessionId` when the reconnect presents the lease's original
-session proof. The socket identity and room generation still advance, so stale
-socket events remain fenced; a re-entry without a valid detached lease creates a
-new media session identity. The backend emits
+A room entry assigns `mediaSessionId = socket.id:roomGeneration`. The backend emits
 `room:media-snapshot` with `roomId`, `sessions` (UID to elected media session),
 `selfSessionId`, `media` (microphone/camera/sharing flags) and monotonic per-socket
 `revision`. `room:media-sync` requests a fresh snapshot and media state. The frontend
