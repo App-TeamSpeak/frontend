@@ -1008,9 +1008,9 @@ test('las burbujas conservan simetría, autores y ancho desde dos sesiones', asy
       const list = page.getByRole('region', { name: 'Historial de mensajes' });
       const messages = list.getByRole('article');
       const alignment = async (index: number) => messages.nth(index).evaluate(row => {
-        const bubble = row.lastElementChild!.getBoundingClientRect();
+        const avatar = row.querySelector('.room-chat-avatar')!.getBoundingClientRect();
         const bounds = row.getBoundingClientRect();
-        return bubble.right >= bounds.right - 1 ? 'right' : 'left';
+        return Math.abs(avatar.right - bounds.right) < Math.abs(avatar.left - bounds.left) ? 'right' : 'left';
       });
       await expect(messages).toHaveCount(3);
       expect(await alignment(0)).toBe(userId === 'carlos-01' ? 'right' : 'left');
@@ -1018,6 +1018,9 @@ test('las burbujas conservan simetría, autores y ancho desde dos sesiones', asy
       for (const message of await messages.all()) {
         await expect(message.locator('.room-chat-avatar')).toHaveCount(1);
         await expect(message.locator('strong')).toHaveCount(1);
+        const avatar = await message.locator('.room-chat-avatar').boundingBox();
+        const bubble = await message.locator('.room-chat-message-meta').evaluate(element => element.parentElement!.getBoundingClientRect().toJSON());
+        expect(Math.abs(avatar!.y - bubble.y)).toBeLessThanOrEqual(1);
       }
       const shortBubbleWidths = await messages.evaluateAll(rows => rows.map(row => {
         const bubble = row.querySelector('.room-chat-message-meta')?.parentElement;
@@ -1025,6 +1028,16 @@ test('las burbujas conservan simetría, autores y ancho desde dos sesiones', asy
       }));
       expect(shortBubbleWidths.every(width => width !== undefined && width > 0)).toBe(true);
       expect(new Set(shortBubbleWidths).size).toBe(1);
+      if (userId === 'us06-owner') await expect(messages.nth(1).locator('.room-chat-avatar')).toHaveText('AM');
+
+      const aside = page.getByRole('complementary', { name: 'Chat de sala' });
+      const asideBox = await aside.boundingBox();
+      const formBox = await aside.locator('form').boundingBox();
+      const listBox = await list.boundingBox();
+      expect(formBox!.y + formBox!.height).toBeLessThanOrEqual(asideBox!.y + asideBox!.height);
+      expect(listBox!.y + listBox!.height).toBeLessThanOrEqual(formBox!.y);
+      expect(await list.evaluate(element => getComputedStyle(element).overflowY)).toBe('auto');
+      expect(await aside.evaluate(element => getComputedStyle(element).overflowY)).toBe('hidden');
 
       await page.evaluate(() => {
         const emit = (window as unknown as { __roomEmitServer: (e: string, p: unknown) => void }).__roomEmitServer;
