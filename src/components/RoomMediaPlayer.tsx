@@ -1,5 +1,15 @@
 import { memo, useEffect, useRef, useState, type SyntheticEvent } from 'react';
 
+const trackStreams = new WeakMap<MediaStreamTrack, MediaStream>();
+
+function getStreamForTrack(track: MediaStreamTrack) {
+  const existing = trackStreams.get(track);
+  if (existing) return existing;
+  const created = new MediaStream([track]);
+  trackStreams.set(track, created);
+  return created;
+}
+
 type Props = {
   track: MediaStreamTrack;
   muted?: boolean;
@@ -17,7 +27,8 @@ export const RoomMediaPlayer = memo(function RoomMediaPlayer({ track, muted = fa
   useEffect(() => {
     const player = ref.current;
     if (!player) return;
-    player.srcObject = new MediaStream([track]);
+    const stream = getStreamForTrack(track);
+    if (player.srcObject !== stream) player.srcObject = stream;
     let current = true;
     setBlocked(false);
     const play = () => {

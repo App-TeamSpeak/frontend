@@ -69,24 +69,72 @@ function PresentationTile({ presentation, multiple, focused, span, onSelect }: {
 export function RoomPresentationStage({ presentations, participants, mirrorSelfCamera = false }: Props) {
   const { ref: gridRef, size } = useElementSize();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'presentation' | 'gallery'>('presentation');
+  const [camerasCollapsed, setCamerasCollapsed] = useState(false);
   const selected = presentations.find(presentation => presentationKey(presentation) === selectedId);
   const focused = presentations.length > 1 && Boolean(selected);
   const columns = focused ? Math.max(1, Math.min(presentations.length - 1, Math.floor(size.width / 128)))
     : presentationGridColumns(presentations.length, size.width, size.height);
   const rows = Math.ceil(presentations.length / columns);
+  const isGallery = viewMode === 'gallery';
+  const sidebarHidden = !isGallery && camerasCollapsed;
 
   useEffect(() => {
     if (selectedId && !selected) setSelectedId(null);
   }, [selectedId, selected]);
 
+  const activePresenter = presentations[0]?.participant;
+  const presentationSummary = presentations.length > 1
+    ? `${presentations.length} pantallas compartidas activas`
+    : activePresenter?.active
+      ? 'Estás compartiendo tu pantalla'
+      : `Presentación de ${activePresenter?.name ?? 'un participante'}`;
+
   return (
-    <div className="room-presentation-stage" role="region" aria-label="Pantallas compartidas" data-single={presentations.length === 1 || undefined}>
-      <div className="room-presentation-main">
-        {presentations.length > 1 && <div className="room-presentation-view-controls" role="group" aria-label="Vista de presentaciones">
-          <span className="min-w-0 flex-1 text-xs text-muted">{presentations.length} pantallas compartidas</span>
-          <button type="button" aria-pressed={!focused} onClick={() => setSelectedId(null)}>Cuadrícula</button>
-          <button type="button" aria-pressed={focused} onClick={() => setSelectedId(presentationKey(selected ?? presentations[0]!))}>Vista enfocada</button>
-        </div>}
+    <div
+      className="room-presentation-stage"
+      role="region"
+      aria-label="Pantallas compartidas"
+      data-single={presentations.length === 1 || undefined}
+      data-view-mode={viewMode}
+      data-cameras-collapsed={sidebarHidden || undefined}
+    >
+      <div
+        className={`room-presentation-main${isGallery ? ' room-presentation-main--hidden' : ''}`}
+        aria-hidden={isGallery || undefined}
+        inert={isGallery || undefined}
+      >
+        <div className="room-presentation-view-controls" role="group" aria-label="Vista de presentaciones">
+          {presentations.length > 1 ? (
+            <>
+              <span className="min-w-0 flex-1 text-xs text-muted">{presentations.length} pantallas compartidas</span>
+              <button type="button" aria-pressed={!focused} onClick={() => setSelectedId(null)}>Cuadrícula</button>
+              <button type="button" aria-pressed={focused} onClick={() => setSelectedId(presentationKey(selected ?? presentations[0]!))}>Vista enfocada</button>
+            </>
+          ) : (
+            <span className="min-w-0 flex-1 text-xs text-muted max-md:hidden">Presentación activa</span>
+          )}
+          <button
+            type="button"
+            aria-pressed={camerasCollapsed}
+            onClick={() => {
+              if (isGallery) setViewMode('presentation');
+              setCamerasCollapsed(collapsed => !collapsed);
+            }}
+          >
+            {camerasCollapsed ? `Mostrar cámaras (${participants.length})` : 'Ocultar cámaras'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={isGallery}
+            onClick={() => {
+              setCamerasCollapsed(false);
+              setViewMode(mode => mode === 'gallery' ? 'presentation' : 'gallery');
+            }}
+          >
+            Vista galería
+          </button>
+        </div>
         <div ref={gridRef} className={`room-presentations-grid ${focused ? 'room-presentations-grid--focused' : ''}`} style={{ '--presentation-columns': columns, '--presentation-rows': rows } as CSSProperties}>
           {presentations.map((presentation, index) => {
             const key = presentationKey(presentation);
@@ -96,9 +144,39 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
           })}
         </div>
       </div>
-      <div className="room-presentation-cameras">
-        <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
-        <PictureInPictureStrip participants={participants} mirrorSelfCamera={mirrorSelfCamera} />
+      <div
+        className={`room-presentation-cameras${isGallery ? ' room-presentation-cameras--gallery' : ''}${sidebarHidden ? ' room-presentation-cameras--collapsed' : ''}`}
+        aria-hidden={sidebarHidden || undefined}
+        inert={sidebarHidden || undefined}
+      >
+        {isGallery ? (
+          <div className="room-gallery-banner">
+            <div className="room-gallery-banner-info">
+              <p className="truncate text-xs font-semibold text-success">{presentationSummary}</p>
+              <h3 className="truncate text-sm text-muted">Participantes en sesión ({participants.length})</h3>
+            </div>
+            <button
+              type="button"
+              className="room-gallery-return-btn"
+              onClick={() => setViewMode('presentation')}
+            >
+              Volver a la presentación
+            </button>
+          </div>
+        ) : (
+          <div className="room-presentation-cameras-header">
+            <h3 className="min-w-0 flex-1 truncate text-sm text-muted">Participantes en sesión ({participants.length})</h3>
+          </div>
+        )}
+        <PictureInPictureStrip
+          participants={participants}
+          mirrorSelfCamera={mirrorSelfCamera}
+          layout={isGallery ? 'gallery' : 'sidebar'}
+          onExpandGallery={!isGallery ? () => {
+            setCamerasCollapsed(false);
+            setViewMode('gallery');
+          } : undefined}
+        />
       </div>
     </div>
   );

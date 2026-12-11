@@ -53,16 +53,65 @@ describe('RoomPresentationStage', () => {
     expect(screen.getByLabelText('Pantalla de Persona 1')).toBe(localPlayer);
   });
 
-  it('exposes all six participants and keeps focus isolated to each viewer', () => {
+  it('exposes all six participants directly and keeps focus and gallery view isolated to each viewer', () => {
     const presentations = scenario(6);
     const participants = presentations.map(({ participant }) => participant);
     const first = render(<RoomPresentationStage presentations={presentations} participants={participants} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
-    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 6');
+    for (const participant of participants) {
+      expect(screen.getByRole('article', { name: `Miniatura de ${participant.name}` })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Vista galería' }));
+    expect(screen.getByRole('button', { name: 'Volver a la presentación' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ampliar presentación de Persona 6' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la presentación' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ampliar presentación de Persona 6' }));
     expect(screen.getByRole('button', { name: 'Vista enfocada' })).toHaveAttribute('aria-pressed', 'true');
     first.unmount();
     render(<RoomPresentationStage presentations={presentations} participants={participants} />);
     expect(screen.getByRole('button', { name: 'Cuadrícula' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Vista galería' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('scales to 5, 12 and 20 participants while keeping camera and screen players mounted across layout toggles', async () => {
+    const baseScreens = scenario(1);
+    const participants20 = Array.from({ length: 20 }, (_, index) => ({
+      id: `p-${index}`,
+      name: `Participante ${index + 1}`,
+      initials: 'P',
+      microphone: index % 2 === 0 ? 'on' as const : 'off' as const,
+      camera: 'on' as const,
+      active: index === 0,
+      sharing: index === 0,
+      mediaStateKnown: true,
+      cameraTrack: Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', stop: vi.fn() }) as unknown as MediaStreamTrack,
+    }));
+    const { rerender } = render(
+      <RoomPresentationStage presentations={baseScreens} participants={participants20.slice(0, 5)} />,
+    );
+    expect(screen.getByText('Participantes en sesión (5)')).toBeInTheDocument();
+    const initialVideos = screen.getAllByLabelText(/Pantalla de|Cámara de/) as HTMLVideoElement[];
+    await waitFor(() => expect(initialVideos.every(video => video.srcObject)).toBe(true));
+    const initialStreams = initialVideos.map(video => video.srcObject);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Vista galería' }));
+    expect(screen.getByRole('button', { name: 'Volver a la presentación' })).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/Pantalla de|Cámara de/)).toEqual(initialVideos);
+    expect(initialVideos.map(video => video.srcObject)).toEqual(initialStreams);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a la presentación' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ocultar cámaras' }));
+    expect(screen.getByRole('button', { name: 'Mostrar cámaras (5)' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByLabelText(/Pantalla de|Cámara de/)).toEqual(initialVideos);
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar cámaras (5)' }));
+
+    rerender(<RoomPresentationStage presentations={baseScreens} participants={participants20.slice(0, 12)} />);
+    expect(screen.getAllByRole('article', { name: /Miniatura de/ })).toHaveLength(12);
+
+    rerender(<RoomPresentationStage presentations={baseScreens} participants={participants20} />);
+    const renderedNames = screen.getAllByRole('article', { name: /Miniatura de/ }).map(el => el.getAttribute('aria-label'));
+    expect(renderedNames).toHaveLength(20);
+    expect(renderedNames[4]).toBe('Miniatura de Participante 5');
+    expect(renderedNames[19]).toBe('Miniatura de Participante 20');
+    expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
   });
 });

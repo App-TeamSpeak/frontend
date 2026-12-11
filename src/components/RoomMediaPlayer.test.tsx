@@ -65,4 +65,29 @@ describe('RoomMediaPlayer', () => {
     await waitFor(() => expect(streams).toHaveLength(2));
     expect(streams[1]?.tracks[0]).toBe(nextTrack);
   });
+
+  it('reuses a single MediaStream per track across non-track prop changes and remounts', async () => {
+    const streams: Array<{ tracks: MediaStreamTrack[] }> = [];
+    class RecordingMediaStream {
+      constructor(readonly tracks: MediaStreamTrack[]) { streams.push(this); }
+    }
+    vi.stubGlobal('MediaStream', RecordingMediaStream);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' }) as unknown as MediaStreamTrack;
+
+    const { rerender, unmount } = render(<RoomMediaPlayer track={track} label="Cámara estable" className="w-40" />);
+    const player = screen.getByLabelText('Cámara estable') as HTMLVideoElement;
+    await waitFor(() => expect(player.srcObject).toBe(streams[0]));
+
+    rerender(<RoomMediaPlayer track={track} label="Cámara estable" className="w-full" mirrorPreview />);
+    expect(streams).toHaveLength(1);
+    expect(player.srcObject).toBe(streams[0]);
+    expect(pause).not.toHaveBeenCalled();
+
+    unmount();
+    render(<RoomMediaPlayer track={track} label="Cámara estable" />);
+    expect(streams).toHaveLength(1);
+    expect((screen.getByLabelText('Cámara estable') as HTMLVideoElement).srcObject).toBe(streams[0]);
+  });
 });
