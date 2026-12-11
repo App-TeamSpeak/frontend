@@ -1711,12 +1711,12 @@ describe('RoomPage', () => {
     const firstTone = avatarsByText('Primero');
     expect(firstTone).toBeDefined();
     expect(avatarsByText('En vivo')).toBe(firstTone);
-    expect(avatarsByText('Segundo')).toBeUndefined();
-    expect(avatarsByText('Tercero')).toBeUndefined();
-    expect(avatarsByText('Mío')).toBeUndefined();
+    expect(avatarsByText('Segundo')).toBe(firstTone);
+    expect(avatarsByText('Tercero')).toBe(firstTone);
+    expect(avatarsByText('Mío')).toContain('room-chat-avatar');
   });
 
-  it('muestra nombre y apellido en historial, paginación y tiempo real agrupando remitentes y conservando Usuario eliminado', async () => {
+  it('muestra remitente, avatar y encabezado en cada mensaje consecutivo', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages
       .mockResolvedValueOnce({
@@ -1761,10 +1761,10 @@ describe('RoomPage', () => {
     };
 
     expect(senderFor('Mensaje antiguo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
-    expect(senderFor('Mensaje inicial')).toEqual({ sender: undefined, initials: undefined });
+    expect(senderFor('Mensaje inicial')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje en vivo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
-    expect(senderFor('Mensaje propio')).toEqual({ sender: undefined, initials: undefined });
-    expect(screen.getByRole('article', { name: 'Mensaje propio' })).toHaveClass('justify-end');
+    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'T' });
+    expect(screen.getByText('Mensaje propio').closest('.room-chat-message')).toHaveClass('justify-end');
     expect(senderFor('Mensaje anónimo')).toEqual({ sender: 'Usuario eliminado', initials: 'UE' });
   });
 
