@@ -41,7 +41,7 @@ async function correlatePair(report: RTCStatsReport) {
     const local = fingerprint(transport.localCertificateId);
     const remote = fingerprint(transport.remoteCertificateId);
     if (!local || !remote) continue;
-    const candidate = [local, remote].sort().join(':');
+    const candidate = [local, remote].sort((left, right) => left.localeCompare(right, 'en')).join(':');
     if (pair && pair !== candidate) return undefined;
     pair = candidate;
   }
