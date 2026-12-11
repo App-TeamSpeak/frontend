@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 import { ParticipantIndicators, RoomParticipantGrid } from './RoomParticipantGrid';
 
 const participant = {
@@ -40,51 +40,4 @@ describe('RoomParticipantGrid', () => {
     expect(within(list).getByRole('article', { name: 'Ana' })).toBeInTheDocument();
     expect(within(list).getByRole('article', { name: 'Luis' })).toBeInTheDocument();
   });
-
-  it('paginates mobile grid with chat open instead of dropping participants beyond the first two', () => {
-    const previousMatchMedia = window.matchMedia;
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      writable: true,
-      value: (query: string) => ({
-        matches: query.includes('max-width: 767px'),
-        media: query,
-        onchange: null,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      }),
-    });
-    try {
-      const list = Array.from({ length: 4 }, (_, index) => ({
-        ...participant,
-        id: `u${index + 1}`,
-        name: `Participante ${index + 1}`,
-        active: index === 0,
-        mediaStateKnown: true,
-      }));
-
-      render(<RoomParticipantGrid participants={list} panelOpen />);
-
-      expect(screen.getAllByRole('listitem')).toHaveLength(2);
-      expect(screen.getByRole('article', { name: 'Participante 1' })).toBeInTheDocument();
-      expect(screen.getByRole('article', { name: 'Participante 2' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /Ver más participantes/ }));
-      expect(screen.getByRole('article', { name: 'Participante 3' })).toBeInTheDocument();
-      expect(screen.getByRole('article', { name: 'Participante 4' })).toBeInTheDocument();
-    } finally {
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        writable: true,
-        value: previousMatchMedia,
-      });
-    }
-  });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });

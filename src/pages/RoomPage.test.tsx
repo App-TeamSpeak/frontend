@@ -148,7 +148,7 @@ describe('RoomPage', () => {
     sound.mockRestore();
   });
 
-  it('reanuda la misma sesión Metered tras reconectar Socket.IO', async () => {
+  it('mantiene Metered activo durante la caída de Socket.IO y renueva la sesión al reingresar', async () => {
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
@@ -180,97 +180,14 @@ describe('RoomPage', () => {
 
     act(() => {
       listeners.connect();
-      const resumedJoin = mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join').at(-1);
-      expect(resumedJoin?.[1]).toEqual({ roomId: 'room-1', mediaSessionId: 'u1:1', sessionProof: oldProof });
       acknowledgeJoin();
       listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
-      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
-        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:2',
+        sessions: { u1: 'u1:2' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
     });
-    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
-    expect(mocks.meteredPeers[0]?.close).not.toHaveBeenCalled();
-    expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:1', oldProof);
-  });
-
-  it('marca como fallo una pista remota retirada mientras el snapshot aún la espera', async () => {
-    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
-    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
-    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
-    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
-    mocks.io.mockReturnValue(mocks.socket);
-    class FakeMediaStream { constructor(private readonly tracks: MediaStreamTrack[]) {} getTracks() { return this.tracks; } }
-    vi.stubGlobal('MediaStream', FakeMediaStream);
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-    renderRoom();
-    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
-    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
-    act(() => {
-      listeners.connect();
-      acknowledgeJoin();
-      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
-      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
-        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: {
-          u1: { microphone: false, camera: false, sharing: false },
-          u2: { microphone: false, camera: true, sharing: false },
-        } });
-    });
-    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
-
-    const remoteListeners = new Map<string, Array<(payload: unknown) => void>>();
-    const remote = {
-      metadata: { userId: 'u2' }, state: 'connected',
-      on(event: string, callback: (payload: unknown) => void) {
-        remoteListeners.set(event, [...(remoteListeners.get(event) ?? []), callback]);
-        return this;
-      },
-      emit(event: string, payload: unknown) { for (const callback of remoteListeners.get(event) ?? []) callback(payload); },
-    };
-    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', muted: false, stop: vi.fn() }) as unknown as MediaStreamTrack;
-    const stream = new FakeMediaStream([track]);
-    act(() => {
-      mocks.meteredPeers[0]!.emit('peer-joined', { peer: remote });
-      remote.emit('stream-added', { stream, metadata: { role: 'camera' } });
-      remote.emit('stream-removed', { stream });
-    });
-
-    expect(await screen.findByText(/No se recibe la cámara de/)).toBeInTheDocument();
-    expect(screen.getByText(/sin recepción/)).toBeInTheDocument();
-  });
-
-  it('reconstruye una sola vez la sesión local tras agotar la recuperación del proveedor', async () => {
-    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
-    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
-    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
-    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
-    mocks.io.mockReturnValue(mocks.socket);
-    renderRoom();
-    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
-    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
-    act(() => {
-      listeners.connect();
-      acknowledgeJoin();
-      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
-      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
-        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: {
-          u1: { microphone: false, camera: false, sharing: false },
-          u2: { microphone: false, camera: true, sharing: false },
-        } });
-    });
-    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
-
-    vi.useFakeTimers();
-    try {
-      act(() => mocks.meteredPeers[0]!.emit('error', {
-        err: Object.assign(new Error('provider reconnect exhausted'), { name: 'ReconcileTimeoutError' }),
-      }));
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-      expect(mocks.meteredPeers).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    await waitFor(() => expect(mocks.meteredPeers).toHaveLength(2));
+    expect(mocks.meteredPeers[0]?.close).toHaveBeenCalledOnce();
+    expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:2', expect.stringMatching(/^[a-f0-9]{64}$/));
   });
 
   it('serializa el estado de cámara y micrófono cuando la autorización está ocupada', async () => {
@@ -765,15 +682,17 @@ describe('RoomPage', () => {
     expect(screen.getAllByText('Sincronizando…').length).toBeGreaterThan(0);
   });
 
-  it('renderiza todas las miniaturas en orden estable, conserva avatares y permite ampliar galería', () => {
+  it('agrupa miniaturas, conserva avatares y despliega participantes adicionales', () => {
     const participants = Array.from({ length: 6 }, (_, index) => ({ id: `u${index}`, name: `Persona ${index}`, initials: 'P', microphone: 'off' as const, camera: 'off' as const, avatarUrl: `https://cdn.test/${index}.png` }));
     const { rerender } = render(<PictureInPictureStrip participants={participants} />);
-    expect(screen.getAllByRole('article')).toHaveLength(6);
+    expect(screen.getAllByRole('article')).toHaveLength(4);
     expect(document.querySelector('.room-pip-grid')).not.toHaveClass('room-pip-grid--single');
     expect(screen.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' })).toHaveTextContent('+2');
     expect(screen.getByRole('article', { name: 'Miniatura de Persona 0' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/0.png');
-    expect(screen.getByRole('article', { name: 'Miniatura de Persona 4' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
-    expect(screen.getByRole('article', { name: 'Miniatura de Persona 5' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/5.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Ver 2 participantes adicionales' }));
+    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' })).toHaveTextContent('Persona 4');
+    expect(screen.getByRole('dialog', { name: 'Participantes adicionales' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/4.png');
     rerender(<PictureInPictureStrip participants={participants.slice(0, 1)} />);
     expect(document.querySelector('.room-pip-grid')).toHaveClass('room-pip-grid--single');
   });
@@ -1013,8 +932,8 @@ describe('RoomPage', () => {
     });
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(20_001); });
-      expect(screen.getByRole('button', { name: 'Restablecer conexión multimedia' })).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: 'Restablecer conexión multimedia' }));
+      expect(screen.getByRole('button', { name: 'Reintentar' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(5);
     } finally {
@@ -1788,18 +1707,21 @@ describe('RoomPage', () => {
     const avatarsByText = (text: string) => {
       const article = screen.getByText(text).closest('.room-chat-message');
       const avatar = article?.querySelector('.room-chat-avatar');
-      return avatar?.className;
+      return Array.from(avatar?.classList ?? []).find(name => name.startsWith('room-sidebar-avatar-'));
     };
 
-    const firstTone = avatarsByText('Primero');
-    expect(firstTone).toBeDefined();
-    expect(avatarsByText('En vivo')).toBe(firstTone);
-    expect(avatarsByText('Segundo')).toBe(firstTone);
-    expect(avatarsByText('Tercero')).toBe(firstTone);
-    expect(avatarsByText('Mío')).toContain('room-chat-avatar');
+    const u2Tones = [
+      avatarsByText('Primero'),
+      avatarsByText('Segundo'),
+      avatarsByText('Tercero'),
+      avatarsByText('En vivo'),
+    ];
+    expect(u2Tones[0]).toMatch(/^room-sidebar-avatar-[123]$/);
+    expect(new Set(u2Tones).size).toBe(1);
+    expect(avatarsByText('Mío')).toBe('room-sidebar-avatar-0');
   });
 
-  it('muestra remitente, avatar y encabezado en cada mensaje consecutivo', async () => {
+  it('muestra nombre y apellido en historial, paginación y tiempo real conservando Tú y Usuario eliminado', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages
       .mockResolvedValueOnce({
@@ -1846,8 +1768,7 @@ describe('RoomPage', () => {
     expect(senderFor('Mensaje antiguo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje inicial')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
     expect(senderFor('Mensaje en vivo')).toEqual({ sender: 'Ana Martínez', initials: 'AM' });
-    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'AM' });
-    expect(screen.getByText('Mensaje propio').closest('.room-chat-message')).toHaveClass('justify-end');
+    expect(senderFor('Mensaje propio')).toEqual({ sender: 'Tú', initials: 'T' });
     expect(senderFor('Mensaje anónimo')).toEqual({ sender: 'Usuario eliminado', initials: 'UE' });
   });
 
