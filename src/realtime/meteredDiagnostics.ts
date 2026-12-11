@@ -6,6 +6,7 @@ type PeerSample = {
   connection: number;
   negotiation: number;
   pc?: RemotePeer['pc'];
+  pairCorrelation?: string;
   stopObserving?: () => void;
 };
 type Stat = RTCStats & {
@@ -20,6 +21,38 @@ const rtpFields = [
   'bytesSent', 'bytesReceived', 'packetsSent', 'packetsReceived', 'packetsLost', 'framesEncoded',
   'framesDecoded', 'framesPerSecond', 'jitter',
 ] as const;
+
+async function correlatePair(report: RTCStatsReport) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return undefined;
+
+  const fingerprint = (id: string | undefined) => {
+    if (!id) return undefined;
+    const certificate = report.get(id) as (RTCStats & { fingerprint?: string }) | undefined;
+    if (certificate?.type !== 'certificate' || typeof certificate.fingerprint !== 'string') return undefined;
+    const normalized = certificate.fingerprint.replaceAll(':', '').toLowerCase();
+    return /^(?:[a-f0-9]{2}){20,64}$/.test(normalized) ? normalized : undefined;
+  };
+
+  let pair: string | undefined;
+  for (const row of report.values() as Iterable<RTCStats>) {
+    if (row.type !== 'transport') continue;
+    const transport = row as RTCTransportStats;
+    const local = fingerprint(transport.localCertificateId);
+    const remote = fingerprint(transport.remoteCertificateId);
+    if (!local || !remote) continue;
+    const candidate = [local, remote].sort().join(':');
+    if (pair && pair !== candidate) return undefined;
+    pair = candidate;
+  }
+  if (!pair) return undefined;
+
+  try {
+    const context = new TextEncoder().encode('TeamSpeak A/V DTLS pair v1:' + pair);
+    const hash = new Uint8Array(await subtle.digest('SHA-256', context));
+    return Array.from(hash.subarray(0, 8), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { return undefined; }
+}
 
 function summarizeStats(pc: RTCPeerConnection, report: RTCStatsReport, roles: WeakMap<MediaStreamTrack, MediaKind>) {
   const rows = Array.from(report.values()) as Stat[];
@@ -120,6 +153,7 @@ export class MeteredDiagnostics {
       peer.pc = pc;
       peer.connection++;
       peer.negotiation = 0;
+      peer.pairCorrelation = undefined;
       const signalingChanged = () => {
         const signalingState = pc.signalingState;
         if (signalingState === 'have-local-offer' || signalingState === 'have-remote-offer') peer.negotiation++;
@@ -153,8 +187,12 @@ export class MeteredDiagnostics {
         try {
           const report = await browserPc.getStats();
           if (this.closed || this.peers.get(remote) !== peer || remote.pc !== pc) return;
+          const pairCorrelation = peer.pairCorrelation ?? await correlatePair(report);
+          if (this.closed || this.peers.get(remote) !== peer || remote.pc !== pc) return;
+          peer.pairCorrelation = pairCorrelation;
           console.info('[TeamSpeak A/V]', {
             at: new Date().toISOString(), event: 'rtp', session: this.session, peer: peer.label, connection, negotiation: peer.negotiation,
+            ...(pairCorrelation ? { pairCorrelation } : {}),
             connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState, signalingState: pc.signalingState,
             ...summarizeStats(browserPc, report, this.trackRoles),
           });

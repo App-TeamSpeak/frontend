@@ -67,8 +67,15 @@ reload. Filter console output to `[TeamSpeak A/V]`. Records use per-tab aliases 
 include 10-second samples of ICE, the selected pair, RTP counters, and track state,
 plus signaling transitions, peer events and token/state-ack outcomes. The negotiation
 number counts locally observed offers on each connection. Counter deltas are comparable within
-the same peer, connection, and media section. Remove the storage key and reload
-to stop. Logs omit candidate addresses, tokens and SDP.
+the same peer, connection, and media section. Enable sampling in both test tabs and
+match their `pairCorrelation` values to compare the two directions of the same DTLS
+connection. The browser derives this 16-digit hexadecimal alias from the sorted
+certificate fingerprints with SHA-256, stores only the alias for the connection,
+and recomputes it when the peer connection is replaced. A replacement that uses
+new certificates gets a new alias. Samples omit the alias when certificate stats
+or Web Crypto are unavailable, or when transports identify different certificate
+pairs. Remove the storage key and reload to stop. Logs omit candidate addresses,
+tokens, SDP, and the certificate fingerprints and identifiers.
 
 ## Legacy receipt monitor
 
