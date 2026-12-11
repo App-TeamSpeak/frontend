@@ -187,13 +187,6 @@
     pointer-events: auto;
   }
 
-  .room-chat-message {
-    border: 1px solid rgb(100 116 139 / 24%);
-    border-radius: 0.75rem;
-    background: rgb(30 41 59 / 38%);
-    padding: 0.625rem 0.75rem;
-  }
-
   .room-header details > div {
     transform-origin: top right;
   }
