@@ -9,7 +9,7 @@ import { RoomAvDialog, type RoomAvDialogKind } from '../components/RoomAvDialog'
 import { roomContentClass, roomMediaToolbarClass, roomStageClass } from '../components/roomLayout';
 import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
-import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
+import { RoomPresentationStage } from '../components/RoomPresentationStage';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 import { liveTrack, presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
@@ -200,21 +200,8 @@ function RoomView({ roomId }: { roomId: string }) {
     </details></div></header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chat.state.announcement}</p><div className={`${roomContentClass} ${showChat ? 'room-content--chat-open' : ''}`}><div className={`${roomStageClass} focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-[-3px]`} role="region" aria-labelledby="participants-title" tabIndex={0}><div className="-mx-2 flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter || !participantsSynced ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes{participantsSynced && <span aria-hidden="true"> · {participants.length}</span>}</h2>
       {showConnectionBanner ? <RoomConnectionBanner message={connectionBannerMessage} error={realtime === 'error'} canRetry={canRetry} onRetry={retryJoin} /> : connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
       </div>{roster.announcement && <p className={`room-presence-notice mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${roster.announcement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={roster.announcement.kind} aria-hidden="true">{roster.announcement.text}</p>}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{presentationAnnouncement}</p>{showConnectionState && connectionPhase ? <RoomConnectionState phase={connectionPhase} detail={connectionStateDetail} canRetry={canRetry} onRetry={retryJoin} onCancel={() => setAvDialog('leave')} onContinueChat={session.actions.useChatOnly} /> : <>{presenters.length > 1 ? (
-        <div className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2" role="region" aria-label="Pantallas compartidas">
-          {presenters.map(activePresenter => <RoomPresentation
-            key={activePresenter.id ?? activePresenter.name}
-            presenter={activePresenter}
-            participants={[]}
-            screenTrack={activePresenter.active ? tracksFor(activePresenter)?.screen : liveTrack(tracksFor(activePresenter)?.screen)}
-            panelOpen={showChat}
-            showParticipants={false}
-            mirrorSelfCamera={mirrorSelfCamera}
-          />)}
-          <PictureInPictureStrip participants={thumbnails} mirrorSelfCamera={mirrorSelfCamera} />
-        </div>
-      ) : presenter ? (
-        <RoomPresentation presenter={presenter} participants={thumbnails} screenTrack={presenter.active ? tracksFor(presenter)?.screen : liveTrack(tracksFor(presenter)?.screen)} panelOpen={showChat} mirrorSelfCamera={mirrorSelfCamera} />
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{presentationAnnouncement}</p>{showConnectionState && connectionPhase ? <RoomConnectionState phase={connectionPhase} detail={connectionStateDetail} canRetry={canRetry} onRetry={retryJoin} onCancel={() => setAvDialog('leave')} onContinueChat={session.actions.useChatOnly} /> : <>{presenter ? (
+        <RoomPresentationStage presentations={presenters.map(participant => ({ participant, screenTrack: participant.active ? tracksFor(participant)?.screen : liveTrack(tracksFor(participant)?.screen) }))} participants={thumbnails} mirrorSelfCamera={mirrorSelfCamera} />
       ) : (
         <RoomParticipantGrid key={roomId} participants={thumbnails} panelOpen={showChat} mirrorSelfCamera={mirrorSelfCamera} />
       )}
