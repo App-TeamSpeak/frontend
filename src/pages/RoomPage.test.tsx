@@ -339,9 +339,7 @@ describe('RoomPage', () => {
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
     vi.mocked(navigator.mediaDevices.getDisplayMedia).mockRejectedValue(new DOMException('Selección cancelada', 'NotAllowedError'));
     fireEvent.click(screen.getByRole('button', { name: 'Compartir pantalla' }));
-    await waitFor(() => expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({
-      video: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 5, max: 10 } }, audio: false,
-    }));
+    await waitFor(() => expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false }));
   });
 
   it('reconcilia snapshots repetidos sin crear proveedores Metered duplicados', async () => {
@@ -1015,8 +1013,8 @@ describe('RoomPage', () => {
     });
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(20_001); });
-      expect(screen.getByRole('button', { name: 'Reintentar' })).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      expect(screen.getByRole('button', { name: 'Restablecer conexión multimedia' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Restablecer conexión multimedia' }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(mocks.socket.emit.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(5);
     } finally {

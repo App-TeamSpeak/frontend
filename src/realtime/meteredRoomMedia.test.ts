@@ -473,13 +473,16 @@ describe('MeteredRoomMedia session stability', () => {
     await session.enable('camera');
     await session.enable('screen');
     const peer = sdkState.instances[0] as unknown as { added: Array<{ stream: MediaStream; metadata: unknown }> };
-    expect(getUserMedia).toHaveBeenNthCalledWith(1, { audio: true, video: false });
+    expect(getUserMedia).toHaveBeenNthCalledWith(1, { audio: {
+      echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+    }, video: false });
     expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: false, video: {
-      width: { ideal: 854, max: 854 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 20, max: 20 },
+      width: { ideal: 640, max: 640 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 20, max: 20 },
     } });
-    expect(getDisplayMedia).toHaveBeenCalledWith({ video: {
-      width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 5, max: 10 },
-    }, audio: false });
+    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
+    expect(screen.track.applyConstraints).toHaveBeenCalledWith({
+      width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 10, max: 10 },
+    });
     expect(peer.added.map(item => item.metadata)).toEqual([
       { role: 'microphone', label: 'microphone' },
       { role: 'camera', label: 'camera' },

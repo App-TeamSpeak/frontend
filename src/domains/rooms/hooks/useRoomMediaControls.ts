@@ -7,7 +7,7 @@ export type RoomMediaControlSession = {
   enable(kind: MediaKind): Promise<void>;
   toggle(kind: MediaKind): Promise<void>;
   retryConnections?(): number;
-  retry?(): Promise<boolean>;
+  retry?(force?: boolean): Promise<boolean>;
   readonly canRetry?: boolean;
   adoptLocalTracks?(tracks: Partial<Record<MediaKind, MediaStreamTrack>>): void | Promise<void>;
 };
@@ -80,7 +80,7 @@ export function useRoomMediaControls({ provider, isConnected, currentSession, se
         return;
       }
       onMeteredRetryStart();
-      void session.retry().then(retried => {
+      void session.retry(true).then(retried => {
         if (currentSession() !== session) return;
         onMeteredRetryFinish(session, retried);
         if (retried) setNotice(null);

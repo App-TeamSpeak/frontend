@@ -37,9 +37,9 @@ export type MeteredQualityProfiles = {
 };
 
 export const defaultMeteredQualityProfiles: MeteredQualityProfiles = {
-  cameraNormal: { width: { ideal: 854, max: 854 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 20, max: 20 } },
+  cameraNormal: { width: { ideal: 640, max: 640 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 20, max: 20 } },
   cameraDegraded: { width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 } },
-  screen: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 5, max: 10 } },
+  screen: { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 10, max: 10 } },
 };
 
 function cameraConstraints(profiles: MeteredQualityProfiles): Record<QualityProfile, MediaTrackConstraints> {
@@ -67,6 +67,16 @@ function stateForPeer(state: string): MediaState {
   if (state === 'reconnecting') return 'disconnected';
   if (state === 'closed') return 'closed';
   return 'connecting';
+}
+
+async function captureWithFallback<T>(capture: () => Promise<T>, fallback: () => Promise<T>): Promise<T> {
+  try {
+    return await capture();
+  } catch (error) {
+    const name = error instanceof Error ? error.name : '';
+    if (name !== 'OverconstrainedError') throw error;
+    return fallback();
+  }
 }
 
 export class MeteredRoomMedia {
@@ -370,12 +380,16 @@ export class MeteredRoomMedia {
     let stream: MediaStream;
     try {
       stream = kind === 'screen'
-        ? await navigator.mediaDevices.getDisplayMedia({
-            video: this.qualityProfiles.screen, audio: false,
-          })
-        : await navigator.mediaDevices.getUserMedia(kind === 'microphone'
-          ? { audio: true, video: false }
-          : { audio: false, video: cameraConstraints(this.qualityProfiles)[this.qualityProfile] });
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+        : kind === 'microphone'
+          ? await captureWithFallback(
+              () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }),
+              () => navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+            )
+          : await captureWithFallback(
+              () => navigator.mediaDevices.getUserMedia({ audio: false, video: cameraConstraints(this.qualityProfiles)[this.qualityProfile] }),
+              () => navigator.mediaDevices.getUserMedia({ audio: false, video: true }),
+            );
     } catch (error) {
       if (!this.isCurrentMediaGeneration(kind, generation)) return;
       throw error;

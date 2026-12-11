@@ -226,7 +226,7 @@ function RoomView({ roomId }: { roomId: string }) {
         <span>Solo visible para ti · {blockedDevicesMessage}</span>
         <button type="button" className="min-h-11 rounded-lg border border-border px-2 text-link" onClick={() => setAvDialog('guide')}>Cómo habilitar</button>
       </div>}
-      {recoveringAv && <div className="mx-auto my-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-link bg-subtle px-3 py-2 text-xs text-link" role="status" aria-live="polite"><span>Reconectando transmisión WebRTC… El chat sigue disponible.</span><button type="button" className="min-h-8 rounded-lg border border-border px-3 font-semibold hover:bg-surface" onClick={retryMediaConnections}>Reintentar</button></div>}
+      {recoveringAv && <div className="mx-auto my-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-link bg-subtle px-3 py-2 text-xs text-link" role="status" aria-live="polite"><span>Reconectando transmisión WebRTC… El chat sigue disponible.</span><button type="button" className="min-h-8 rounded-lg border border-border px-3 font-semibold hover:bg-surface" onClick={retryMediaConnections}>Restablecer conexión multimedia</button></div>}
       {visibleAvDialog && <RoomAvDialog
         key={visibleAvDialog}
         kind={visibleAvDialog}
