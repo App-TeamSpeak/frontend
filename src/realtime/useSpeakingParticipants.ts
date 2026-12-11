@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const minimumRms = 0.025;
 const releaseMs = 450;
@@ -6,35 +6,38 @@ const releaseMs = 450;
 export function useSpeakingParticipants(tracks: ReadonlyMap<string, MediaStreamTrack>) {
   const [speaking, setSpeaking] = useState<ReadonlySet<string>>(() => new Set());
 
-  const contextRef = useRef<AudioContext | null>(null);
+  const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
   const hasTracks = tracks.size > 0;
 
   useEffect(() => {
     if (!hasTracks || typeof AudioContext !== 'function') return;
-    let context: AudioContext;
-    try {
-      context = new AudioContext();
-    } catch {
-      return;
-    }
-    contextRef.current = context;
+    let context: AudioContext | null = null;
     const resume = () => {
+      if (!context) {
+        try {
+          context = new AudioContext();
+          setAudioContext(context);
+        } catch {
+          return;
+        }
+      }
       if (context.state === 'suspended') void context.resume().catch(() => {});
     };
-    resume();
-    window.addEventListener('pointerdown', resume);
+    // Tracks can arrive before any interaction when opening a room URL directly.
+    if (navigator.userActivation?.hasBeenActive) resume();
+    window.addEventListener('click', resume);
     window.addEventListener('keydown', resume);
     return () => {
-      contextRef.current = null;
-      window.removeEventListener('pointerdown', resume);
+      setAudioContext(null);
+      window.removeEventListener('click', resume);
       window.removeEventListener('keydown', resume);
-      void context.close().catch(() => {});
+      if (context) void context.close().catch(() => {});
     };
   }, [hasTracks]);
 
   useEffect(() => {
-    const context = contextRef.current;
-    if (!context) return;
+    const context = audioContext;
+    if (!hasTracks || !context || context.state === 'closed') return;
     const samples = new Float32Array(1024);
     const inputs = [...tracks].flatMap(([id, track]) => {
       if (track.readyState !== 'live') return [];
@@ -72,7 +75,7 @@ export function useSpeakingParticipants(tracks: ReadonlyMap<string, MediaStreamT
       for (const input of inputs) input.source.disconnect();
       setSpeaking(current => current.size ? new Set() : current);
     };
-  }, [tracks]);
+  }, [tracks, audioContext, hasTracks]);
 
   return speaking;
 }
