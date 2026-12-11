@@ -53,23 +53,30 @@ export function bindRoomParticipantEvents(socket: Socket, context: ParticipantEv
     legacyMedia.current()?.removeParticipant(userId);
     roster.remove(userId);
   };
-  const onMediaState = ({ fromUserId, payload }: { fromUserId?: string; payload?: { microphone?: boolean; camera?: boolean } }) => {
+  const onMediaState = ({ fromUserId, fromSessionId, payload }: { fromUserId?: string; fromSessionId?: string; payload?: { microphone?: boolean; camera?: boolean } }) => {
     if (!membership.isCurrent()) return;
     if (!membership.isJoined()) {
       if (membership.isJoining()) queuePending.mediaState(fromUserId, payload);
       return;
     }
-    if (membership.ownsMediaSession()) { presence.requestSnapshot(); return; }
+    if (membership.ownsMediaSession()) {
+      // The backend replays aggregate states after each snapshot without a source session.
+      if (fromSessionId) presence.requestSnapshot();
+      return;
+    }
     if (fromUserId) legacyMedia.current()?.expectVideo(fromUserId, Boolean(payload?.camera));
     roster.applyMediaState(fromUserId, payload ?? {});
   };
-  const onScreenState = ({ fromUserId, payload }: { fromUserId?: string; payload?: { sharing?: boolean } }) => {
+  const onScreenState = ({ fromUserId, fromSessionId, payload }: { fromUserId?: string; fromSessionId?: string; payload?: { sharing?: boolean } }) => {
     if (!membership.isCurrent()) return;
     if (!membership.isJoined()) {
       if (membership.isJoining()) queuePending.screenState(fromUserId, payload);
       return;
     }
-    if (membership.ownsMediaSession()) { presence.requestSnapshot(); return; }
+    if (membership.ownsMediaSession()) {
+      if (fromSessionId) presence.requestSnapshot();
+      return;
+    }
     if (!fromUserId || fromUserId === currentUserId || typeof payload?.sharing !== 'boolean') return;
     roster.applyScreenState(fromUserId, payload.sharing);
   };

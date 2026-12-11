@@ -8,6 +8,7 @@ vi.mock('@metered-ca/realtime', () => ({
     private readonly listeners = new Map<string, Array<(payload: unknown) => void>>();
     readonly remotePeers: unknown[] = [];
     joined = false;
+    state = 'idle';
     channel?: string;
     readonly added: Array<{ stream: MediaStream; metadata: unknown }> = [];
     readonly removed: MediaStream[] = [];
@@ -22,13 +23,18 @@ vi.mock('@metered-ca/realtime', () => ({
       this.channel = channel;
       await this.options.tokenProvider();
       this.joined = true;
+      this.state = 'joined';
     }
     emit(event: string, payload: unknown) {
+      if (event === 'state-change') this.state = (payload as { to: string }).to;
       for (const handler of this.listeners.get(event) ?? []) handler(payload);
     }
     addStream(stream: MediaStream, metadata: unknown) { this.added.push({ stream, metadata }); }
-    removeStream(stream: MediaStream) { this.removed.push(stream); }
-    async close() { this.joined = false; }
+    removeStream(stream: MediaStream) {
+      if (this.state === 'closed') throw new Error('SDK cannot remove streams after close');
+      this.removed.push(stream);
+    }
+    async close() { this.joined = false; this.state = 'closed'; }
   },
 }));
 
@@ -48,6 +54,35 @@ function stream() {
     kind: 'video', readyState: 'live', stop: vi.fn(),
   }) as unknown as MediaStreamTrack;
   return { track, stream: new FakeMediaStream([track]) as unknown as MediaStream };
+}
+
+function remotePeer(userId = 'guest') {
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
+  return {
+    metadata: { userId },
+    state: 'connected',
+    on(event: string, handler: (payload: unknown) => void) {
+      const handlers = listeners.get(event) ?? [];
+      handlers.push(handler);
+      listeners.set(event, handlers);
+      return this;
+    },
+    emit(event: string, payload: unknown) {
+      for (const handler of listeners.get(event) ?? []) handler(payload);
+    },
+  };
+}
+
+async function startRemoteSession() {
+  const onRemote = vi.fn();
+  const onPeerState = vi.fn();
+  const session = new MeteredRoomMedia({
+    token: async () => ({ token: 'signed', channel: 'room', expiresInSeconds: 300 }),
+    onLocal: vi.fn(), onRemote, onPeerState, onRoomState: vi.fn(), onError: vi.fn(),
+  });
+  await vi.waitFor(() => expect(sdkState.instances[0]?.joined).toBe(true));
+  const peer = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+  return { session, peer, onRemote, onPeerState };
 }
 
 function manager(token = vi.fn().mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 }), onLocal = vi.fn(), onError = vi.fn()) {
@@ -174,6 +209,69 @@ describe('MeteredRoomMedia session stability', () => {
     await session.close();
   });
 
+  it('keeps initially muted live camera and screen tracks until their own end', async () => {
+    const { session, peer, onRemote } = await startRemoteSession();
+    const remote = remotePeer();
+    peer.emit('peer-joined', { peer: remote });
+    const camera = stream();
+    const screen = stream();
+    Object.defineProperty(camera.track, 'muted', { value: true, configurable: true });
+    Object.defineProperty(screen.track, 'muted', { value: true, configurable: true });
+    remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'camera' } });
+    remote.emit('stream-added', { stream: screen.stream, metadata: { role: 'screen' } });
+    expect(onRemote).toHaveBeenLastCalledWith('guest', { camera: camera.track, screen: screen.track });
+
+    Object.defineProperty(camera.track, 'readyState', { value: 'ended' });
+    camera.track.dispatchEvent(new Event('ended'));
+    expect(onRemote).toHaveBeenLastCalledWith('guest', { screen: screen.track });
+    Object.defineProperty(screen.track, 'readyState', { value: 'ended' });
+    screen.track.dispatchEvent(new Event('ended'));
+    expect(onRemote).toHaveBeenLastCalledWith('guest', {});
+    await session.close();
+    onRemote.mockClear();
+    camera.track.dispatchEvent(new Event('ended'));
+    expect(onRemote).not.toHaveBeenCalled();
+  });
+
+  it('removes the right role when Metered reports a stream already emptied by the browser', async () => {
+    const { session, peer, onRemote } = await startRemoteSession();
+    const remote = remotePeer();
+    peer.emit('peer-joined', { peer: remote });
+    const camera = stream();
+    const screen = stream();
+    remote.emit('stream-added', { stream: camera.stream, metadata: { role: 'camera' } });
+    remote.emit('stream-added', { stream: screen.stream, metadata: { role: 'screen' } });
+    vi.spyOn(screen.stream, 'getTracks').mockReturnValue([]);
+    remote.emit('stream-removed', { stream: screen.stream });
+    expect(onRemote).toHaveBeenLastCalledWith('guest', { camera: camera.track });
+    await session.close();
+  });
+
+  it('ignores departure and late media from the preceding peer for a replaced session', async () => {
+    const { session, peer, onRemote, onPeerState } = await startRemoteSession();
+    const oldRemote = remotePeer();
+    const replacement = remotePeer();
+    const oldCamera = stream();
+    const newCamera = stream();
+    peer.emit('peer-joined', { peer: oldRemote });
+    oldRemote.emit('stream-added', { stream: oldCamera.stream, metadata: { role: 'camera' } });
+    peer.emit('peer-joined', { peer: replacement });
+    replacement.emit('stream-added', { stream: newCamera.stream, metadata: { role: 'camera' } });
+    onRemote.mockClear();
+    onPeerState.mockClear();
+
+    peer.emit('peer-left', { peer: oldRemote });
+    oldRemote.emit('stream-added', { stream: oldCamera.stream, metadata: { role: 'camera' } });
+    oldRemote.emit('state-change', { to: 'closed' });
+    expect(onRemote).not.toHaveBeenCalled();
+    expect(onPeerState).not.toHaveBeenCalled();
+
+    replacement.emit('connection-reset', {});
+    expect(onRemote).toHaveBeenLastCalledWith('guest', {});
+    expect(onPeerState).toHaveBeenLastCalledWith('guest', 'connecting');
+    await session.close();
+  });
+
   it('ignores remote peers without a user identity and handles unknown peer states', async () => {
     const onPeerState = vi.fn();
     const session = new MeteredRoomMedia({
@@ -219,6 +317,7 @@ describe('MeteredRoomMedia session stability', () => {
     expect(onLocal).toHaveBeenCalledWith('microphone', microphoneTrack);
     expect(onLocal).toHaveBeenCalledWith('camera', camera.track);
     expect(onLocal).toHaveBeenCalledWith('screen', screen.track);
+    expect(onLocal).toHaveBeenCalledTimes(3);
     session.disable('screen');
     expect(screen.track.stop).toHaveBeenCalledOnce();
     expect(camera.track.stop).not.toHaveBeenCalled();
@@ -252,6 +351,30 @@ describe('MeteredRoomMedia session stability', () => {
     expect(onLocal.mock.calls.at(-1)).toEqual(['camera']);
     expect(local.track.stop).not.toHaveBeenCalled();
     await session.close();
+  });
+
+  it('removes an adopted screen track when native capture ends and detaches transfer listeners', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const local = stream();
+    const onOriginalLocal = vi.fn();
+    const onReplacementLocal = vi.fn();
+    const first = manager(undefined, onOriginalLocal);
+    await first.adoptLocalTracks({ screen: local.track });
+    const retained = first.takeLocalTracks();
+    const replacement = manager(undefined, onReplacementLocal);
+    await replacement.adoptLocalTracks(retained);
+    await replacement.adoptLocalTracks(retained);
+    expect(onReplacementLocal).toHaveBeenCalledExactlyOnceWith('screen', local.track);
+    onOriginalLocal.mockClear();
+    onReplacementLocal.mockClear();
+
+    Object.defineProperty(local.track, 'readyState', { value: 'ended' });
+    local.track.dispatchEvent(new Event('ended'));
+    expect(onOriginalLocal).not.toHaveBeenCalled();
+    expect(onReplacementLocal).toHaveBeenCalledExactlyOnceWith('screen');
+    expect(replacement.takeLocalTracks()).toEqual({});
+    await first.close();
+    await replacement.close();
   });
 
   it.each([1, 2, 3, 4, 5])('keeps only the state implied by %i rapid camera toggles', async count => {
@@ -295,6 +418,31 @@ describe('MeteredRoomMedia session stability', () => {
     expect(sdkState.instances).toHaveLength(1);
     expect(sdkState.instances[0]?.joined).toBe(true);
     await session.close();
+  });
+
+  it('republishes live devices after SDK closure and releases them if the next SDK closes', async () => {
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+    const camera = stream();
+    const screen = stream();
+    const session = manager();
+    await session.adoptLocalTracks({ camera: camera.track, screen: screen.track });
+    const first = sdkState.instances[0] as unknown as { emit(event: string, payload: unknown): void };
+    first.emit('state-change', { to: 'closed' });
+    expect(session.canRetry).toBe(true);
+    await expect(session.retry()).resolves.toBe(true);
+    const second = sdkState.instances[1] as unknown as {
+      emit(event: string, payload: unknown): void;
+      added: Array<{ stream: MediaStream; metadata: unknown }>;
+    };
+    expect(second.added.map(item => item.stream.getTracks()[0])).toEqual([camera.track, screen.track]);
+    first.emit('state-change', { to: 'closed' });
+    expect(session.canRetry).toBe(false);
+    expect(camera.track.stop).not.toHaveBeenCalled();
+    expect(screen.track.stop).not.toHaveBeenCalled();
+    second.emit('state-change', { to: 'closed' });
+    await expect(session.close()).resolves.toBeUndefined();
+    expect(camera.track.stop).toHaveBeenCalledOnce();
+    expect(screen.track.stop).toHaveBeenCalledOnce();
   });
 
   it('keeps caller-owned tracks when a replacement session cannot join yet', async () => {

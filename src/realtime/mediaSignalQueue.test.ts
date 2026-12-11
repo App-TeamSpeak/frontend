@@ -97,4 +97,22 @@ describe('MediaSignalQueue', () => {
     await vi.waitFor(() => expect(queue).toBeDefined());
     queue.close();
   });
+
+  it('reenvía una actualización de estado tras un timeout sin duplicar ofertas', async () => {
+    vi.useFakeTimers();
+    const { emit, failure, queue } = setup();
+    try {
+      queue.send('media:state', { camera: true });
+      queue.send('webrtc:offer', { toUserId: 'peer-b' });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(emit.mock.calls.map(([event]) => event)).toEqual(['media:state', 'webrtc:offer', 'media:state']);
+      expect(failure).toHaveBeenCalledOnce();
+      emit.mock.calls[2][2]({ ok: true });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(failure).toHaveBeenCalledOnce();
+    } finally {
+      queue.close();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -739,7 +739,7 @@ describe('señalización de sala', () => {
     media.close();
   });
 
-  it('responde a una oferta repetida cuando el ACK de la primera respuesta se perdió', async () => {
+  it('reenvía el answer original cuando se repite una oferta después de añadir ICE', async () => {
     const connection = fakeConnection();
     connection.addTransceiver('audio'); connection.addTransceiver('video'); connection.addTransceiver('video');
     const send = vi.fn();
@@ -747,18 +747,48 @@ describe('señalización de sala', () => {
     media.setIceServers([]); media.addParticipant('alice');
     const message = { fromUserId: 'alice', payload: { toUserId: 'bob', connectionId: 'repeated-offer-connection', negotiationId: 1, description: { type: 'offer', sdp: 'same-offer' } } };
     media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
-    media.receive('webrtc:offer', message); await vi.waitFor(() => expect(send.mock.calls.filter(([event]) => event === 'webrtc:answer')).toHaveLength(2));
+    const firstAnswer = latestSignal(send, 'webrtc:answer');
+    // The browser augments its SDP getters after trickle ICE.
+    connection.remoteDescription = { type: 'offer', sdp: 'same-offer\r\na=candidate:remote\r\n' };
+    connection.localDescription = { type: 'answer', sdp: 'answer\r\na=candidate:local\r\n' };
+    media.receive('webrtc:offer', message);
+    await vi.waitFor(() => expect(send.mock.calls.filter(([event]) => event === 'webrtc:answer')).toHaveLength(2));
+    expect(latestSignal(send, 'webrtc:answer')).toEqual(firstAnswer);
+    expect(connection.setRemoteDescription).toHaveBeenCalledOnce();
+    expect(connection.createAnswer).toHaveBeenCalledOnce();
+    media.close();
+  });
+
+  it('descarta una oferta con SDP distinto dentro de la misma negociación', async () => {
+    const connection = fakeConnection();
+    connection.addTransceiver('audio'); connection.addTransceiver('video'); connection.addTransceiver('video');
+    const send = vi.fn();
+    const media = new RoomMedia({ userId: 'bob', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
+    media.setIceServers([]); media.addParticipant('alice');
+    const payload = { toUserId: 'bob', connectionId: 'repeated-offer-connection', negotiationId: 1 };
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { ...payload, description: { type: 'offer', sdp: 'first-offer' } } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('webrtc:answer', expect.any(Object)));
+    media.receive('webrtc:offer', { fromUserId: 'alice', payload: { ...payload, description: { type: 'offer', sdp: 'different-offer' } } });
+    media.receive('webrtc:ice-candidate', { fromUserId: 'alice', payload: { ...payload, candidate: { candidate: 'candidate' } } });
+    await vi.waitFor(() => expect(connection.addIceCandidate).toHaveBeenCalledOnce());
+    expect(send.mock.calls.filter(([event]) => event === 'webrtc:answer')).toHaveLength(1);
+    expect(connection.setRemoteDescription).toHaveBeenCalledOnce();
     media.close();
   });
 
   it('reenvía una oferta inicial si no llega answer y limpia el límite cuando conecta', async () => {
     vi.useFakeTimers();
-    const connection = fakeConnection(); const send = vi.fn();
+    const connection = stalledOfferConnection();
+    vi.stubGlobal('RTCPeerConnection', vi.fn(function () { return connection; }));
+    const send = vi.fn();
     const media = new RoomMedia({ userId: 'alice', send, onRemote: vi.fn(), onConnectionError: vi.fn(), onLocal: vi.fn(), publishState: vi.fn() });
     media.setIceServers([]); media.addParticipant('bob'); await Promise.resolve(); await Promise.resolve();
     await vi.waitFor(() => expect(send.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(1));
+    const initialOffer = latestSignal(send);
+    connection.localDescription = { type: 'offer', sdp: 'offer-1\r\na=candidate:local\r\n' };
     await vi.advanceTimersByTimeAsync(5000);
     expect(send.mock.calls.filter(([event]) => event === 'webrtc:offer')).toHaveLength(2);
+    expect(latestSignal(send)).toEqual(initialOffer);
     connection.connectionState = 'connected'; connection.iceConnectionState = 'connected';
     connection.onconnectionstatechange?.();
     await vi.advanceTimersByTimeAsync(15000);

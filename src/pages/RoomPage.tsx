@@ -10,7 +10,7 @@ import { RoomMediaPlayer } from '../components/RoomMediaPlayer';
 import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
-import { presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
+import { liveTrack, presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { ProgressIndicator } from '../components/ProgressIndicator';
 import { RoomConnectionBanner, RoomConnectionState, type RoomConnectionPhase } from '../components/RoomConnectionState';
@@ -161,7 +161,7 @@ function RoomView({ roomId }: { roomId: string }) {
     : realtime === 'reconnecting' ? 'reconnecting'
       : realtime === 'joining' ? 'syncing-participants'
         : connected && !participantsSynced ? 'syncing-participants'
-          : (realtime === 'connecting' || connected) && !mediaProviderReady && !mediaNotice ? 'preparing-media'
+          : (realtime === 'connecting' || (connected && mediaOwner)) && !mediaProviderReady && !mediaNotice ? 'preparing-media'
             : realtime === 'connecting' ? 'connecting'
               : connected && !mediaProviderReady && mediaNotice ? 'media-unavailable'
                 : null;
@@ -173,11 +173,10 @@ function RoomView({ roomId }: { roomId: string }) {
   const connectionBannerMessage = realtime === 'error' ? (notice || 'No se pudo conectar con la llamada.')
     : realtime === 'reconnecting' || (realtime === 'connecting' && participantsSynced) ? 'Reconectando a la llamada…'
       : realtime === 'joining' ? 'Sincronizando participantes…'
-        : connected && !mediaProviderReady ? mediaNotice?.text ?? 'Preparando audio y video…'
+        : connected && mediaOwner && !mediaProviderReady ? mediaNotice?.text ?? 'Preparando audio y video…'
           : '';
   const showConnectionBanner = participants.length > 0 && Boolean(connectionBannerMessage) && connectionBannerMessage !== mediaNotice?.text;
   const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
-  const liveTrack = (track?: MediaStreamTrack) => track?.readyState !== 'ended' && track?.muted !== true ? track : undefined;
   const mediaControlBase = "flex h-[52px] min-h-[44px] min-w-0 items-center justify-center gap-2 rounded-xl border px-3 font-['Inter_Variable',sans-serif] text-xs leading-none font-semibold transition-[border-color,background-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none min-[768px]:max-[1100px]:h-12  [&_img]:h-5 [&_img]:w-5 [&_img]:shrink-0 active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 md:whitespace-nowrap focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] disabled:border-dashed disabled:border-border-strong disabled:bg-surface disabled:text-muted disabled:opacity-100";
   const mediaDefaultTone = 'border-[#94a3b8] bg-[#263449] text-text [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link-strong [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-border active:not-disabled:border-focus-ring active:not-disabled:bg-canvas';
   const mediaAlertTone = 'border-error bg-danger-surface [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-error [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-danger-hover active:not-disabled:border-error active:not-disabled:bg-danger-deep';

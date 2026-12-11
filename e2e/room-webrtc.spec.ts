@@ -69,6 +69,7 @@ async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, 
       return {
         connected: true, active: true, io: { on() {}, off() {} },
         on(name, callback) { listeners.set(name, callback); },
+        off(name, callback) { if (listeners.get(name) === callback) listeners.delete(name); },
         removeAllListeners() { listeners.clear(); },
         connect() {
           window.addEventListener('team-room-relay', forward);
@@ -87,6 +88,7 @@ async function openRoom(page: Page, relay: SocketRelay, id: keyof typeof names, 
   await page.route('**/api/rooms/**', route => route.fulfill({
     json: { success: true, data: new URL(route.request().url()).pathname.endsWith('/messages') ? [] : room },
   }));
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room] } }));
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));

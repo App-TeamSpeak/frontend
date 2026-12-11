@@ -4,14 +4,19 @@ import type { SignalEvent } from './roomMedia';
 type MediaEvent = SignalEvent | 'media:state' | 'screen:state';
 type PendingEvent = { event: MediaEvent; payload: unknown };
 type Ack = { ok?: boolean; error?: { code?: string } };
+type Delivery = 'timeout' | 'ack' | 'busy' | 'rejected';
 
-/** Serializes authorized media events so ICE bursts cannot exhaust the socket's authorization slots. */
+/** Serializes room-state events and preserves signaling order within each peer. */
 export class MediaSignalQueue {
   private readonly pending = new Map<string, PendingEvent[]>();
   private readonly running = new Set<string>();
   private closed = false;
 
-  constructor(private readonly socket: Socket, private readonly onFailure: (target?: string, payload?: unknown) => void) {}
+  constructor(
+    private readonly socket: Socket,
+    private readonly onFailure: (target?: string, payload?: unknown) => void,
+    private readonly onDelivery?: (event: MediaEvent, outcome: Delivery) => void,
+  ) {}
 
   send(event: MediaEvent, payload: unknown) {
     if (this.closed) return;
@@ -52,21 +57,35 @@ export class MediaSignalQueue {
         // Keep the in-flight event out of the mutable queue: coalescing states or
         // prioritizing a description must never remove the next unsent event.
         const item = this.pending.get(lane)!.shift()!;
+        const isState = item.event === 'media:state' || item.event === 'screen:state';
+        const superseded = () => isState && this.pending.get(lane)?.some(entry => entry.event === item.event);
         let delivered = false;
         for (let attempt = 0; attempt < 10 && !this.closed; attempt++) {
+          if (attempt > 0 && superseded()) break;
           let response: Ack;
           try {
             response = await this.emit(item);
           } catch {
-            break; // A timeout may have followed successful delivery; do not duplicate SDP or ICE.
+            if (!this.closed) this.onDelivery?.(item.event, 'timeout');
+            // Only state updates can be safely resent when delivery is unknown.
+            if (isState && attempt === 0) continue;
+            break;
           }
           if (this.closed) break;
-          if (response?.ok === true) { delivered = true; break; }
-          if (response?.error?.code !== 'AUTHORIZATION_BUSY') break;
+          if (response?.ok === true) {
+            this.onDelivery?.(item.event, 'ack');
+            delivered = true;
+            break;
+          }
+          if (response?.error?.code !== 'AUTHORIZATION_BUSY') {
+            this.onDelivery?.(item.event, 'rejected');
+            break;
+          }
+          this.onDelivery?.(item.event, 'busy');
           await new Promise(resolve => setTimeout(resolve, Math.min(80 * 2 ** attempt, 640)));
         }
         if (this.closed) break;
-        if (!delivered) this.onFailure(lane.startsWith('peer:') ? lane.slice(5) : undefined, item.payload);
+        if (!delivered && !superseded()) this.onFailure(lane.startsWith('peer:') ? lane.slice(5) : undefined, item.payload);
       }
     } finally {
       this.running.delete(lane);
