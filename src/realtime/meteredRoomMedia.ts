@@ -4,11 +4,15 @@ import type { MeteredDiagnostics } from './meteredDiagnostics';
 import { mediaKinds, type MediaKind, type MediaTracks } from './mediaTypes';
 
 type MediaState = 'connecting' | 'connected' | 'disconnected' | 'closed';
+export type MeteredReceptionState = 'available' | 'receiving' | 'quiet' | 'degraded' | 'failed' | 'off' | 'playing' | 'autoplay-blocked';
 type Callbacks = {
   token(): Promise<MeteredMediaToken>;
   onLocal(kind: MediaKind, track?: MediaStreamTrack): void;
   onRemote(uid: string, tracks: MediaTracks): void;
   onPeerState(uid: string, state: MediaState): void;
+  onPeerFailure?(uid: string): void;
+  onReception?(uid: string, kind: MediaKind, state: MeteredReceptionState): void;
+  onPlayback?(uid: string, kind: MediaKind, state: 'attached' | 'detached' | 'playing' | 'waiting' | 'autoplay-blocked'): void;
   onRoomState(state: string): void;
   onError(retryable?: boolean, terminal?: boolean): void;
   diagnostics?: MeteredDiagnostics;
@@ -24,6 +28,27 @@ type BoundRemote = {
   peer: RemotePeer;
   tracks: Map<MediaKind, BoundRemoteTrack>;
 };
+
+type QualityProfile = 'normal' | 'degraded';
+export type MeteredQualityProfiles = {
+  cameraNormal: MediaTrackConstraints;
+  cameraDegraded: MediaTrackConstraints;
+  screen: MediaTrackConstraints;
+};
+
+export const defaultMeteredQualityProfiles: MeteredQualityProfiles = {
+  cameraNormal: { width: { ideal: 854, max: 854 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 20, max: 20 } },
+  cameraDegraded: { width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 } },
+  screen: { width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 5, max: 10 } },
+};
+
+function cameraConstraints(profiles: MeteredQualityProfiles): Record<QualityProfile, MediaTrackConstraints> {
+  return { normal: profiles.cameraNormal, degraded: profiles.cameraDegraded };
+}
+
+function isReceiving(track: MediaStreamTrack) {
+  return track.readyState === 'live' && !track.muted;
+}
 
 function participantId(peer: RemotePeer): string | undefined {
   const userId = peer.metadata?.userId;
@@ -55,12 +80,41 @@ export class MeteredRoomMedia {
   private readonly seenRemotes = new WeakSet<RemotePeer>();
   private closed = false;
   private failed = false;
+  private readonly exhaustedPeers = new Set<string>();
+  private readonly failedReceptionMedia = new Map<string, Set<MediaKind>>();
   private ready: Promise<void>;
+  private retryPromise: Promise<boolean> | null = null;
   private lastTokenFailureCode: string | null = null;
+  private expiredCredentialRetries = 0;
+  private remoteParticipantCount = 0;
+  private poorNetworkSamples = 0;
+  private healthyNetworkSamples = 0;
+  private qualityProfile: QualityProfile = 'normal';
+  private qualitySampleTimer?: ReturnType<typeof setInterval>;
+  private receivedStatsByPeer = new Map<string, { packetsReceived: number; packetsLost: number }>();
+  private receiveProgress = new Map<string, { packets: number; frames: number; lastProgressAt: number; everReceived: boolean }>();
 
-  get canRetry(): boolean { return this.failed && !this.closed; }
+  get canRetry(): boolean { return !this.closed && (this.failed || this.exhaustedPeers.size > 0 || this.failedReceptionMedia.size > 0); }
+  get canAutomaticallyRetry(): boolean {
+    const affectedPeers = new Set([...this.exhaustedPeers, ...this.failedReceptionMedia.keys()]);
+    return this.canRetry && (affectedPeers.size === 0
+      || affectedPeers.size >= Math.max(1, Math.ceil(this.remoteParticipantCount / 2)));
+  }
 
-  constructor(private readonly callbacks: Callbacks) {
+  noteReceptionFailure(uid: string, kind: MediaKind) {
+    if (this.closed || !this.remotes.has(uid)) return;
+    const media = this.failedReceptionMedia.get(uid) ?? new Set<MediaKind>();
+    media.add(kind);
+    this.failedReceptionMedia.set(uid, media);
+  }
+
+  noteReceptionRecovered(uid: string, kind: MediaKind) {
+    const media = this.failedReceptionMedia.get(uid);
+    media?.delete(kind);
+    if (media?.size === 0) this.failedReceptionMedia.delete(uid);
+  }
+
+  constructor(private readonly callbacks: Callbacks, private readonly qualityProfiles = defaultMeteredQualityProfiles) {
     this.ready = this.connect();
   }
 
@@ -79,7 +133,7 @@ export class MeteredRoomMedia {
   private isAuthorizationFailure(code: string | null): boolean {
     return code !== null && ['AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE',
       'ACCOUNT_UNAVAILABLE', 'ROOM_NOT_FOUND', 'ROOM_ACCESS_DENIED',
-      'MEDIA_SESSION_PROOF_INVALID'].includes(code);
+      'MEDIA_SESSION_INVALID', 'MEDIA_SESSION_NOT_OWNER', 'MEDIA_SESSION_PROOF_INVALID'].includes(code);
   }
 
   private async connect(): Promise<void> {
@@ -89,6 +143,7 @@ export class MeteredRoomMedia {
       if (this.closed) return;
       let firstToken = initial.token;
       const peer = new MeteredPeer({
+        reconnect: { maxAttempts: 6 },
         tokenProvider: async () => {
           if (firstToken) {
             const token = firstToken;
@@ -112,10 +167,14 @@ export class MeteredRoomMedia {
       });
       peer.on('error', ({ err }) => {
         if (this.closed || this.peer !== peer) return;
-        const terminal = ['admin_disconnect', 'channel_not_authorized', 'account_suspended', 'invalid_token', 'token_expired'].includes(err.name)
+        const terminal = ['admin_disconnect', 'channel_not_authorized', 'account_suspended', 'invalid_token', 'action_not_permitted'].includes(err.name)
           || (err.name === 'TokenProviderError' && this.isAuthorizationFailure(this.lastTokenFailureCode));
         if (terminal) {
           void this.close().then(() => this.callbacks.onError(false, true));
+        } else if (err.name === 'ReconcileTimeoutError') {
+          this.failed = true;
+          this.callbacks.onRoomState('reconnecting');
+          this.callbacks.onError(true);
         } else this.callbacks.onError();
       });
       peer.on('peer-joined', ({ peer: remote }) => {
@@ -130,28 +189,51 @@ export class MeteredRoomMedia {
         if (this.localTracks[kind]?.readyState === 'live') peer.addStream(stream, { role: kind, label: kind });
       }
       this.failed = false;
+      this.expiredCredentialRetries = 0;
       this.callbacks.onRoomState('joined');
+      this.startQualitySampling();
       for (const remote of peer.remotePeers) this.attachRemote(remote);
-    } catch {
+    } catch (error) {
       if (this.closed || (connectingPeer && this.peer !== connectingPeer)) return;
-      const terminal = this.isAuthorizationFailure(this.lastTokenFailureCode);
+      const errorName = error instanceof Error ? error.name : '';
+      if (errorName === 'token_expired' && this.expiredCredentialRetries < 2) {
+        this.expiredCredentialRetries += 1;
+        this.peer = null;
+        if (connectingPeer) await connectingPeer.close('credential-refresh').catch(() => undefined);
+        if (!this.closed) {
+          this.ready = this.connect();
+          await this.ready;
+        }
+        return;
+      }
+      const terminal = this.isAuthorizationFailure(this.lastTokenFailureCode)
+        || ['admin_disconnect', 'channel_not_authorized', 'account_suspended', 'invalid_token', 'action_not_permitted'].includes(errorName);
       this.failed = true;
       this.peer = null;
       for (const { peer } of this.remotes.values()) this.detachRemote(peer);
-      if (connectingPeer) void connectingPeer.close('join-failed').catch(() => undefined);
+      if (connectingPeer) await connectingPeer.close('join-failed').catch(() => undefined);
       if (terminal) await this.close();
       this.callbacks.onError(!terminal, terminal);
     }
   }
 
-  async retry(): Promise<boolean> {
-    if (this.closed || !this.failed) return false;
-    this.failed = false;
-    this.peer = null;
-    for (const { peer } of this.remotes.values()) this.detachRemote(peer);
-    this.ready = this.connect();
-    await this.ready;
-    return !this.failed && this.peer !== null;
+  async retry(forceIfReconnecting = false): Promise<boolean> {
+    if (this.retryPromise) return this.retryPromise;
+    if (this.closed || (!this.canRetry && !(forceIfReconnecting && this.peer?.state === 'reconnecting'))) return false;
+    const retry = async () => {
+      this.failed = false;
+      this.exhaustedPeers.clear();
+      this.failedReceptionMedia.clear();
+      const previousPeer = this.peer;
+      this.peer = null;
+      for (const { peer } of this.remotes.values()) this.detachRemote(peer);
+      await previousPeer?.close('retry').catch(() => undefined);
+      this.ready = this.connect();
+      await this.ready;
+      return !this.failed && this.peer !== null;
+    };
+    this.retryPromise = retry().finally(() => { this.retryPromise = null; });
+    return this.retryPromise;
   }
 
   private attachRemote(remote: RemotePeer): void {
@@ -176,12 +258,43 @@ export class MeteredRoomMedia {
       bound.tracks.get(kind)?.cleanup();
       const onEnded = () => {
         if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
+        bound.tracks.get(kind)?.cleanup();
         bound.tracks.delete(kind);
+        this.callbacks.onReception?.(uid, kind, 'off');
         this.publishRemote(uid, bound);
       };
-      const cleanup = () => track.removeEventListener('ended', onEnded);
+      const onMute = () => {
+        if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
+        this.callbacks.diagnostics?.roomEvent('remote-track-receiving', { media: kind, receiving: false });
+        this.callbacks.onReception?.(uid, kind, 'degraded');
+      };
+      const onUnmute = () => {
+        if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
+        this.callbacks.diagnostics?.roomEvent('remote-track-receiving', { media: kind, receiving: true });
+        this.callbacks.onReception?.(uid, kind, 'receiving');
+      };
+      const onPlaybackState = (event: Event) => {
+        if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
+        const state = (event as CustomEvent<unknown>).detail;
+        if (state === 'attached' || state === 'detached' || state === 'playing' || state === 'autoplay-blocked' || state === 'waiting') {
+          this.callbacks.onPlayback?.(uid, kind, state);
+        }
+      };
+      const cleanup = () => {
+        track.removeEventListener('ended', onEnded);
+        track.removeEventListener('mute', onMute);
+        track.removeEventListener('unmute', onUnmute);
+        track.removeEventListener('teamspeak-playback-state', onPlaybackState);
+      };
       bound.tracks.set(kind, { stream, track, cleanup });
+      this.callbacks.diagnostics?.roomEvent('remote-track-available', {
+        media: kind, receiving: isReceiving(track), playback: 'pending-media-element',
+      });
+      this.callbacks.onReception?.(uid, kind, isReceiving(track) ? 'receiving' : 'available');
       track.addEventListener('ended', onEnded, { once: true });
+      track.addEventListener('mute', onMute);
+      track.addEventListener('unmute', onUnmute);
+      track.addEventListener('teamspeak-playback-state', onPlaybackState);
       this.publishRemote(uid, bound);
     });
     remote.on('stream-removed', ({ stream }) => {
@@ -190,12 +303,14 @@ export class MeteredRoomMedia {
         if (entry.stream !== stream) continue;
         entry.cleanup();
         bound.tracks.delete(kind);
+        this.callbacks.onReception?.(uid, kind, 'off');
       }
       this.publishRemote(uid, bound);
     });
     remote.on('state-change', ({ to }) => {
       if (!isCurrent()) return;
       this.callbacks.diagnostics?.peerSignal(remote, 'peer-state');
+      if (to === 'connected') this.exhaustedPeers.delete(uid);
       this.callbacks.onPeerState(uid, stateForPeer(to));
     });
     remote.on('connection-reset', () => {
@@ -204,10 +319,17 @@ export class MeteredRoomMedia {
       this.callbacks.diagnostics?.peerSignal(remote, 'connection-reset');
       this.callbacks.onPeerState(uid, 'connecting');
     });
-    remote.on('negotiation-error', () => {
+    remote.on('negotiation-error', ({ err }) => {
       if (!isCurrent()) return;
       this.callbacks.diagnostics?.peerSignal(remote, 'negotiation-error');
-      this.callbacks.onError();
+      if (err.name === 'IceRestartExhaustedError') {
+        this.clearRemoteTracks(uid, bound);
+        this.callbacks.onPeerState(uid, 'disconnected');
+        this.exhaustedPeers.add(uid);
+        this.callbacks.onPeerFailure?.(uid);
+        this.callbacks.onRoomState('reconnecting');
+        this.callbacks.onError(true);
+      } else this.callbacks.onError();
     });
     this.callbacks.onPeerState(uid, stateForPeer(remote.state));
   }
@@ -219,7 +341,10 @@ export class MeteredRoomMedia {
   }
 
   private clearRemoteTracks(uid: string, bound: BoundRemote): void {
-    for (const { cleanup } of bound.tracks.values()) cleanup();
+    for (const [kind, { cleanup }] of bound.tracks) {
+      cleanup();
+      this.callbacks.onReception?.(uid, kind, 'degraded');
+    }
     bound.tracks.clear();
     this.callbacks.onRemote(uid, {});
   }
@@ -230,6 +355,7 @@ export class MeteredRoomMedia {
     const bound = this.remotes.get(uid);
     if (bound?.peer !== remote) return;
     this.remotes.delete(uid);
+    this.exhaustedPeers.delete(uid);
     this.callbacks.diagnostics?.removePeer(remote);
     this.clearRemoteTracks(uid, bound);
     this.callbacks.onPeerState(uid, 'closed');
@@ -244,8 +370,12 @@ export class MeteredRoomMedia {
     let stream: MediaStream;
     try {
       stream = kind === 'screen'
-        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-        : await navigator.mediaDevices.getUserMedia(kind === 'microphone' ? { audio: true, video: false } : { audio: false, video: true });
+        ? await navigator.mediaDevices.getDisplayMedia({
+            video: this.qualityProfiles.screen, audio: false,
+          })
+        : await navigator.mediaDevices.getUserMedia(kind === 'microphone'
+          ? { audio: true, video: false }
+          : { audio: false, video: cameraConstraints(this.qualityProfiles)[this.qualityProfile] });
     } catch (error) {
       if (!this.isCurrentMediaGeneration(kind, generation)) return;
       throw error;
@@ -259,12 +389,114 @@ export class MeteredRoomMedia {
       stream.getTracks().forEach(item => item.stop());
       throw new Error('MEDIA_TRACK_UNAVAILABLE');
     }
+    if (kind === 'camera') void this.applyCameraProfile(track, this.qualityProfile);
+    if (kind === 'screen') void (async () => {
+      try {
+        await track.applyConstraints({
+      ...this.qualityProfiles.screen,
+        });
+      } catch { /* Preserve capture at browser-selected quality when a display source rejects a constraint. */ }
+    })();
     try {
       this.publishLocal(kind, stream, track);
     } catch (error) {
       this.advanceMediaGeneration(kind, false);
       stream.getTracks().forEach(item => item.stop());
       throw error;
+    }
+  }
+
+  setParticipantCount(count: number) {
+    this.remoteParticipantCount = Math.max(0, count);
+    if (this.remoteParticipantCount >= 4) this.setQualityProfile('degraded');
+    else if (this.remoteParticipantCount < 3 && this.healthyNetworkSamples >= 3) this.setQualityProfile('normal');
+  }
+
+  private async applyCameraProfile(track: MediaStreamTrack, profile: QualityProfile) {
+    if (track.readyState !== 'live') return;
+    try { await track.applyConstraints(cameraConstraints(this.qualityProfiles)[profile]); } catch { /* Unsupported constraints leave browser-selected capture intact. */ }
+  }
+
+  private setQualityProfile(profile: QualityProfile) {
+    if (this.qualityProfile === profile) return;
+    this.qualityProfile = profile;
+    const camera = this.localTracks.camera;
+    if (camera) void this.applyCameraProfile(camera, profile);
+    this.callbacks.diagnostics?.roomEvent('camera-quality-profile', { profile, participants: this.remoteParticipantCount });
+  }
+
+  private startQualitySampling() {
+    clearInterval(this.qualitySampleTimer);
+    this.qualitySampleTimer = setInterval(() => { void this.sampleOutboundQuality(); }, 10_000);
+    void this.sampleOutboundQuality();
+  }
+
+  private async sampleOutboundQuality() {
+    const peers = this.peer?.remotePeers ?? [];
+    if (!peers.length || this.closed) return;
+    let poor = false;
+    for (const remote of peers) {
+      try {
+        const report = await (remote.pc as unknown as RTCPeerConnection).getStats();
+        const rows = Array.from(report.values()) as Array<RTCStats & {
+          type: string; packetsLost?: number; packetsReceived?: number; currentRoundTripTime?: number;
+          availableOutgoingBitrate?: number; state?: string; kind?: string; framesDecoded?: number;
+        }>;
+        const inbound = rows.filter(row => row.type === 'inbound-rtp' && row.packetsReceived !== undefined);
+        let receivedDelta = 0;
+        let lostDelta = 0;
+        for (const row of inbound) {
+          const previous = this.receivedStatsByPeer.get(`${remote.id}:${row.id}`);
+          const received = row.packetsReceived ?? 0;
+          const lost = row.packetsLost ?? 0;
+          if (previous) {
+            receivedDelta += Math.max(0, received - previous.packetsReceived);
+            lostDelta += Math.max(0, lost - previous.packetsLost);
+          }
+          this.receivedStatsByPeer.set(`${remote.id}:${row.id}`, { packetsReceived: received, packetsLost: lost });
+        }
+        const loss = lostDelta / Math.max(1, receivedDelta + lostDelta);
+        const pairIds = rows.filter(row => row.type === 'transport').map(row => (row as RTCTransportStats).selectedCandidatePairId);
+        const pairs = rows.filter(row => row.type === 'candidate-pair' && pairIds.includes(row.id));
+        poor ||= (receivedDelta + lostDelta > 0 && loss >= 0.08)
+          || pairs.some(row => (row.currentRoundTripTime ?? 0) >= 0.5
+            || (row.availableOutgoingBitrate !== undefined && row.availableOutgoingBitrate < 300_000));
+        for (const [uid, bound] of this.remotes) {
+          if (bound.peer !== remote) continue;
+          for (const [kind, entry] of bound.tracks) {
+            const inboundTrackStats = rows.filter(row => row.type === 'inbound-rtp'
+              && row.kind === (kind === 'microphone' ? 'audio' : 'video'));
+            const packets = inboundTrackStats.reduce((sum, row) => sum + (row.packetsReceived ?? 0), 0);
+            const frames = inboundTrackStats.reduce((sum, row) => sum + (row.framesDecoded ?? 0), 0);
+            const key = `${uid}:${kind}`;
+            const previous = this.receiveProgress.get(key);
+            const progressed = Boolean(previous && (packets > previous.packets || frames > previous.frames));
+            const everReceived = Boolean(previous?.everReceived || packets > 0 || frames > 0);
+            const now = Date.now();
+            const lastProgressAt = !previous || progressed ? now : previous.lastProgressAt;
+            this.receiveProgress.set(key, { packets, frames, lastProgressAt, everReceived });
+            // Silence/DTX and static screens are not failures: only a sustained muted receiver with no RTP progress is degraded.
+            const stalled = entry.track.readyState !== 'live'
+              || (entry.track.muted && now - lastProgressAt >= 30_000);
+            const state: MeteredReceptionState = entry.track.readyState === 'ended' ? 'failed'
+              : stalled && now - lastProgressAt >= 60_000 ? 'failed'
+                : stalled ? 'degraded'
+                  : progressed || isReceiving(entry.track) ? 'receiving'
+                    : everReceived ? 'quiet' : 'available';
+            this.callbacks.onReception?.(uid, kind, state);
+          }
+        }
+      } catch { /* Stats are advisory; do not interrupt audio/video for unavailable samples. */ }
+    }
+    if (this.remoteParticipantCount >= 4) poor = true;
+    if (poor) {
+      this.poorNetworkSamples += 1;
+      this.healthyNetworkSamples = 0;
+      if (this.poorNetworkSamples >= 2) this.setQualityProfile('degraded');
+    } else {
+      this.healthyNetworkSamples += 1;
+      this.poorNetworkSamples = 0;
+      if (this.healthyNetworkSamples >= 3 && this.remoteParticipantCount < 4) this.setQualityProfile('normal');
     }
   }
 
@@ -336,16 +568,23 @@ export class MeteredRoomMedia {
     this.localEndedListeners.get(kind)?.();
     this.localEndedListeners.delete(kind);
     const peer = this.peer;
-    if (peer && peer.state !== 'closed' && peer.state !== 'leaving') peer.removeStream(stream);
-    this.streams.delete(kind);
-    delete this.localTracks[kind];
-    if (stop) stream.getTracks().forEach(item => item.stop());
-    this.callbacks.onLocal(kind);
+    try {
+      if (peer && peer.state !== 'closed' && peer.state !== 'leaving') peer.removeStream(stream);
+    } catch { /* The SDK can reject stream removal after its peer has entered a terminal state. */ }
+    finally {
+      this.streams.delete(kind);
+      delete this.localTracks[kind];
+      if (stop) stream.getTracks().forEach(item => item.stop());
+      this.callbacks.onLocal(kind);
+    }
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.qualitySampleTimer);
+    this.receivedStatsByPeer.clear();
+    this.receiveProgress.clear();
     for (const kind of mediaKinds) {
       this.advanceMediaGeneration(kind, false);
       this.removeLocal(kind);
