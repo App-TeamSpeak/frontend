@@ -327,6 +327,9 @@ describe('MeteredRoomMedia session stability', () => {
     }
     expect(getStats).toHaveBeenCalled();
     expect((session as unknown as { qualityProfile: string }).qualityProfile).toBe('degraded');
+    await vi.waitFor(() => expect(camera.track.applyConstraints).toHaveBeenLastCalledWith({
+      width: { ideal: 640, max: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 },
+    }));
     expect(onReception).toHaveBeenCalledWith('guest', 'camera', 'receiving');
     await session.close();
   });
