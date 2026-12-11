@@ -37,9 +37,11 @@ type SignalPayload = {
 
 type Peer = {
   localSignaled: number;
+  localDescriptionSent?: { negotiationId: number; description: RTCSessionDescriptionInit };
   localCandidates: RTCIceCandidateInit[];
   negotiationId: number;
   remoteNegotiationId: number;
+  remoteOffer?: RTCSessionDescriptionInit;
   candidatesFor: number;
   trackCleanup: Array<() => void>;
   connectionId: string;
@@ -384,22 +386,23 @@ export class RoomMedia {
       if (event === 'webrtc:answer' && negotiation !== peer.negotiationId) return;
       if (event === 'webrtc:offer') {
         if (negotiation < peer.negotiationId) return;
-        if (negotiation === peer.negotiationId && peer.remoteNegotiationId === negotiation
-          && connection.remoteDescription?.sdp !== payload.description.sdp) return;
+        if (peer.remoteNegotiationId === negotiation && peer.remoteOffer
+          && peer.remoteOffer.sdp !== payload.description.sdp) return;
         if (peer.negotiationId !== negotiation) peer.localCandidates = [];
         peer.negotiationId = negotiation;
         if (peer.candidatesFor !== negotiation) peer.candidates = [];
         peer.candidatesFor = negotiation;
       }
       if (event === 'webrtc:answer' && connection.signalingState !== 'have-local-offer') return;
-      if (event === 'webrtc:offer' && connection.remoteDescription?.sdp === payload.description.sdp
-        && connection.localDescription?.type === 'answer') {
+      if (event === 'webrtc:offer' && peer.remoteNegotiationId === negotiation && peer.remoteOffer
+        && peer.localDescriptionSent?.negotiationId === negotiation) {
         this.sendDescription('webrtc:answer', fromUserId, peer);
         return;
       }
       await connection.setRemoteDescription(payload.description);
       if (!this.isCurrent(fromUserId, peer)) return;
       peer.remoteNegotiationId = negotiation;
+      if (event === 'webrtc:offer') peer.remoteOffer = { ...payload.description };
       const pendingCandidates = peer.candidates.splice(0);
       for (const candidate of pendingCandidates) {
         if (!this.isCurrent(fromUserId, peer)) return;
@@ -607,11 +610,11 @@ export class RoomMedia {
         if (!this.isCurrent(id, peer)) return;
       }
       if (connection.signalingState === 'have-local-offer' && connection.localDescription?.type === 'offer') {
-        this.signal('webrtc:offer', id, peer, { description: connection.localDescription });
+        this.sendDescription('webrtc:offer', id, peer);
         this.armRestartTimeout(id, peer);
       } else if (connection.signalingState === 'stable') {
         peer.localCandidates = [];
-      peer.negotiationId++;
+        peer.negotiationId++;
         peer.candidates = [];
         peer.candidatesFor = peer.negotiationId;
         const offer = await connection.createOffer({ iceRestart: true });
@@ -654,7 +657,7 @@ export class RoomMedia {
       }
       peer.negotiationAttempts++;
       if (peer.connection.signalingState === 'have-local-offer' && peer.connection.localDescription?.type === 'offer') {
-        this.signal('webrtc:offer', id, peer, { description: peer.connection.localDescription });
+        this.sendDescription('webrtc:offer', id, peer);
         this.armNegotiationTimeout(id, peer);
       } else if (peer.connection.iceConnectionState === 'checking' || peer.connection.iceConnectionState === 'new') {
         this.recoverConnection(id, peer);
@@ -783,15 +786,23 @@ export class RoomMedia {
     return !this.closed && this.peers.get(id) === peer;
   }
 
-  private sendDescription(event: SignalEvent, id: string, peer: Peer) {
-    const description = peer.connection.localDescription;
-    if (description && this.isCurrent(id, peer)) {
-      this.signal(event, id, peer, { description: { type: description.type, sdp: description.sdp } });
-      peer.localSignaled = peer.negotiationId;
-      for (const candidate of peer.localCandidates.splice(0)) {
-        if (!candidate.usernameFragment || description.sdp?.includes(`a=ice-ufrag:${candidate.usernameFragment}`)) {
-          this.signal('webrtc:ice-candidate', id, peer, { candidate });
-        }
+  private sendDescription(event: 'webrtc:offer' | 'webrtc:answer', id: string, peer: Peer) {
+    if (!this.isCurrent(id, peer)) return;
+    if (peer.localDescriptionSent?.negotiationId !== peer.negotiationId) {
+      const local = peer.connection.localDescription;
+      if (!local) return;
+      // The browser can append ICE candidates to localDescription after the first send.
+      peer.localDescriptionSent = {
+        negotiationId: peer.negotiationId,
+        description: { type: local.type, sdp: local.sdp },
+      };
+    }
+    const { description } = peer.localDescriptionSent;
+    this.signal(event, id, peer, { description });
+    peer.localSignaled = peer.negotiationId;
+    for (const candidate of peer.localCandidates.splice(0)) {
+      if (!candidate.usernameFragment || description.sdp?.includes(`a=ice-ufrag:${candidate.usernameFragment}`)) {
+        this.signal('webrtc:ice-candidate', id, peer, { candidate });
       }
     }
   }

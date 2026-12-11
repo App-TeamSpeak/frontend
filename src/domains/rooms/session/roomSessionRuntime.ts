@@ -8,6 +8,7 @@ import { roomError } from '../../../utils/roomError';
 import type { RoomMedia, PeerDiagnostic, SignalEvent } from '../../../realtime/roomMedia';
 import { reconcileRemoteMediaTracks, type MediaTracks } from '../../../realtime/mediaTypes';
 import type { MediaSignalQueue } from '../../../realtime/mediaSignalQueue';
+import { MeteredDiagnostics } from '../../../realtime/meteredDiagnostics';
 import type { MeteredRoomMedia } from '../../../realtime/meteredRoomMedia';
 import { loadMediaProviderForSession, type LoadedMediaProvider } from '../../../realtime/mediaProviderLoader';
 import { bindRoomParticipantEvents } from '../realtime/participantEvents';
@@ -73,6 +74,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
 
     const releaseMedia = () => {
+      clearMeteredStateSignals();
       mediaControls.cancelPendingCapture();
       roomMediaRef.current?.close();
       roomMediaRef.current = null;
@@ -109,6 +111,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     let detachParticipantEvents: (() => void) | undefined;
     let detachChatEvents: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
+    let meteredStateSignals: MediaSignalQueue | undefined;
     let loadedMediaProvider: LoadedMediaProvider | null = null;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     let mediaProviderCompatible = false;
@@ -130,10 +133,16 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     const valid = () => lifecycle.isCurrent();
     retryCatchupRef.current = () => chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
 
+    function clearMeteredStateSignals() {
+      meteredStateSignals?.close();
+      meteredStateSignals = undefined;
+    }
+
     function resetJoin(preserveLocalMedia = false) {
       chat.history.cancelCatchup();
       mediaSignals?.close();
       mediaSignals = undefined;
+      clearMeteredStateSignals();
       clearTimeout(joinTimer);
       lifecycle.invalidateAttempt();
       roster.clear();
@@ -241,7 +250,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           try {
             loadedMediaProvider = await loadMediaProviderForSession(mediaProvider, valid);
             if (!valid()) return;
-            if (loadedMediaProvider) setMediaProviderReady(true);
+            if (loadedMediaProvider?.kind === 'legacy') setMediaProviderReady(true);
           } catch {
             if (valid()) {
               mediaProviderCompatible = false;
@@ -279,6 +288,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setParticipantsSynced(true);
           hasPresenceSnapshot = true;
           const local: MediaTracks = {};
+          const peerAliases = new Map<string, number>();
           const legacyProvider = loadedMediaProvider?.kind === 'legacy' ? loadedMediaProvider : null;
           if (mediaProviderCompatible && legacyProvider) mediaSignals = new legacyProvider.MediaSignalQueue(socket, (target, payload) => {
             if (target) roomMediaRef.current?.signalFailed(target, payload as { connectionId?: string; negotiationId?: number });
@@ -331,13 +341,16 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               });
             },
             onDiagnostic: (diagnostic: PeerDiagnostic) => {
+              const { peerId, ...fields } = diagnostic;
+              if (peerId && !peerAliases.has(peerId)) peerAliases.set(peerId, peerAliases.size + 1);
+              const entry = { ...fields, peer: peerId ? peerAliases.get(peerId) : undefined, at: new Date().toISOString() };
               if (diagnostic.event === 'error') {
-                console.warn('[WebRTC] Fallo de negociación', diagnostic);
+                console.warn('[WebRTC] Fallo de negociación', entry);
                 if (diagnostic.operation === 'replace-track' && diagnostic.peerId) {
                   setDegradedPeers(current => current.includes(diagnostic.peerId!) ? current : [...current, diagnostic.peerId!]);
                 }
               }
-              else console.info('[WebRTC] Diagnóstico de medios', diagnostic);
+              else console.info('[WebRTC] Diagnóstico de medios', entry);
               if (diagnostic.event === 'ice-stats' && diagnostic.connectionState === 'failed' && !diagnostic.selectedPair) {
                 setMediaNotice(current => current?.kind === 'capture' ? current : {
                   kind: 'connection',
@@ -396,6 +409,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         let ownMediaSession = '';
         let mediaSnapshotRevision = 0;
         let hasPresenceSnapshot = false;
+        let meteredDiagnostics: MeteredDiagnostics | undefined;
         const reconcileMedia = () => {
           if (!valid() || !joined || !latestMediaSessions || !ownMediaSession) return;
           const owner = latestMediaSessions[authenticatedId] === ownMediaSession;
@@ -405,20 +419,46 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           media?.reconcileSessions(latestMediaSessions, ownMediaSession);
           if (mediaProviderCompatible && meteredProvider && owner && meteredMediaRef.current
             && meteredSessionIdRef.current !== ownMediaSession) {
+            clearMeteredStateSignals();
             retainedTracksRef.current = meteredMediaRef.current.takeLocalTracks();
             void meteredMediaRef.current.close();
             meteredMediaRef.current = null;
             meteredSessionIdRef.current = null;
           }
+          if (mediaProviderCompatible && meteredProvider && owner) {
+            if (!meteredMediaRef.current) meteredDiagnostics = MeteredDiagnostics.startIfEnabled();
+            const diagnostics = meteredDiagnostics;
+            meteredStateSignals ??= new meteredProvider.MediaSignalQueue(
+              socket,
+              () => {
+                if (valid() && joined) setMediaNotice({ kind: 'connection', text: 'No se pudo sincronizar el estado de tus medios con la sala.' });
+              },
+              diagnostics && ((event, outcome) => diagnostics.roomEvent('socket-ack', { name: event, outcome })),
+            );
+          }
           if (mediaProviderCompatible && meteredProvider && owner && !meteredMediaRef.current) {
+            const sessionId = ownMediaSession;
+            const diagnostics = meteredDiagnostics;
+            // A screen-picker gesture cannot wait for token issuance and provider join.
+            setMediaProviderReady(false);
             const sessionProofBytes = crypto.getRandomValues(new Uint8Array(32));
             const sessionProof = Array.from(sessionProofBytes, byte => byte.toString(16).padStart(2, '0')).join('');
             let manager: MeteredRoomMedia | null = null;
-            const isCurrentManager = () => manager !== null
+            const isCurrentManager = () => valid() && manager !== null
               && meteredMediaRef.current === manager
-              && meteredSessionIdRef.current === ownMediaSession;
+              && meteredSessionIdRef.current === sessionId;
             manager = new meteredProvider.MeteredRoomMedia({
-              token: () => api.getMeteredMediaToken(roomId, ownMediaSession, sessionProof),
+              diagnostics,
+              token: async () => {
+                try {
+                  const token = await api.getMeteredMediaToken(roomId, sessionId, sessionProof);
+                  diagnostics?.roomEvent('token', { outcome: 'ok' });
+                  return token;
+                } catch (error) {
+                  diagnostics?.roomEvent('token', { outcome: 'failed' });
+                  throw error;
+                }
+              },
               onLocal: (kind, track) => {
                 if (!isCurrentManager()) return;
                 if (track) meteredLocalTracks[kind] = track;
@@ -427,10 +467,12 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 setMic(Boolean(meteredLocalTracks.microphone));
                 setCamera(Boolean(meteredLocalTracks.camera));
                 setSharing(Boolean(meteredLocalTracks.screen));
-                const currentSocket = socketRef.current;
-                if (!currentSocket?.connected || !joined || latestMediaSessions?.[authenticatedId] !== ownMediaSession) return;
-                currentSocket.emit('media:state', { microphone: Boolean(meteredLocalTracks.microphone), camera: Boolean(meteredLocalTracks.camera) });
-                currentSocket.emit('screen:state', { sharing: Boolean(meteredLocalTracks.screen) });
+                if (!socket.connected || !joined || ownMediaSession !== sessionId
+                  || latestMediaSessions?.[authenticatedId] !== sessionId) return;
+                if (kind === 'screen') meteredStateSignals?.send('screen:state', { sharing: Boolean(track) });
+                else meteredStateSignals?.send('media:state', {
+                  microphone: Boolean(meteredLocalTracks.microphone), camera: Boolean(meteredLocalTracks.camera),
+                });
               },
               onRemote: (uid, tracks) => {
                 if (!isCurrentManager()) return;
@@ -450,15 +492,18 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               },
               onRoomState: state => {
                 if (!isCurrentManager()) return;
+                diagnostics?.roomEvent('provider-state', { state });
                 if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
                 else if (state === 'joined') {
+                  setMediaProviderReady(true);
                   setMeteredRetryAvailable(false);
                   setMediaNotice(current => current?.kind === 'connection' ? null : current);
-                }
+                } else if (state === 'closed') setMediaProviderReady(false);
               },
               onError: (retryable, terminal) => {
                 if (!isCurrentManager()) return;
                 if (terminal) {
+                  clearMeteredStateSignals();
                   mediaProviderCompatible = false;
                   meteredMediaRef.current = null;
                   meteredSessionIdRef.current = null;
@@ -472,7 +517,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               },
             });
             meteredMediaRef.current = manager;
-            meteredSessionIdRef.current = ownMediaSession;
+            meteredSessionIdRef.current = sessionId;
             if (Object.keys(retainedTracksRef.current).length) {
               const retained = retainedTracksRef.current;
               void manager.adoptLocalTracks(retained).then(() => {
@@ -481,6 +526,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             }
           }
           if (!owner && meteredMediaRef.current) {
+            clearMeteredStateSignals();
+            setMediaProviderReady(false);
             const tracks = meteredMediaRef.current.takeLocalTracks();
             for (const track of Object.values(tracks)) track?.stop();
             void meteredMediaRef.current.close();
@@ -561,6 +608,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           if (!valid()) return;
           roster.cancelProfileRefresh();
           if (mediaProvider === 'metered-peer' && socket.active && !authorizationFailed) {
+            clearMeteredStateSignals();
             joined = false;
             joining = false;
             acknowledged = false;

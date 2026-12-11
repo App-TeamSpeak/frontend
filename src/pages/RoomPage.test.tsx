@@ -174,6 +174,9 @@ describe('RoomPage', () => {
 
     act(() => listeners.disconnect());
     expect(mocks.meteredPeers[0]?.close).not.toHaveBeenCalled();
+    const oldProof = mocks.getMeteredMediaToken.mock.calls[0][2];
+    await expect(mocks.meteredPeers[0]!.options.tokenProvider()).resolves.toBe('signed-u1:1');
+    expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:1', oldProof);
 
     act(() => {
       listeners.connect();
@@ -185,6 +188,75 @@ describe('RoomPage', () => {
     await waitFor(() => expect(mocks.meteredPeers).toHaveLength(2));
     expect(mocks.meteredPeers[0]?.close).toHaveBeenCalledOnce();
     expect(mocks.getMeteredMediaToken).toHaveBeenLastCalledWith('room-1', 'u1:2', expect.stringMatching(/^[a-f0-9]{64}$/));
+  });
+
+  it('serializa el estado de cámara y micrófono cuando la autorización está ocupada', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    const getUserMedia = vi.fn(async ({ audio }: MediaStreamConstraints) => ({
+      getTracks: () => [Object.assign(new EventTarget(), { readyState: 'live', kind: audio ? 'audio' : 'video', stop: vi.fn() })],
+    }));
+    Object.assign(navigator.mediaDevices, { getUserMedia });
+    vi.stubGlobal('MediaStream', class { constructor(private readonly tracks: MediaStreamTrack[]) {} getTracks() { return this.tracks; } });
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    mocks.socket.emit.mockImplementation(() => {});
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Permitir cámara y micrófono' }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+    const stateCalls = () => mocks.socket.emit.mock.calls.filter(([event]) => event === 'media:state' || event === 'screen:state');
+    await waitFor(() => expect(stateCalls()).toHaveLength(1));
+    expect(stateCalls()[0][0]).toBe('media:state');
+    act(() => stateCalls()[0][2]({ ok: false, error: { code: 'AUTHORIZATION_BUSY' } }));
+    await waitFor(() => expect(stateCalls()).toHaveLength(2));
+    expect(stateCalls()[1].slice(0, 2)).toEqual(['media:state', { microphone: true, camera: true }]);
+    act(() => stateCalls()[1][2]({ ok: true }));
+    vi.restoreAllMocks();
+  });
+
+  it('habilita compartir pantalla después del ingreso de Metered para conservar el gesto', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMediaProvider.mockResolvedValue({ provider: 'metered-peer', ready: true });
+    let issueToken!: () => void;
+    mocks.getMeteredMediaToken.mockImplementation(() => new Promise(resolve => {
+      issueToken = () => resolve({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    }));
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+    expect(mocks.getMeteredMediaToken).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeDisabled();
+
+    await act(async () => issueToken());
+    fireEvent.click(await screen.findByRole('button', { name: 'Entrar solo con chat' }));
+    expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
+    vi.mocked(navigator.mediaDevices.getDisplayMedia).mockRejectedValue(new DOMException('Selección cancelada', 'NotAllowedError'));
+    fireEvent.click(screen.getByRole('button', { name: 'Compartir pantalla' }));
+    await waitFor(() => expect(navigator.mediaDevices.getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false }));
   });
 
   it('reconcilia snapshots repetidos sin crear proveedores Metered duplicados', async () => {
@@ -330,6 +402,8 @@ describe('RoomPage', () => {
 
   it('actualiza medios remotos y cierra la sesión al recibir revocación de Metered', async () => {
     vi.stubGlobal('MediaStream', class { constructor(private readonly tracks: MediaStreamTrack[]) {} getTracks() { return this.tracks; } });
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
@@ -343,9 +417,9 @@ describe('RoomPage', () => {
     act(() => {
       listeners.connect();
       acknowledgeJoin();
-      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Luis' } });
       listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
-        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u2: { microphone: true, camera: true, sharing: false } } });
+        sessions: { u1: 'u1:1', u2: 'u2:1' }, media: { u1: { microphone: false, camera: false, sharing: false }, u2: { microphone: true, camera: true, sharing: true } } });
     });
     await waitFor(() => expect(mocks.meteredPeers).toHaveLength(1));
     const peer = mocks.meteredPeers[0]!;
@@ -361,11 +435,20 @@ describe('RoomPage', () => {
       emit(event: string, payload: unknown) { for (const callback of remoteListeners.get(event) ?? []) callback(payload); },
     };
     act(() => peer.emit('peer-joined', { peer: remote }));
-    const track = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live' });
-    act(() => remote.emit('stream-added', { stream: { getTracks: () => [track] }, metadata: { role: 'camera' } }));
+    for (const [role, kind, label] of [
+      ['camera', 'video', 'Cámara de Luis'],
+      ['microphone', 'audio', 'Audio de Luis'],
+      ['screen', 'video', 'Pantalla de Luis'],
+    ]) {
+      const track = Object.assign(new EventTarget(), { kind, readyState: 'live', muted: true });
+      act(() => remote.emit('stream-added', { stream: { getTracks: () => [track] }, metadata: { role } }));
+      expect((await screen.findAllByLabelText(label)).length).toBeGreaterThan(0);
+    }
     act(() => peer.emit('error', { err: Object.assign(new Error('revoked'), { name: 'admin_disconnect' }) }));
     expect(await screen.findByText(/El acceso multimedia fue revocado o expiró/)).toBeInTheDocument();
     expect(peer.close).toHaveBeenCalledOnce();
+    play.mockRestore();
+    pause.mockRestore();
   });
 
   it('obtiene la credencial Socket.IO en cada handshake de conexión', async () => {

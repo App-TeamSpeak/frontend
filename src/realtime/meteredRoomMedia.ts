@@ -1,6 +1,7 @@
 import { MeteredPeer, type RemotePeer, type StreamMetadata } from '@metered-ca/realtime';
 import type { MeteredMediaToken } from '../services/api';
-import type { MediaKind, MediaTracks } from './mediaTypes';
+import type { MeteredDiagnostics } from './meteredDiagnostics';
+import { mediaKinds, type MediaKind, type MediaTracks } from './mediaTypes';
 
 type MediaState = 'connecting' | 'connected' | 'disconnected' | 'closed';
 type Callbacks = {
@@ -10,6 +11,18 @@ type Callbacks = {
   onPeerState(uid: string, state: MediaState): void;
   onRoomState(state: string): void;
   onError(retryable?: boolean, terminal?: boolean): void;
+  diagnostics?: MeteredDiagnostics;
+};
+
+type BoundRemoteTrack = {
+  stream: MediaStream;
+  track: MediaStreamTrack;
+  cleanup(): void;
+};
+
+type BoundRemote = {
+  peer: RemotePeer;
+  tracks: Map<MediaKind, BoundRemoteTrack>;
 };
 
 function participantId(peer: RemotePeer): string | undefined {
@@ -35,10 +48,11 @@ export class MeteredRoomMedia {
   private peer: MeteredPeer | null = null;
   private readonly streams = new Map<MediaKind, MediaStream>();
   private readonly localTracks: MediaTracks = {};
+  private readonly localEndedListeners = new Map<MediaKind, () => void>();
   private readonly mediaGeneration = new Map<MediaKind, number>();
   private readonly desiredMedia = new Map<MediaKind, boolean>();
-  private readonly remotes = new Map<string, MediaTracks>();
-  private readonly boundRemotes = new Set<RemotePeer>();
+  private readonly remotes = new Map<string, BoundRemote>();
+  private readonly seenRemotes = new WeakSet<RemotePeer>();
   private closed = false;
   private failed = false;
   private ready: Promise<void>;
@@ -69,6 +83,7 @@ export class MeteredRoomMedia {
   }
 
   private async connect(): Promise<void> {
+    let connectingPeer: MeteredPeer | undefined;
     try {
       const initial = await this.requestToken();
       if (this.closed) return;
@@ -85,9 +100,10 @@ export class MeteredRoomMedia {
           return refreshed.token;
         },
       });
+      connectingPeer = peer;
       this.peer = peer;
       peer.on('state-change', ({ to }) => {
-        if (this.closed) return;
+        if (this.closed || this.peer !== peer) return;
         this.callbacks.onRoomState(to);
         if (to === 'closed') {
           this.failed = true;
@@ -95,76 +111,127 @@ export class MeteredRoomMedia {
         }
       });
       peer.on('error', ({ err }) => {
-        if (this.closed) return;
+        if (this.closed || this.peer !== peer) return;
         const terminal = ['admin_disconnect', 'channel_not_authorized', 'account_suspended', 'invalid_token', 'token_expired'].includes(err.name)
           || (err.name === 'TokenProviderError' && this.isAuthorizationFailure(this.lastTokenFailureCode));
         if (terminal) {
           void this.close().then(() => this.callbacks.onError(false, true));
         } else this.callbacks.onError();
       });
-      peer.on('peer-joined', ({ peer: remote }) => this.attachRemote(remote));
-      peer.on('peer-left', ({ peer: remote }) => this.detachRemote(remote));
+      peer.on('peer-joined', ({ peer: remote }) => {
+        if (this.peer === peer) this.attachRemote(remote);
+      });
+      peer.on('peer-left', ({ peer: remote }) => {
+        if (this.peer === peer) this.detachRemote(remote);
+      });
       await peer.join(initial.channel);
+      if (this.closed || this.peer !== peer) return;
+      for (const [kind, stream] of this.streams) {
+        if (this.localTracks[kind]?.readyState === 'live') peer.addStream(stream, { role: kind, label: kind });
+      }
       this.failed = false;
       this.callbacks.onRoomState('joined');
-      if (this.closed) await peer.close('room-closed');
-      else {
-        for (const remote of peer.remotePeers) this.attachRemote(remote);
-      }
+      for (const remote of peer.remotePeers) this.attachRemote(remote);
     } catch {
+      if (this.closed || (connectingPeer && this.peer !== connectingPeer)) return;
       const terminal = this.isAuthorizationFailure(this.lastTokenFailureCode);
       this.failed = true;
-      const failedPeer = this.peer;
       this.peer = null;
-      if (failedPeer) void failedPeer.close('join-failed').catch(() => undefined);
-      if (!this.closed) this.callbacks.onError(!terminal, terminal);
+      for (const { peer } of this.remotes.values()) this.detachRemote(peer);
+      if (connectingPeer) void connectingPeer.close('join-failed').catch(() => undefined);
+      if (terminal) await this.close();
+      this.callbacks.onError(!terminal, terminal);
     }
   }
 
   async retry(): Promise<boolean> {
     if (this.closed || !this.failed) return false;
     this.failed = false;
+    this.peer = null;
+    for (const { peer } of this.remotes.values()) this.detachRemote(peer);
     this.ready = this.connect();
     await this.ready;
     return !this.failed && this.peer !== null;
   }
 
   private attachRemote(remote: RemotePeer): void {
-    if (this.closed || this.boundRemotes.has(remote)) return;
-    this.boundRemotes.add(remote);
+    if (this.closed || this.seenRemotes.has(remote)) return;
+    this.seenRemotes.add(remote);
     const uid = participantId(remote);
     if (!uid) return;
-    const tracks = this.remotes.get(uid) ?? {};
-    this.remotes.set(uid, tracks);
+    const previous = this.remotes.get(uid);
+    if (previous) this.detachRemote(previous.peer);
+    const bound: BoundRemote = { peer: remote, tracks: new Map() };
+    this.remotes.set(uid, bound);
+    const isCurrent = () => !this.closed && this.remotes.get(uid) === bound;
+    this.callbacks.diagnostics?.samplePeer(remote);
     remote.on('stream-added', ({ stream, metadata }) => {
-      if (this.closed) return;
+      if (!isCurrent()) return;
       const kind = kindForRole(metadata);
-      const track = kind ? stream.getTracks().find(item => item.readyState === 'live') : undefined;
-      if (kind && track) {
-        tracks[kind] = track;
-        this.callbacks.onRemote(uid, { ...tracks });
-      }
+      if (!kind) return;
+      const trackKind = kind === 'microphone' ? 'audio' : 'video';
+      const track = stream.getTracks().find(item => item.kind === trackKind && item.readyState === 'live');
+      if (!track) return;
+      this.callbacks.diagnostics?.setTrackRole(track, kind);
+      bound.tracks.get(kind)?.cleanup();
+      const onEnded = () => {
+        if (!isCurrent() || bound.tracks.get(kind)?.track !== track) return;
+        bound.tracks.delete(kind);
+        this.publishRemote(uid, bound);
+      };
+      const cleanup = () => track.removeEventListener('ended', onEnded);
+      bound.tracks.set(kind, { stream, track, cleanup });
+      track.addEventListener('ended', onEnded, { once: true });
+      this.publishRemote(uid, bound);
     });
     remote.on('stream-removed', ({ stream }) => {
-      if (this.closed) return;
-      for (const [kind, track] of Object.entries(tracks) as Array<[MediaKind, MediaStreamTrack | undefined]>) {
-        if (track && stream.getTracks().includes(track)) delete tracks[kind];
+      if (!isCurrent()) return;
+      for (const [kind, entry] of bound.tracks) {
+        if (entry.stream !== stream) continue;
+        entry.cleanup();
+        bound.tracks.delete(kind);
       }
-      this.callbacks.onRemote(uid, { ...tracks });
+      this.publishRemote(uid, bound);
     });
-    remote.on('state-change', ({ to }) => { if (!this.closed) this.callbacks.onPeerState(uid, stateForPeer(to)); });
-    remote.on('connection-reset', () => { if (!this.closed) this.callbacks.onPeerState(uid, 'connecting'); });
-    remote.on('negotiation-error', () => { if (!this.closed) this.callbacks.onError(); });
+    remote.on('state-change', ({ to }) => {
+      if (!isCurrent()) return;
+      this.callbacks.diagnostics?.peerSignal(remote, 'peer-state');
+      this.callbacks.onPeerState(uid, stateForPeer(to));
+    });
+    remote.on('connection-reset', () => {
+      if (!isCurrent()) return;
+      this.clearRemoteTracks(uid, bound);
+      this.callbacks.diagnostics?.peerSignal(remote, 'connection-reset');
+      this.callbacks.onPeerState(uid, 'connecting');
+    });
+    remote.on('negotiation-error', () => {
+      if (!isCurrent()) return;
+      this.callbacks.diagnostics?.peerSignal(remote, 'negotiation-error');
+      this.callbacks.onError();
+    });
     this.callbacks.onPeerState(uid, stateForPeer(remote.state));
   }
 
+  private publishRemote(uid: string, bound: BoundRemote): void {
+    const tracks: MediaTracks = {};
+    for (const [kind, { track }] of bound.tracks) tracks[kind] = track;
+    this.callbacks.onRemote(uid, tracks);
+  }
+
+  private clearRemoteTracks(uid: string, bound: BoundRemote): void {
+    for (const { cleanup } of bound.tracks.values()) cleanup();
+    bound.tracks.clear();
+    this.callbacks.onRemote(uid, {});
+  }
+
   private detachRemote(remote: RemotePeer): void {
-    if (this.closed) return;
-    this.boundRemotes.delete(remote);
     const uid = participantId(remote);
     if (!uid) return;
+    const bound = this.remotes.get(uid);
+    if (bound?.peer !== remote) return;
     this.remotes.delete(uid);
-    this.callbacks.onRemote(uid, {});
+    this.callbacks.diagnostics?.removePeer(remote);
+    this.clearRemoteTracks(uid, bound);
     this.callbacks.onPeerState(uid, 'closed');
   }
 
@@ -192,19 +259,18 @@ export class MeteredRoomMedia {
       stream.getTracks().forEach(item => item.stop());
       throw new Error('MEDIA_TRACK_UNAVAILABLE');
     }
-    this.removeLocal(kind, true);
-    this.streams.set(kind, stream);
-    this.localTracks[kind] = track;
-    this.peer.addStream(stream, { role: kind, label: kind });
-    track.addEventListener('ended', () => {
-      if (this.localTracks[kind] === track) this.disable(kind);
-    }, { once: true });
-    this.callbacks.onLocal(kind, track);
+    try {
+      this.publishLocal(kind, stream, track);
+    } catch (error) {
+      this.advanceMediaGeneration(kind, false);
+      stream.getTracks().forEach(item => item.stop());
+      throw error;
+    }
   }
 
   disable(kind: MediaKind): void {
     this.advanceMediaGeneration(kind, false);
-    this.removeLocal(kind, true);
+    this.removeLocal(kind);
   }
 
   async toggle(kind: MediaKind): Promise<void> {
@@ -226,16 +292,12 @@ export class MeteredRoomMedia {
 
   takeLocalTracks(): MediaTracks {
     const result: MediaTracks = {};
-    for (const kind of ['microphone', 'camera', 'screen'] as const) {
+    for (const kind of mediaKinds) {
       const track = this.localTracks[kind];
       if (!track) continue;
       this.advanceMediaGeneration(kind, false);
       result[kind] = track;
-      const stream = this.streams.get(kind);
-      if (stream) this.peer?.removeStream(stream);
-      this.streams.delete(kind);
-      delete this.localTracks[kind];
-      this.callbacks.onLocal(kind);
+      this.removeLocal(kind, false);
     }
     return result;
   }
@@ -245,40 +307,53 @@ export class MeteredRoomMedia {
     if (this.closed || !this.peer) {
       throw new Error('MEDIA_SESSION_UNAVAILABLE');
     }
-    for (const kind of ['microphone', 'camera', 'screen'] as const) {
+    for (const kind of mediaKinds) {
       const track = tracks[kind];
-      if (!track || track.readyState !== 'live') continue;
+      if (!track || track.readyState !== 'live' || this.localTracks[kind] === track) continue;
+      this.publishLocal(kind, new MediaStream([track]), track);
       this.advanceMediaGeneration(kind, true);
-      const stream = new MediaStream([track]);
-      this.streams.set(kind, stream);
-      this.localTracks[kind] = track;
-      this.peer.addStream(stream, { role: kind, label: kind });
-      this.callbacks.onLocal(kind, track);
     }
   }
 
-  private removeLocal(kind: MediaKind, stop: boolean): void {
+  private publishLocal(kind: MediaKind, stream: MediaStream, track: MediaStreamTrack): void {
+    if (!this.peer) throw new Error('MEDIA_SESSION_UNAVAILABLE');
+    this.peer.addStream(stream, { role: kind, label: kind });
+    this.removeLocal(kind);
+    this.streams.set(kind, stream);
+    this.localTracks[kind] = track;
+    this.callbacks.diagnostics?.setTrackRole(track, kind);
+    const ended = () => {
+      if (this.localTracks[kind] === track) this.disable(kind);
+    };
+    track.addEventListener('ended', ended, { once: true });
+    this.localEndedListeners.set(kind, () => track.removeEventListener('ended', ended));
+    this.callbacks.onLocal(kind, track);
+  }
+
+  private removeLocal(kind: MediaKind, stop = true): void {
     const stream = this.streams.get(kind);
-    if (stream) this.peer?.removeStream(stream);
+    if (!stream) return;
+    this.localEndedListeners.get(kind)?.();
+    this.localEndedListeners.delete(kind);
+    const peer = this.peer;
+    if (peer && peer.state !== 'closed' && peer.state !== 'leaving') peer.removeStream(stream);
     this.streams.delete(kind);
-    const track = this.localTracks[kind];
     delete this.localTracks[kind];
-    if (stop) stream?.getTracks().forEach(item => item.stop());
-    else track?.stop();
+    if (stop) stream.getTracks().forEach(item => item.stop());
     this.callbacks.onLocal(kind);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    for (const kind of ['microphone', 'camera', 'screen'] as const) {
+    for (const kind of mediaKinds) {
       this.advanceMediaGeneration(kind, false);
-      this.removeLocal(kind, true);
+      this.removeLocal(kind);
     }
-    for (const uid of this.remotes.keys()) this.callbacks.onRemote(uid, {});
-    this.remotes.clear();
-    this.boundRemotes.clear();
-    await this.peer?.close('room-left');
+    for (const { peer } of this.remotes.values()) this.detachRemote(peer);
+    this.callbacks.diagnostics?.close();
+    const peer = this.peer;
     this.peer = null;
+    await peer?.close('room-left').catch(() => undefined);
   }
 }

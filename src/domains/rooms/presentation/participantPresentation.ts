@@ -20,8 +20,9 @@ type ParticipantPresentationInput = {
   speakingParticipants: ReadonlySet<string>;
 };
 
-function liveTrack(track?: MediaStreamTrack) {
-  return track?.readyState !== 'ended' && track?.muted !== true ? track : undefined;
+export function liveTrack(track?: MediaStreamTrack) {
+  // Mount the player even when the receiver reports muted; it can play and listen for unmute.
+  return track?.readyState !== 'ended' ? track : undefined;
 }
 
 export function presentRoomParticipants({

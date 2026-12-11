@@ -25,18 +25,18 @@ beforeEach(() => {
   loads.failLegacy = false;
 });
 
-it('loads only MeteredPeer modules when MeteredPeer is selected', async () => {
+it('loads MeteredPeer and the shared state queue without the legacy adapter', async () => {
   const provider = await loadMediaProviderForSession('metered-peer', () => true);
 
   expect(provider?.kind).toBe('metered-peer');
-  expect(loads).toMatchObject({ legacy: 0, metered: 1, signalQueue: 0 });
+  expect(loads).toMatchObject({ legacy: 0, metered: 1, signalQueue: 1 });
 });
 
 it('loads only legacy modules when the legacy provider is selected', async () => {
   const provider = await loadMediaProviderForSession('legacy', () => true);
 
   expect(provider?.kind).toBe('legacy');
-  expect(loads).toMatchObject({ legacy: 1, metered: 0, signalQueue: 1 });
+  expect(loads).toMatchObject({ legacy: 1, metered: 0 });
 });
 
 it('discards a provider that finishes loading after its room session becomes stale', async () => {

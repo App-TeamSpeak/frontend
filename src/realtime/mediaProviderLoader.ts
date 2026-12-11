@@ -1,28 +1,27 @@
 export type LoadedMediaProvider =
-  | {
+  ({
       kind: 'legacy';
       RoomMedia: typeof import('./roomMedia').RoomMedia;
-      MediaSignalQueue: typeof import('./mediaSignalQueue').MediaSignalQueue;
     }
   | {
       kind: 'metered-peer';
       MeteredRoomMedia: typeof import('./meteredRoomMedia').MeteredRoomMedia;
-    };
+    }) & { MediaSignalQueue: typeof import('./mediaSignalQueue').MediaSignalQueue };
 
 export async function loadMediaProviderForSession(
   provider: 'legacy' | 'metered-peer',
   isCurrent: () => boolean,
 ): Promise<LoadedMediaProvider | null> {
-  const loaded = provider === 'legacy'
-    ? await Promise.all([import('./roomMedia'), import('./mediaSignalQueue')]).then(([media, signals]) => ({
+  const providerModule = provider === 'legacy'
+    ? import('./roomMedia').then(({ RoomMedia }) => ({
       kind: 'legacy' as const,
-      RoomMedia: media.RoomMedia,
-      MediaSignalQueue: signals.MediaSignalQueue,
+      RoomMedia,
     }))
-    : await import('./meteredRoomMedia').then(({ MeteredRoomMedia }) => ({
+    : import('./meteredRoomMedia').then(({ MeteredRoomMedia }) => ({
       kind: 'metered-peer' as const,
       MeteredRoomMedia,
     }));
+  const [loaded, { MediaSignalQueue }] = await Promise.all([providerModule, import('./mediaSignalQueue')]);
 
-  return isCurrent() ? loaded : null;
+  return isCurrent() ? { ...loaded, MediaSignalQueue } : null;
 }
