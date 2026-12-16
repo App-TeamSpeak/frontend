@@ -20,6 +20,22 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('RoomPresentationStage', () => {
+  it('changes camera sizes without replacing the screen or camera players', async () => {
+    const presentations = scenario(1);
+    const participants = presentations.map(({ participant, screenTrack }) => ({ ...participant, cameraTrack: screenTrack }));
+    render(<RoomPresentationStage presentations={presentations} participants={participants} />);
+    const screenPlayer = screen.getByLabelText('Pantalla de Persona 1') as HTMLVideoElement;
+    const cameraPlayer = screen.getByLabelText('Cámara de Persona 1') as HTMLVideoElement;
+    await waitFor(() => expect(screenPlayer.srcObject && cameraPlayer.srcObject).toBeTruthy());
+    const streams = [screenPlayer.srcObject, cameraPlayer.srcObject];
+    fireEvent.click(screen.getByRole('button', { name: 'Compactas' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Grandes' }));
+    expect(screen.getByRole('button', { name: 'Grandes' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Pantalla de Persona 1')).toBe(screenPlayer);
+    expect(screen.getByLabelText('Cámara de Persona 1')).toBe(cameraPlayer);
+    expect([screenPlayer.srcObject, cameraPlayer.srcObject]).toEqual(streams);
+    expect(presentations[0]!.screenTrack!.stop).not.toHaveBeenCalled();
+  });
   it('keeps screen elements, streams and camera players mounted through focus and grid changes', async () => {
     const presentations = scenario(3);
     const participants = presentations.map(({ participant, screenTrack }) => ({ ...participant, cameraTrack: screenTrack }));

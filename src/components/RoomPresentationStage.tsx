@@ -68,6 +68,7 @@ function PresentationTile({ presentation, multiple, focused, span, onSelect }: {
 
 export function RoomPresentationStage({ presentations, participants, mirrorSelfCamera = false }: Props) {
   const { ref: gridRef, size } = useElementSize();
+  const [cameraSize, setCameraSize] = useState<'compactas' | 'medianas' | 'grandes'>('medianas');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = presentations.find(presentation => presentationKey(presentation) === selectedId);
   const focused = presentations.length > 1 && Boolean(selected);
@@ -96,8 +97,8 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
           })}
         </div>
       </div>
-      <div className="room-presentation-cameras">
-        <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>
+      <div className="room-presentation-cameras" data-camera-size={cameraSize}>
+        {presentations.length === 1 ? <div className="room-presentation-camera-header"><h3>Cámaras · {participants.length}</h3><div role="group" aria-label="Tamaño de cámaras">{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div></div> : <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>}
         <PictureInPictureStrip participants={participants} mirrorSelfCamera={mirrorSelfCamera} />
       </div>
     </div>
