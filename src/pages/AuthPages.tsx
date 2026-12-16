@@ -1,3 +1,4 @@
+import './auth-sprint6.css';
 import { useAccountDeletionCompleted } from '../components/AccountDeletionDialog';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -28,14 +29,16 @@ export const authLabelClass = 'mb-[5px] block text-sm font-medium';
 export const authInputClass = 'h-[50px] w-full rounded-[9px] border border-input-border bg-surface px-4 py-[10px] text-text placeholder:text-muted placeholder:opacity-100 aria-[invalid=true]:border-[1.5px] aria-[invalid=true]:border-error-strong';
 export const authSubmitClass = "auth-submit mt-[14px] inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-transparent bg-primary px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-primary-hover active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:bg-border disabled:text-muted disabled:opacity-100!";
 
-export function AuthFrame({ title, description, register, children }: {
+export function AuthFrame({ title, description, register, pilot = false, children }: {
   title: string;
   description: string;
   register?: boolean;
+  pilot?: boolean;
   children: ReactNode;
 }) {
-  return <section className={`auth-flow mx-auto grid w-full max-w-[600px] grid-cols-1 min-[1101px]:mx-0 min-[1101px]:max-w-[1288px] min-[1101px]:grid-cols-[minmax(0,520px)_minmax(0,600px)] min-[1101px]:items-start min-[1101px]:justify-between min-[1101px]:gap-[clamp(24px,6vw,86px)]${register ? ' auth-register' : ''}`}>
-    <div className="hidden min-[1101px]:block min-[1101px]:pt-[76px]">
+  return <section className={`${pilot ? "s6-auth " : ""}auth-flow mx-auto grid w-full max-w-[600px] grid-cols-1 min-[1101px]:mx-0 min-[1101px]:max-w-[1288px] min-[1101px]:grid-cols-[minmax(0,520px)_minmax(0,600px)] min-[1101px]:items-start min-[1101px]:justify-between min-[1101px]:gap-[clamp(24px,6vw,86px)]${register ? ' auth-register' : ''}`}>
+    {pilot && <div className="s6-intro"><span className="s6-eyebrow">VIDEOLLAMADAS PARA ESTUDIAR</span><h2 className="s6-desktop-heading">Estudia en equipo,<br />estés donde estés.</h2><h2 className="s6-mobile-heading">{register ? 'Estudia en equipo' : <>Videollamadas<br />para estudiar</>}</h2><p className="s6-desktop-description">Crea una sala, invita a tu grupo y resuelve ejercicios por video, chat y pantalla compartida.</p><p className="s6-mobile-description">{register ? 'Crea una cuenta y reúne a tu grupo.' : 'Reúne a tu grupo por video, chat y pantalla compartida.'}</p><picture className="s6-illustration"><source media="(max-width: 1100px)" srcSet="/assets/figma/sprint6-auth/login-mobile.svg" /><img src={`/assets/figma/sprint6-auth/${register ? 'register-desktop' : 'login-desktop'}.svg`} alt="" /></picture><p className="s6-features">Video · Chat · Pantalla compartida</p></div>}
+    <div className="hidden min-[1101px]:block min-[1101px]:pt-[76px]" hidden={pilot}>
       <h2 className="max-w-[520px] text-[42px] leading-[1.2]">Estudia mejor, en compañía.</h2>
       <p className="max-w-[470px] text-lg text-muted">Un lugar para reunirte, conversar y avanzar en tus cursos con tu equipo.</p>
       <StudyIllustration />
@@ -43,7 +46,7 @@ export function AuthFrame({ title, description, register, children }: {
     </div>
     <div className="auth-card w-full min-w-0 min-h-0 h-auto overflow-visible rounded-[24px] border border-border bg-auth-surface p-5 min-[1101px]:px-[clamp(28px,3.62vw,52px)] min-[1101px]:py-[34px] [&_h1]:text-2xl [&_h1]:leading-[1.25] [&_h1]:[overflow-wrap:anywhere] min-[1101px]:[&_h1]:text-[32px] [&>p]:mt-[14px] [&>p]:text-base [&>p]:text-muted [&>p]:[overflow-wrap:anywhere]">
       <PageTitle title={title} />
-      <p>{description}</p>
+      <p className={pilot ? "s6-description" : undefined}>{description}</p>
       {children}
     </div>
   </section>;
@@ -120,13 +123,13 @@ export function AuthPage({ register = false }: { register?: boolean }) {
   function clearFieldState(fieldName: string) { setAuthStatus('idle'); setServerError(''); setErrorField(null); setErrors(current => ({ ...current, [fieldName]: '' })); }
   const pending = authStatus === 'loading';
   const title = googlePending ? 'Conectando con Google' : googleError ? 'No pudimos continuar con Google'
-    : register ? 'Crear cuenta' : 'Bienvenido de nuevo';
+    : register ? 'Crear cuenta' : 'Iniciar sesión';
   const description = googlePending ? 'Espera un momento mientras confirmamos tu cuenta.'
     : googleError ? 'Intenta otra vez o vuelve al ingreso.'
     : pending ? (register ? 'Estamos creando tu cuenta.' : 'Estamos verificando tus datos.')
     : register ? 'Crea tu cuenta para estudiar y colaborar en tus Salas.' : 'Ingresa a tu cuenta para continuar estudiando.';
 
-  return <AuthFrame title={title} description={description} register={register}>
+  return <AuthFrame title={title} description={description} register={register} pilot>
     <div hidden={googlePending || googleError}>
       <form className="mt-[14px]" noValidate onSubmit={submit} aria-busy={pending}>
         {!register && accountDeleted && <p className="mt-5 rounded-[14px] border border-[#286a56] bg-[#103c30] px-[18px] py-[14px] font-semibold text-success" role="status">El servidor confirmó la eliminación de tu cuenta.</p>}
@@ -153,6 +156,8 @@ export function AuthPage({ register = false }: { register?: boolean }) {
                 <PasswordToggle visible={visible} onClick={() => field.name === 'confirm'
                   ? setShowConfirmPassword(value => !value) : setShowPassword(value => !value)} label={field.label.toLowerCase()} />
               </div> : <input {...inputProps} className={`${authInputClass}${register ? ' aria-[invalid=true]:border aria-[invalid=true]:border-error' : ''}`} type={field.type} placeholder={field.placeholder} />}
+              {register && field.name === 'password' && <div className="s6-password-hints"><p>○ &nbsp;Al menos 6 caracteres</p><p>○ &nbsp;No debe ser un correo electrónico</p><p>Usa una contraseña larga y única.</p></div>}
+              {register && field.name === 'confirm' && <p className="s6-password-hints">○ &nbsp;Repite exactamente la misma contraseña.</p>}
               {message && <p className={register ? 'mt-1 text-sm text-error' : 'mt-1 text-[13px] text-[#ffa5a5]'} id={`error-${field.name}`} role="alert">{message}</p>}
             </div>;
           })}
@@ -165,9 +170,9 @@ export function AuthPage({ register = false }: { register?: boolean }) {
         {pending && <ProgressIndicator label={register ? 'Creación de cuenta' : 'Inicio de sesión'} />}
       </form>
       {!pending && <div className="mt-[14px] grid gap-[14px] [&>*]:m-0">
-        <button className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 [&>span]:text-[17px] [&>span]:text-[#4285f4]" type="button" onClick={() => void google()}><span aria-hidden="true">G</span>Continuar con Google</button>
-        <p className="text-center text-sm [&_a]:m-0 [&_a]:block [&_a]:py-2 [&_a]:font-semibold [&_a]:text-link [&_a]:transition-[background-color,border-color,color] [&_a]:duration-[120ms] [&_a]:ease-out motion-reduce:[&_a]:transition-none"><Link to={register ? '/login' : '/registro'}>{register ? 'Inicia sesión' : 'Crear una cuenta'}</Link></p>
-        {!register && <p className="text-center text-xs text-muted">Al continuar aceptas las condiciones de uso y privacidad.</p>}
+        <button className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-text cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 [&>span]:text-[17px] [&>span]:text-[#4285f4]" type="button" onClick={() => void google()}><span className="s6-google-icon" aria-hidden="true">G</span>Continuar con Google</button>
+        <p className="text-center text-sm [&_a]:m-0 [&_a]:block [&_a]:py-2 [&_a]:font-semibold [&_a]:text-link [&_a]:transition-[background-color,border-color,color] [&_a]:duration-[120ms] [&_a]:ease-out motion-reduce:[&_a]:transition-none"><Link to={register ? '/login' : '/registro'}>{register ? '¿Ya tienes cuenta? Iniciar sesión' : '¿No tienes cuenta? Crear cuenta'}</Link></p>
+        {!register && <p className="s6-terms text-center text-xs text-muted">Al continuar aceptas las condiciones de uso y privacidad.</p>}
       </div>}
     </div>
     {googlePending && <><button className={authSubmitClass} type="button" disabled>Conectando…</button><ProgressIndicator label="Inicio con Google" /></>}
