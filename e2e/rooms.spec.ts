@@ -16,7 +16,7 @@ async function expectRoomState(page: Page, state: string, mobile: boolean) {
   await expect(status).toBeVisible();
 }
 
-async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncertain' = 'standard') {
+async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncertain' = 'standard', mediaSnapshots = false) {
   await page.route(/\/src\/firebase\.ts(\?.*)?$/, route => route.fulfill({
     contentType: 'application/javascript',
     body: `export const firebaseAuth = { currentUser: { uid: 'us06-owner', emailVerified: true,
@@ -42,7 +42,17 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
     contentType: 'application/javascript',
     body: `export function io(_url, options) {
       const listeners = new Map();
-      const dispatchServerEvent = ({ detail }) => listeners.get(detail.event)?.(detail.payload);
+      let snapshot;
+      let revision = 0;
+      const dispatchServerEvent = ({ detail }) => {
+        if (snapshot && detail.event === 'media:state' && snapshot.media[detail.payload.fromUserId]) {
+          Object.assign(snapshot.media[detail.payload.fromUserId], detail.payload.payload);
+        }
+        listeners.get(detail.event)?.(detail.payload);
+      };
+      const sendSnapshot = () => {
+        if (snapshot) listeners.get('room:media-snapshot')?.({ ...snapshot, revision: ++revision });
+      };
       return {
         connected: false, active: false, io: { on() {}, off() {} },
         removeAllListeners() { listeners.clear(); },
@@ -78,8 +88,16 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
                 ...event.detail,
               });
               ack?.({ ok: true });
+              if (${JSON.stringify(mediaSnapshots)}) {
+                const participants = event.detail?.participants ?? ['us06-owner'];
+                const sessions = Object.fromEntries(participants.map(id => [id, id + ':1']));
+                const media = Object.fromEntries(participants.map(id => [id, { microphone: false, camera: false, sharing: false }]));
+                snapshot = { roomId: payload.roomId, sessions, selfSessionId: sessions['us06-owner'], media };
+                sendSnapshot();
+              }
             }, { once: true });
           }
+          if (name === 'room:media-sync') sendSnapshot();
         },
         disconnect() { window.removeEventListener('us06-server-event', dispatchServerEvent); },
       };
@@ -851,7 +869,7 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-  await stubRooms(page);
+  await stubRooms(page, 'standard', true);
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));
@@ -871,24 +889,24 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   await expect(micButton).toBeEnabled();
   expect(await micButton.evaluate(el => getComputedStyle(el).borderStyle)).toBe('solid');
   const chatPanel = page.getByRole('complementary', { name: 'Chat de sala' });
-  if (await chatPanel.isVisible()) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  const chatToggle = page.locator('button[aria-label="Chat"]:visible').first();
+  if (await chatToggle.getAttribute('aria-expanded') === 'true') await chatToggle.click();
   await expect(chatPanel).toBeHidden();
 
-  const [controlsStyle, micBox, camBox, shareBox] = await Promise.all([
-    controls.evaluate(el => ({ position: getComputedStyle(el).position, flexWrap: getComputedStyle(el).flexWrap })),
+  const [toolbarBox, micBox, camBox, shareBox] = await Promise.all([
+    controls.boundingBox(),
     micButton.boundingBox(),
     camButton.boundingBox(),
     shareButton.boundingBox(),
   ]);
-  expect(controlsStyle.position).toBe(mobile ? 'fixed' : 'absolute');
-  if (mobile) {
-    expect(controlsStyle.flexWrap).toBe('nowrap');
-  } else {
-    expect(micBox!.width).toBeGreaterThanOrEqual(44);
-    expect(Math.round(micBox!.height)).toBe(52);
-    expect(Math.round(camBox!.width)).toBe(Math.round(micBox!.width));
-    expect(Math.round(shareBox!.width)).toBe(Math.round(micBox!.width));
+  expect(toolbarBox!.x).toBeGreaterThanOrEqual(0);
+  expect(toolbarBox!.x + toolbarBox!.width).toBeLessThanOrEqual(mobile ? 390 : 1440);
+  for (const box of [micBox!, camBox!, shareBox!]) {
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
   }
+  expect(micBox!.x + micBox!.width).toBeLessThanOrEqual(camBox!.x);
+  expect(camBox!.x + camBox!.width).toBeLessThanOrEqual(shareBox!.x);
 
   await shareButton.click();
   const stopShareButton = controls.getByRole('button', { name: 'Dejar de compartir' });
@@ -896,6 +914,10 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   const presentation = page.getByRole('region', { name: 'Estás compartiendo tu pantalla' });
   await expect(presentation.getByLabel(/Pantalla de/)).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeVisible();
+  for (const name of ['Activar micrófono', 'Encender cámara', 'Dejar de compartir', 'Salir']) {
+    await expect(controls.getByRole('button', { name })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await stopShareButton.click();
   await expect(presentation).toHaveCount(0);
 });
@@ -929,7 +951,7 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-  await stubRooms(page);
+  await stubRooms(page, 'standard', true);
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));
