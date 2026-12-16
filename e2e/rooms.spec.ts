@@ -947,6 +947,37 @@ test('US-14 explica la falta de captura y mantiene recepción, chat y controles 
   await expect(page.getByRole('region', { name: 'Presentación de Luis Herrera' })).toBeVisible();
 });
 
+test('cabecera de sala y acceso inferior al chat mantienen sus controles visibles', async ({ page }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await stubRooms(page);
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', mobile);
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  await expect(page.getByRole('heading', { name: room.name })).toBeVisible();
+  const header = page.locator('.room-header');
+  await expect(header.getByText(`ID ${room.roomId}`, { exact: true }).last()).toBeVisible();
+  await header.getByRole('button', { name: 'Copiar ID' }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(room.roomId);
+  await expect(header.getByText('ID copiado.')).toBeVisible();
+  const chat = page.getByLabel('Controles multimedia').getByRole('button', { name: 'Chat' });
+  await chat.focus();
+  const initiallyOpen = await chat.getAttribute('aria-expanded') === 'true';
+  await page.keyboard.press('Enter');
+  await expect(chat).toHaveAttribute('aria-expanded', String(!initiallyOpen));
+  await page.keyboard.press('Enter');
+  await expect(chat).toHaveAttribute('aria-expanded', String(initiallyOpen));
+  await expect(chat).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  if (!mobile) {
+    const title = page.locator('#participants-title');
+    const stage = page.getByRole('region', { name: 'Participantes', exact: true });
+    const [text, container] = await Promise.all([title.boundingBox(), stage.boundingBox()]);
+    expect(text!.x).toBeGreaterThanOrEqual(container!.x);
+    expect(text!.x + text!.width).toBeLessThanOrEqual(container!.x + container!.width);
+  }
+});
+
 test('TS-03 muestra los estados visuales de medios y presentación', async ({ page }, info) => {
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');

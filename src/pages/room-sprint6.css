@@ -2,7 +2,13 @@
 .room-header { background: #111827; }
 .room-header > div:first-child > span { font-size: 0; background: #315bcc url('/assets/figma/sprint6-auth/brand-icon.svg') center / 23px auto no-repeat; }
 .room-header .room-card-id { color: #f8fafc; font-weight: 600; }
-.room-content:not(.room-content--chat-open) > .room-stage:not(:has(.room-presentation-stage)) { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.room-header > div:first-child h1, .room-header > div:first-child p { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.room-header > div:nth-child(2) { position: static; transform: none; flex-wrap: wrap; gap: 8px; margin-left: auto; white-space: normal; }
+.room-header > div:nth-child(3) { min-width: 0; }
+.room-header .room-card-id { overflow-wrap: anywhere; }
+.room-header .room-card-id + button { width: auto; padding: 0 12px; gap: 6px; display: inline-flex; }
+.room-header .room-card-id + button::after { content: 'Copiar ID'; white-space: nowrap; }
+.room-content:not(.room-content--chat-open) > .room-stage:not(:has(.room-presentation-stage)) { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .room-content:not(.room-content--chat-open) .participant-grid-stage { justify-content: flex-start; }
 .room-camera-sizes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-bottom: 10px; color: #cbd5e1; font-size: 12px; }
 .room-camera-sizes button { min-height: 36px; padding: 0 12px; border: 1px solid #334155; border-radius: 8px; background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 600; }
@@ -15,12 +21,14 @@
 .room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > button { flex: none; width: 56px; min-width: 56px; height: 56px; min-height: 56px; padding: 0; border-radius: 18px; }
 .room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > button > img { width: 30px; height: 30px; }
 .room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > button:last-child { background: #b91c1c; border-color: #f87171; }
+.room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > .room-leave-button { background: #b91c1c; border-color: #f87171; }
+.room-media-toolbar > .room-chat-toggle { position: relative; }
+.room-page .room-media-toolbar > .room-chat-toggle > .room-chat-unread { position: absolute; inset: -5px -5px auto auto; width: auto; height: auto; min-width: 18px; padding: 2px 4px; clip-path: none; overflow: visible; border-radius: 9px; background: #b91c1c; color: white; font-size: 10px; line-height: 14px; }
 @media (max-width: 767px) {
   .room-header { min-height: 116px; gap: 8px; }
   .room-header > div:first-child { flex: 1 0 100%; }
-  .room-header > div:nth-child(3) { width: 100%; flex-wrap: nowrap; justify-content: space-between; }
-  .room-header .room-card-id { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room-header > div:nth-child(3) { width: 100%; flex-wrap: wrap; justify-content: space-between; }
+  .room-header .room-card-id { max-width: 100%; white-space: normal; }
   .room-camera-sizes { justify-content: flex-start; gap: 5px; }
   .room-camera-sizes button { padding-inline: 8px; }
   .participant-grid-stage[data-camera-size='compactas'] > ul { width: 80%; }
@@ -28,4 +36,5 @@
   .room-content:not(.room-content--chat-open) .participant-card { aspect-ratio: 173 / 240; border-radius: 12px; }
   .room-page:not(:has(.room-presentation-stage)) .room-media-footer .room-media-toolbar { display: flex; width: 100%; padding: 10px 8px; gap: 8px; border: 0; border-radius: 0; }
   .room-page:not(:has(.room-presentation-stage)) .room-media-toolbar > button { width: min(54px, 20vw); min-width: 44px; height: 54px; min-height: 54px; border-radius: 50%; }
+  .room-page:has(.room-presentation-stage) .room-media-toolbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
