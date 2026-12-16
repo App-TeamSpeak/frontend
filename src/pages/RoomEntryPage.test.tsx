@@ -59,7 +59,7 @@ describe('RoomEntryPage', () => {
     const submit = screen.getByRole('button', { name: 'Unirse a la sala' });
 
     expect(screen.getByRole('heading', { name: 'Unirse a sala' })).toBeInTheDocument();
-    expect(input).toHaveAttribute('placeholder', 'Ej. CALC-8F2K');
+    expect(input).toHaveAttribute('placeholder', 'CALC-8F2K');
     expect(screen.getByText('No necesitas correo, nombre ni contraseña para unirte desde aquí.')).toBeInTheDocument();
 
     fireEvent.click(submit);

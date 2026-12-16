@@ -227,3 +227,37 @@ body:has(.dashboard-page) .s6-footer-copyright { padding-top: 12px; color: #94a3
   .sprint6-profile-mobile { display: inline; }
   .sprint6-logout-icon { display: block; }
 }
+
+/* Room access: scoped to the existing join dialog and standalone join page. */
+.sprint6-join-dialog { width: min(540px, calc(100% - 40px)); min-height: 353px; top: min(240px, max(16px, calc(100dvh - 400px))); bottom: auto; padding: 30px; border: 1px solid #334155; border-radius: 18px; background: #111827; color: #f8fafc; }
+.sprint6-join-dialog::backdrop { background: rgb(2 6 23 / 68%); }
+.sprint6-join-dialog h2, .room-join-page h1 { font-size: 30px; line-height: normal; font-weight: 700; }
+.sprint6-join-dialog > p { margin-top: 16px; color: #cbd5e1; }
+.sprint6-join-dialog .sprint6-join-form, .room-join-page .sprint6-join-form { margin-top: 16px; }
+.sprint6-join-form label { margin-bottom: 7px; color: #cbd5e1; font-size: 13px; font-weight: 600; }
+.sprint6-join-form input { height: 46px; border-color: #334155; background: #0b1120; padding: 13px; font-size: 14px; }
+.sprint6-join-form > div:nth-child(2) { min-height: 0; padding-top: 0; }
+.sprint6-join-form .room-management-dialog-join-helper { margin: 8px 0 0; }
+.sprint6-join-form .room-management-dialog-actions { flex-direction: column-reverse; gap: 16px; margin-top: 16px; }
+.sprint6-join-form .room-management-dialog-actions > * { width: 100%; min-height: 44px; font-size: 15px; }
+.sprint6-join-form .room-management-dialog-actions button[type="submit"] { min-height: 48px; border-color: #315bcc; background: #315bcc; }
+.sprint6-join-form .room-management-dialog-actions > :first-child { border-color: #334155; background: #1e293b; color: #f8fafc; }
+.sprint6-join-form .sprint6-join-error { border-color: #334155; background: #243449; color: #cbd5e1; }
+.sprint6-join-form .sprint6-join-loading { position: fixed; z-index: 100; inset: 0; display: flex; min-height: 100dvh; flex-direction: column; align-items: center; justify-content: center; margin: 0; padding: 20px; border: 0; border-radius: 0; background: #0b1120; text-align: center; }
+.sprint6-join-loading .sprint6-join-mark { position: relative; width: 168px; height: 168px; flex: none; margin-bottom: 17px; }
+.sprint6-join-loading .sprint6-join-mark img { position: absolute; display: block; max-width: none; }
+.sprint6-halo-outer { top: 21px; left: 21px; }
+.sprint6-halo-inner { top: 30px; left: 30px; }
+.sprint6-logo-bg { top: 38.5px; left: 38.5px; }
+.sprint6-logo-icon { top: 62.72px; left: 50.69px; }
+.sprint6-join-form .sprint6-join-loading strong { color: #f8fafc; font-size: 26px; line-height: normal; }
+.sprint6-join-form .sprint6-join-loading p { margin-top: 10px; color: #cbd5e1; font-size: 15px; }
+@media (max-width: 767px) {
+  .sprint6-join-dialog { width: min(350px, calc(100% - 40px)); min-height: 340px; padding: 22px; }
+  .sprint6-join-dialog h2, .room-join-page h1 { font-size: 24px; }
+  .sprint6-join-form label { font-size: 14px; }
+  .sprint6-join-form input { font-size: 15px; }
+  .sprint6-join-form .sprint6-join-loading strong { font-size: 23px; }
+}
+.sprint6-join-form .room-management-dialog-join-helper { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.sprint6-join-form .sprint6-join-loading { padding-bottom: 102px; }

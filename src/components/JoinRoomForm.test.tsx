@@ -45,7 +45,7 @@ describe('JoinRoomForm', () => {
   it('renderiza los textos, placeholder y ayuda alineados con Figma', () => {
     renderForm();
 
-    expect(screen.getByLabelText('ID de la sala')).toHaveAttribute('placeholder', 'Ej. CALC-8F2K');
+    expect(screen.getByLabelText('ID de la sala')).toHaveAttribute('placeholder', 'CALC-8F2K');
     expect(screen.getByText('No necesitas correo, nombre ni contraseña para unirte desde aquí.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Unirse a la sala' })).toBeInTheDocument();

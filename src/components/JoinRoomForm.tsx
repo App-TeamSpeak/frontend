@@ -103,14 +103,14 @@ export function JoinRoomForm({
   }
 
   return (
-    <form className="mt-[42px] max-md:mt-7" noValidate onSubmit={handleSubmit} aria-busy={busy}>
+    <form className="sprint6-join-form mt-[42px] max-md:mt-7" noValidate onSubmit={handleSubmit} aria-busy={busy}>
       <div className="m-0">
         <label className="mb-2 block text-sm leading-[18px] font-medium" htmlFor={inputId}>ID de la sala</label>
         <input
           className="h-[54px] max-md:h-[51px] w-full rounded-[9px] border border-input-border bg-surface px-4 py-3 text-text placeholder:text-muted placeholder:opacity-100 aria-[invalid=true]:border-[1.5px] aria-[invalid=true]:border-error-strong"
           id={inputId}
           ref={inputRef}
-          placeholder="Ej. CALC-8F2K"
+          placeholder="CALC-8F2K"
           disabled={busy}
           aria-invalid={Boolean(fieldError)}
           aria-describedby={fieldError ? errorId : undefined}
@@ -128,14 +128,15 @@ export function JoinRoomForm({
         </p>
       </div>
       {busy ? (
-        <div className="room-management-status mt-4 rounded-xl border border-[#355d95] bg-surface-soft px-4 py-[11px] text-text max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_strong]:font-semibold [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="status">
+        <div className="sprint6-join-loading room-management-status mt-4 rounded-xl border border-[#355d95] bg-surface-soft px-4 py-[11px] text-text max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_strong]:font-semibold [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="status">
+          <div className="sprint6-join-mark" aria-hidden="true"><img className="sprint6-halo-outer" src="/assets/figma/sprint6-room-access/halo-outer.svg" alt="" /><img className="sprint6-halo-inner" src="/assets/figma/sprint6-room-access/halo-inner.svg" alt="" /><img className="sprint6-logo-bg" src="/assets/figma/sprint6-room-access/logo-bg.svg" alt="" /><img className="sprint6-logo-icon" src="/assets/figma/sprint6-room-access/logo-icon.svg" alt="" /></div>
           <strong>Uniéndote a la sala…</strong>
           <p>Comprobando el ID de la sala.</p>
           <ProgressIndicator label="Ingreso a la sala" />
         </div>
       ) : (
         apiError && (
-          <div className="room-management-status mt-4 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-[11px] text-error max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_strong]:font-semibold [&_strong]:text-error [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="alert">
+          <div className="sprint6-join-error room-management-status mt-4 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-[11px] text-error max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_strong]:font-semibold [&_strong]:text-error [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="alert">
             <strong>No pudimos unirte</strong>
             <p>{apiError}</p>
           </div>
