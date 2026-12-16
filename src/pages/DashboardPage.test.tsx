@@ -47,6 +47,44 @@ describe('DashboardPage', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Ingresa un nombre de entre 1 y 80 caracteres');
   });
 
+  it('cancela sin eliminar y devuelve el foco; permite navegar el menú con teclado', async () => {
+    listRooms.mockResolvedValue([{ id: 'room-1', name: 'Física', ownerId: 'u1' }]);
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+    const trigger = await screen.findByRole('button', { name: 'Más opciones de Física' });
+    fireEvent.click(trigger);
+    const edit = screen.getByRole('menuitem', { name: 'Editar sala' });
+    edit.focus();
+    fireEvent.keyDown(edit, { key: 'ArrowDown' });
+    expect(screen.getByRole('menuitem', { name: 'Eliminar sala' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancelar' }));
+    expect(trigger).toHaveFocus();
+    expect(deleteRoom).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Eliminar sala' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(deleteRoom).not.toHaveBeenCalled();
+  });
+
+  it('mantiene el diálogo y permite reintentar tras un error sin solicitudes duplicadas', async () => {
+    listRooms.mockResolvedValue([{ id: 'room-1', name: 'Física', ownerId: 'u1' }]);
+    deleteRoom.mockRejectedValueOnce(new Error('sin conexión'));
+    let finish!: () => void;
+    deleteRoom.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Más opciones de Física' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Eliminar sala' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar sala' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos eliminar la sala');
+    const retry = screen.getByRole('button', { name: 'Eliminar sala' });
+    fireEvent.click(retry); fireEvent.click(retry);
+    expect(deleteRoom).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Física' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: '＋ Crear sala' })).toHaveFocus();
+  });
+
   it('renders rooms and completes create, edit, delete and join flows', async () => {
     listRooms.mockResolvedValue([{ id: 'room-1', name: 'Física', ownerId: 'u1' }]);
     createRoom.mockResolvedValue({ id: 'room-2', name: 'Cálculo', ownerId: 'u1' });
@@ -207,7 +245,7 @@ describe('DashboardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('La sala no existe.');
-    expect(screen.getByRole('dialog', { name: 'No pudimos entrar a la sala' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'No pudimos entrar a la sala' })).toBeInTheDocument();
   });
 
   it('muestra carga, evita envíos duplicados y navega usando room.id devuelto por el backend', async () => {

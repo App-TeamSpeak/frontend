@@ -279,3 +279,23 @@ body:has(.dashboard-page) .s6-footer-copyright { padding-top: 12px; color: #94a3
 .sprint6-join-loading .progress-indicator { margin-top: 16px; }
 @media (max-width: 767px) { .sprint6-join-error-view h2 { font-size: 21px; } }
 .sprint6-join-form [hidden] { display: none !important; }
+/* Sprint 6 dashboard room-management dialogs. */
+.sprint6-room-options-dialog, .sprint6-delete-dialog { position: fixed; inset: 240px 20px auto; width: min(540px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 32px); margin: 0 auto; padding: 30px; overflow: auto; border: 1px solid #334155; border-radius: 18px; background: #111827; color: #f8fafc; font-family: 'Inter Variable', sans-serif; }
+.sprint6-room-options-dialog::backdrop, .sprint6-delete-dialog::backdrop { background: rgb(2 6 23 / 68%); }
+.sprint6-room-options-dialog h2, .sprint6-delete-dialog h2 { font-size: 30px; font-weight: 700; line-height: normal; }
+.sprint6-room-options-dialog > p { margin-top: 16px; color: #cbd5e1; font-size: 15px; overflow-wrap: anywhere; }
+.sprint6-room-options-actions, .sprint6-delete-dialog .sprint6-delete-actions { display: grid; gap: 16px; margin-top: 16px; }
+.sprint6-room-options-actions button, .sprint6-delete-dialog .sprint6-delete-actions button { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font: 600 15px 'Inter Variable', sans-serif; }
+.sprint6-room-options-actions button:first-child { border-color: #315bcc; background: #315bcc; }
+.sprint6-room-options-actions button:nth-child(2), .sprint6-delete-dialog .sprint6-delete-actions button:last-child { border-color: #b91c1c; background: #b91c1c; }
+.sprint6-room-options-actions button:hover:not(:disabled), .sprint6-delete-dialog button:hover:not(:disabled) { filter: brightness(1.12); }
+.sprint6-delete-dialog { min-height: 340px; }
+.sprint6-delete-dialog .sprint6-delete-description { max-width: none; margin-top: 16px; color: #cbd5e1; font-size: 15px; line-height: normal; }
+.sprint6-delete-dialog .sprint6-delete-warning { display: inline; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; color: #cbd5e1; font-size: 15px; line-height: normal; }
+.sprint6-delete-dialog .sprint6-delete-actions { margin-top: 16px; }
+@media (max-width: 767px) {
+  .sprint6-room-options-dialog, .sprint6-delete-dialog { top: min(240px, max(16px, calc(100dvh - 370px))); width: min(350px, calc(100% - 40px)); padding: 22px; }
+  .sprint6-room-options-dialog h2, .sprint6-delete-dialog h2 { font-size: 24px; }
+}
+@media (max-height: 600px) { .sprint6-room-options-dialog, .sprint6-delete-dialog { top: 16px; } }
+.sprint6-delete-dialog .sprint6-delete-actions { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
