@@ -13,7 +13,7 @@ import type { createRoomOperation } from './roomCreationState';
 
 export { RoomCreationSession } from './RoomCreationSession';
 
-export function CopyRoomId({ id, compact = false, share = false, onCopied }: { id: string; compact?: boolean; share?: boolean; onCopied?: () => void }) {
+export function CopyRoomId({ id, compact = false, share = false, card = false, onCopied }: { id: string; compact?: boolean; share?: boolean; card?: boolean; onCopied?: () => void }) {
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -33,8 +33,8 @@ export function CopyRoomId({ id, compact = false, share = false, onCopied }: { i
   }
 
   const copied = feedback?.kind === 'success';
-  return <div className={`${share ? 'sprint6-copy-share ' : ''}${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
-    <span className="room-card-id text-xs leading-4 text-muted">{share ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
+  return <div className={`${share ? 'sprint6-copy-share ' : card ? 'sprint6-copy-card ' : ''}${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
+    <span className="room-card-id text-xs leading-4 text-muted">{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
     <button
       className={`inline-grid h-11 w-11 shrink-0 place-items-center rounded-[9px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:scale-[0.98] motion-reduce:active:not-disabled:scale-100 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
       type="button"
@@ -43,7 +43,7 @@ export function CopyRoomId({ id, compact = false, share = false, onCopied }: { i
       data-copied={copied ? 'true' : undefined}
       onClick={() => void copy()}
     >
-      {share ? 'Copiar ID' : copied ? (
+      {share || card ? (copied ? 'Copiado' : 'Copiar ID') : copied ? (
         <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
         </svg>
@@ -95,6 +95,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
   const uncertain = state.phase === 'uncertain' || reviewing || state.phase === 'reviewed';
   const reviewed = state.phase === 'reviewed' ? state.rooms : undefined;
   const created = state.phase === 'created' ? state.room : undefined;
+  useEffect(() => { setShareCopied(false); }, [created?.id]);
   const fieldError = invalid || (draft === undefined && state.phase === 'error' && state.field ? state.message : '');
   const notice = 'message' in state && !(state.phase === 'error' && state.field) ? state.message : '';
 
@@ -190,6 +191,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
     const phase = operation.snapshot().phase;
     if (phase === 'saving' || phase === 'reviewing') return;
     if (phase === 'created' || phase === 'error') operation.set({ phase: 'idle' });
+    setShareCopied(false);
     onClose();
   }
 
@@ -238,7 +240,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
         <p>Preparando tu espacio.</p>
         <ProgressIndicator label="Creación de sala" />
       </div> :
-        !notice && !fieldError && <p className="my-3 text-[13px] text-muted">El identificador se asigna al crear la sala.</p>}
+        !notice && !fieldError && <p className="sprint6-create-hint my-3 text-[13px] text-muted">El identificador se asigna al crear la sala.</p>}
       {notice && <div className="my-4 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-[11px] text-error [overflow-wrap:anywhere] max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="alert">
         <strong>{uncertain ? 'Resultado sin confirmar' : 'Error al crear'}</strong>
         <p>{notice}</p>

@@ -153,27 +153,77 @@ body:has(.dashboard-page) .site-header { background: #111827; }
 .sprint6-share-close { margin-top: 16px; }
 .sprint6-copy-success { margin-top: 16px; color: #34d399; font-size: 15px; font-weight: 600; }
 @media (max-width: 767px) { .sprint6-created h2 { font-size: 24px; } }
-@media (min-width: 1101px) {
-  .dashboard-page [data-room-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
-}
-.dashboard-page .room-card { min-height: 228px; border: 1px solid #334155; border-radius: 14px; background: #111827; box-shadow: none; }
-.dashboard-page .room-card > div:first-child { display: none; }
-.dashboard-page .room-card > div:nth-child(2) { min-height: 226px; padding: 18px 17px; gap: 8px; }
-.dashboard-page .room-card h3 { font-size: 19px; font-weight: 600; }
-.dashboard-page .room-card [data-room-menu] { position: absolute; right: 17px; bottom: 17px; width: calc(50% - 23px); }
-.dashboard-page .room-card [data-room-menu] > button { width: 100%; height: 44px; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font-size: 14px; font-weight: 600; }
-.dashboard-page .room-card [data-room-menu] > button::after { content: 'Opciones'; }
-.dashboard-page .room-card [data-room-menu] > button img { display: none; }
-.dashboard-page .room-card [data-room-menu] > .room-card-menu { top: auto; bottom: 48px; }
-.dashboard-page .room-card .room-card-id { color: #f8fafc; font-size: 18px; font-weight: 700; }
-.dashboard-page .room-card .room-card-id::before { display: block; content: 'ID DE SALA'; color: #94a3b8; font-size: 11px; font-weight: 700; }
-.dashboard-page .room-card .room-card-id + button { width: 98px; margin-left: auto; background: transparent; color: #75bfff; }
-.dashboard-page .room-card .room-card-id + button svg { display: none; }
-.dashboard-page .room-card .room-card-id + button::after { content: 'Copiar ID'; font-size: 14px; font-weight: 600; }
-.dashboard-page .room-card > div:nth-child(2) > div:last-child { margin-top: auto; padding-top: 0; padding-bottom: 0; border: 0; }
-.dashboard-page .room-card > div:nth-child(2) > div:last-child a { display: flex; width: calc(50% - 6px); min-height: 44px; margin: 0; justify-content: center; background: #315bcc; color: #f8fafc; font-size: 14px; }
-body:has(.dashboard-page) .site-header a[aria-label="TeamSpeak · Mis salas"] > span { width: 36px; height: 36px; background: url('/assets/figma/sprint6-auth/brand-icon.svg') center / 64.06% 41.36% no-repeat, url('/assets/figma/sprint6-auth/brand-bg.svg') center / 87.5% 87.5% no-repeat; font-size: 0; }
-.dashboard-page .room-card > div:nth-child(2) > div:last-child a { position: absolute; left: 17px; bottom: 17px; }
-.dashboard-page .room-card > div:nth-child(2) > div:last-child { padding-bottom: 50px; }
 .sprint6-create-dialog { top: min(240px, max(16px, calc(100dvh - 400px))); bottom: auto; }
 .sprint6-create-dialog.sprint6-copied { min-height: 300px; }
+/* Dashboard card layout uses normal flow, including for long names and IDs. */
+.sprint6-room-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.sprint6-room-card { display: flex; min-width: 0; min-height: 228px; flex-direction: column; gap: 10px; padding: 17px; border: 1px solid #334155; border-radius: 14px; background: #111827; box-shadow: none; }
+.sprint6-room-card h3 { color: #f8fafc; font-size: 19px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.sprint6-room-meta { color: #94a3b8; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.sprint6-copy-card { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; margin: 0; }
+.sprint6-copy-card .room-card-id { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
+.sprint6-copy-card .room-card-id span { color: #94a3b8; font-size: 11px; font-weight: 700; }
+.sprint6-copy-card .room-card-id strong { color: #f8fafc; font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
+.sprint6-copy-card button { width: auto; min-width: 98px; padding: 0 10px; background: transparent; color: #75bfff; font-size: 14px; font-weight: 600; }
+.sprint6-copy-card [role="status"]:not(:empty) { flex-basis: 100%; }
+.sprint6-room-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: auto; }
+.sprint6-room-enter, .sprint6-room-options { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font-size: 14px; font-weight: 600; }
+.sprint6-room-enter { border-color: #315bcc; background: #315bcc; }
+.sprint6-room-enter:hover, .sprint6-room-options:hover { filter: brightness(1.12); }
+.sprint6-room-menu { position: relative; min-width: 0; }
+body:has(.dashboard-page) .site-header a[aria-label="TeamSpeak · Mis salas"] > span { width: 36px; height: 36px; background: url('/assets/figma/sprint6-auth/brand-icon.svg') center / 64.06% 41.36% no-repeat, url('/assets/figma/sprint6-auth/brand-bg.svg') center / 87.5% 87.5% no-repeat; font-size: 0; }
+.sprint6-dashboard-header > div { height: 76px; padding: 0 20px 0 64px; }
+.sprint6-dashboard-header a[aria-label="TeamSpeak · Mis salas"] { gap: 12px; font-size: 19px; font-weight: 700; }
+.sprint6-dashboard-header .dashboard-global-nav { margin-left: auto; }
+.sprint6-dashboard-header .dashboard-global-nav a { padding: 0 20px; border: 1px solid #334155; border-radius: 10px; }
+.sprint6-dashboard-header .dashboard-user-actions { display: flex; position: static; width: auto; height: auto; gap: 12px; }
+.sprint6-dashboard-header .dashboard-user-actions a, .sprint6-dashboard-header .dashboard-user-actions button { position: static; width: auto; min-height: 44px; padding: 0 20px; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font-size: 15px; font-weight: 600; }
+.sprint6-dashboard-header .dashboard-user-actions button { background: #111827; color: #75bfff; }
+body:has(.dashboard-page) .site-footer { background: #0b1120; border-color: #334155; color: #cbd5e1; }
+body:has(.dashboard-page) .s6-footer-default { display: none; }
+body:has(.dashboard-page) .s6-footer-desktop { display: block; max-width: 1440px; min-height: 123px; margin: 0 auto; padding: 0 90px; }
+body:has(.dashboard-page) .s6-footer-main { display: flex; height: 86px; align-items: center; justify-content: space-between; border-bottom: 1px solid #334155; }
+body:has(.dashboard-page) .s6-footer-brand { display: flex; align-items: center; gap: 12px; }
+body:has(.dashboard-page) .s6-footer-logo { position: relative; display: block; flex: none; width: 42px; height: 42px; }
+body:has(.dashboard-page) .s6-footer-logo img { position: absolute; display: block; max-width: none; }
+body:has(.dashboard-page) .s6-footer-logo-bg { left: 2.625px; top: 2.625px; }
+body:has(.dashboard-page) .s6-footer-logo-icon { left: 7.547px; top: 12.407px; }
+body:has(.dashboard-page) .s6-footer-brand p:first-child { color: #f8fafc; font-size: 18px; font-weight: 700; line-height: normal; }
+body:has(.dashboard-page) .s6-footer-brand p + p { margin-top: 4px; font-size: 13px; line-height: normal; }
+body:has(.dashboard-page) .s6-footer-links { display: flex; align-items: center; gap: 26px; }
+body:has(.dashboard-page) .s6-footer-links a { display: flex; min-height: 44px; align-items: center; gap: 7px; color: #cbd5e1; font-size: 14px; font-weight: 600; }
+body:has(.dashboard-page) .s6-footer-copyright { padding-top: 12px; color: #94a3b8; font-size: 12px; text-align: center; }
+@media (max-width: 1100px) { .sprint6-room-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) {
+  .sprint6-room-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .sprint6-room-card { min-height: 206px; }
+  .sprint6-dashboard-header > div { min-height: 68px; height: auto; padding: 12px 20px; gap: 10px; }
+  .sprint6-dashboard-header .dashboard-global-nav { order: 3; width: 100%; }
+  .sprint6-dashboard-header .dashboard-global-nav ul { justify-content: flex-start; }
+  .sprint6-dashboard-header .dashboard-user-actions { margin-left: auto; gap: 6px; }
+  .sprint6-dashboard-header .dashboard-user-actions a, .sprint6-dashboard-header .dashboard-user-actions button { min-height: 42px; padding: 0 10px; font-size: 13px; }
+  body:has(.dashboard-page) .s6-footer-desktop { padding: 13px 20px 16px; }
+  body:has(.dashboard-page) .s6-footer-main { height: auto; flex-direction: column; gap: 4px; }
+  body:has(.dashboard-page) .s6-footer-brand { flex-direction: column; gap: 5px; text-align: center; }
+  body:has(.dashboard-page) .s6-footer-links { gap: 18px; }
+}
+.sprint6-dashboard-header .dashboard-user-actions a { display: flex; gap: 7px; }
+.sprint6-profile-avatar { display: grid; width: 24px; height: 24px; flex: none; place-items: center; overflow: hidden; border-radius: 50%; background: #dce8ff; color: #1d4ed8; font-size: 10px; }
+.sprint6-profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 767px) {
+  .sprint6-dashboard-header > div { flex-wrap: wrap; }
+  .sprint6-dashboard-header .dashboard-global-nav { flex-basis: 100%; }
+}
+.sprint6-profile-mobile, .sprint6-logout-icon { display: none; }
+.sprint6-create-dialog .sprint6-create-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.sprint6-create-dialog:not(.sprint6-created) form > div:first-child { margin-bottom: 0; }
+@media (max-width: 767px) {
+  .sprint6-dashboard-header > div { flex-wrap: nowrap; height: 68px; padding: 0 20px; }
+  .sprint6-dashboard-header .dashboard-global-nav { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sprint6-dashboard-header .dashboard-global-nav:focus-within { position: absolute; z-index: 10; top: 68px; left: 20px; width: auto; height: auto; overflow: visible; clip-path: none; background: #111827; }
+  .sprint6-dashboard-header .dashboard-user-actions a, .sprint6-dashboard-header .dashboard-user-actions button { padding: 0 8px; }
+  .sprint6-dashboard-header .dashboard-user-actions button { width: 42px; padding: 0; }
+  .sprint6-profile-label, .sprint6-logout-label { display: none; }
+  .sprint6-profile-mobile { display: inline; }
+  .sprint6-logout-icon { display: block; }
+}

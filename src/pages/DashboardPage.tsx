@@ -148,37 +148,23 @@ function RoomCard({ room, index, openMenu, onToggleMenu, onEdit, onDelete, menuB
     ? Math.max(0, Math.trunc(room.connected))
     : undefined;
   const menuItemBase = "flex min-h-11 w-full items-center border-0 bg-transparent px-[15px] py-[10px] text-left font-['Source_Sans_3_Variable',sans-serif] text-[15px] leading-5 font-normal transition-[background-color,color] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
-  return <article className="room-card room-card-enter min-w-0 min-h-[244px] max-md:min-h-[148px] overflow-visible rounded-[20px] max-md:rounded-[15px] border border-border-strong bg-surface [background-image:linear-gradient(to_bottom,var(--room-accent)_0_6px,transparent_6px)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-soft active:border-link active:bg-canvas focus-within:border-focus-ring focus-within:bg-surface focus-within:outline-2 focus-within:outline-focus-ring" style={{ '--room-accent': room.accent, '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
-    <div className="h-[6px] w-full overflow-hidden rounded-t-[19px]" />
-    <div className="relative flex min-h-[238px] flex-col gap-3 px-6 pt-[19px] pb-5 max-md:min-h-[142px] max-md:gap-[5px] max-md:px-[17px] max-md:py-3 [&_.room-card-id]:text-xs [&_.room-card-id]:leading-4 [&_.room-card-id]:text-muted">
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <h3 className="min-w-0 font-['Inter_Variable',sans-serif] text-[20px] max-md:text-lg leading-[1.25] font-semibold [overflow-wrap:anywhere]">{room.name}</h3>
-        <div className="relative shrink-0" data-room-menu>
-          <button ref={menuButtonRef} className="grid h-11 w-11 place-items-center rounded-[10px] border border-transparent bg-transparent p-0 text-muted transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-link-strong active:scale-[0.98] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] [&_img]:h-8 [&_img]:w-8" type="button" aria-label={`Más opciones de ${room.name}`} aria-haspopup="menu" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>
-            <img src="/assets/figma/more-options.svg" alt="" />
-          </button>
-          {openMenu && <div className="room-card-menu absolute top-[46px] right-0 z-[3] grid w-[200px] origin-top-right animate-[room-menu-enter_200ms_var(--ease-standard)_both] motion-reduce:animate-none rounded-[10px] border border-input-border bg-stage-active py-1 shadow-[0_8px_20px_-4px_rgb(0_0_0_/_28%)]" id={`room-menu-${room.id}`} role="menu">
-            <button className={`${menuItemBase} min-h-11 text-text hover:bg-subtle focus-visible:bg-subtle active:bg-canvas`} type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
-            <div className="mx-[15px] my-1.5 h-px bg-input-border" role="separator" />
-            <button className={`${menuItemBase} min-h-11 text-error hover:bg-danger-surface focus-visible:bg-danger-surface active:bg-danger-deep`} type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
-          </div>}
-        </div>
-      </div>
-      {activityLabel && <p className="text-sm leading-5 text-muted">{activityLabel}</p>}
-      <CopyRoomId id={room.id} compact />
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 max-md:pt-2">
-        {room.participants !== undefined && <p className="text-xs leading-4 text-muted">{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
-        {connectedCount !== undefined && (
-          connectedCount > 0 ? (
-            <p className="flex items-center gap-2 text-xs leading-4 text-success">
-              <img className="h-2 w-2 shrink-0" src="/assets/figma/status-dot.svg" alt="" />
-              {connectedCount} {connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}
-            </p>
-          ) : (
-            <p className="flex items-center gap-2 text-xs leading-4 text-muted">Sin personas conectadas ahora</p>
-          )
-        )}
-        <Link className="ml-auto inline-flex min-h-11 items-center rounded-lg px-3 font-['Inter_Variable',sans-serif] text-[13px] font-semibold text-link-strong transition-[background-color,color,transform] duration-[120ms] ease-out hover:bg-subtle hover:text-text active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar&nbsp; →</Link>
+  return <article className="room-card room-card-enter sprint6-room-card" style={{ '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
+    <h3>{room.name}</h3>
+    <div className="sprint6-room-meta">
+      {room.participants !== undefined && <p>{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
+      {activityLabel && <p>{activityLabel}</p>}
+      {connectedCount !== undefined && <p>{connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}` : 'Sin personas conectadas ahora'}</p>}
+    </div>
+    <CopyRoomId id={room.id} compact card />
+    <div className="sprint6-room-actions">
+      <Link className="sprint6-room-enter" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar</Link>
+      <div className="sprint6-room-menu" data-room-menu>
+        <button ref={menuButtonRef} className="sprint6-room-options" type="button" aria-label={`Más opciones de ${room.name}`} aria-haspopup="menu" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>Opciones</button>
+        {openMenu && <div className="room-card-menu absolute bottom-[48px] right-0 z-[3] grid w-[200px] rounded-[10px] border border-input-border bg-stage-active py-1 shadow-[0_8px_20px_-4px_rgb(0_0_0_/_28%)]" id={`room-menu-${room.id}`} role="menu">
+          <button className={`${menuItemBase} min-h-11 text-text hover:bg-subtle focus-visible:bg-subtle active:bg-canvas`} type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
+          <div className="mx-[15px] my-1.5 h-px bg-input-border" role="separator" />
+          <button className={`${menuItemBase} min-h-11 text-error hover:bg-danger-surface focus-visible:bg-danger-surface active:bg-danger-deep`} type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
+        </div>}
       </div>
     </div>
   </article>;
@@ -380,11 +366,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const loading = status === 'loading';
   const error = status === 'error';
   const actionBtnBase = "inline-flex min-h-[48px] items-center justify-center gap-3 rounded-[10px] border px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:border-dashed disabled:border-border-strong disabled:bg-surface disabled:text-muted disabled:opacity-100! max-md:min-w-0 max-md:min-h-[46px] max-md:px-2 max-md:rounded-[9px]";
-  const roomsGridClass = roomList.length === 1
-    ? 'grid min-w-0 gap-6 grid-cols-[minmax(0,648px)] max-md:grid-cols-1 max-md:gap-4'
-    : roomList.length === 2 || roomList.length === 3
-      ? 'grid min-w-0 gap-6 grid-cols-2 max-md:grid-cols-1 max-md:gap-4'
-      : 'grid min-w-0 gap-6 grid-cols-3 max-[1100px]:grid-cols-2 max-md:grid-cols-1 max-md:gap-4';
+  const roomsGridClass = 'sprint6-room-grid';
   return <section className="dashboard-page mx-auto max-w-[1136px] px-8 max-md:px-0">
     {typeof exitedRoom?.id === 'string' && typeof exitedRoom.name === 'string' && (
       <div className="mb-8 flex items-center justify-between gap-4 rounded-2xl border border-[#226f54] bg-[#102a27] px-5 py-4 max-sm:flex-wrap">
