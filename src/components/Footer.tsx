@@ -3,7 +3,7 @@ export function Footer() {
   const { pathname } = useLocation();
   const authPilot = pathname === '/login' || pathname === '/registro';
   const dashboard = pathname === '/dashboard';
-  const sprint6Footer = authPilot || dashboard;
+  const sprint6Footer = authPilot || dashboard || pathname === '/perfil';
   return <footer className="site-footer border-t border-border text-sm text-muted">
     {sprint6Footer && <div className="s6-footer-desktop">
       <div className="s6-footer-main">
