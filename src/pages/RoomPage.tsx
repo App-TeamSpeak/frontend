@@ -13,6 +13,8 @@ import { RoomPresentationStage } from '../components/RoomPresentationStage';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 import { liveTrack, presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
+import { CopyRoomId } from './RoomCreation';
+import './room-sprint6.css';
 import { ProgressIndicator } from '../components/ProgressIndicator';
 import { RoomConnectionBanner, RoomConnectionState, type RoomConnectionPhase } from '../components/RoomConnectionState';
 import { formatNewMessagesLabel } from '../utils/chatScroll';
@@ -188,6 +190,7 @@ function RoomView({ roomId }: { roomId: string }) {
       <span className="inline-flex items-center gap-1.5 max-md:hidden"><svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="3.25" /><path d="M5.5 20v-1.4a6.5 6.5 0 0 1 13 0V20" /></svg>Participantes</span><span className="max-md:hidden" aria-hidden="true">·</span><span className="inline-flex items-center gap-1.5 max-md:hidden"><svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5.5h16v11H9l-5 3v-14Z" /></svg>Chat</span>
       <span className="md:hidden">Panel</span>
     </button>
+    <CopyRoomId id={room.id} compact />
     <details className="relative z-20">
       <summary className="grid min-h-11 min-w-11 cursor-pointer list-none place-items-center rounded-xl border border-border bg-subtle text-lg" aria-label="Opciones de sala"><img className="size-5" src="/assets/figma/more-options.svg" alt="" /></summary>
       <div className="absolute top-full right-0 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-2 rounded-xl border border-border bg-surface p-3 shadow-[var(--shadow-room-card-raised)]">

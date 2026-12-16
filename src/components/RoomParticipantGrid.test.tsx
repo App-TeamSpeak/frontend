@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ParticipantIndicators, RoomParticipantGrid } from './RoomParticipantGrid';
 
@@ -29,6 +29,17 @@ describe('ParticipantIndicators', () => {
 });
 
 describe('RoomParticipantGrid', () => {
+  it('cambia el tamaño sin reemplazar la tarjeta del participante', () => {
+    const { unmount } = render(<RoomParticipantGrid participants={[{ ...participant, active: true, mediaStateKnown: true }]} panelOpen={false} />);
+    const card = screen.getByRole('article', { name: 'Ana' });
+    fireEvent.click(screen.getByRole('button', { name: 'Compactas' }));
+    expect(screen.getByRole('button', { name: 'Compactas' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('article', { name: 'Ana' })).toBe(card);
+    fireEvent.click(screen.getByRole('button', { name: 'Grandes' }));
+    expect(screen.getByRole('button', { name: 'Grandes' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('article', { name: 'Ana' })).toBe(card);
+    unmount();
+  });
   it('exposes visible participants as a semantic list', () => {
     render(<RoomParticipantGrid participants={[
       { ...participant, id: 'u1', name: 'Ana', active: true, mediaStateKnown: true },
