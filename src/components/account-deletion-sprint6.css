@@ -1,0 +1,29 @@
+.account-deletion-dialog[open] {
+  box-sizing: border-box;
+  width: min(540px, calc(100% - 40px));
+  min-height: 0;
+  padding: 30px;
+  border: 1px solid #334155;
+  border-radius: 18px;
+  background: #111827;
+  color: #f8fafc;
+  top: -100px;
+}
+
+.account-deletion-dialog::backdrop { background: rgb(2 6 23 / 68%); }
+.account-deletion-dialog[open] > h2 { font-size: 30px; line-height: 1.2; font-weight: 700; }
+.account-deletion-dialog[open] > p:first-of-type { margin-top: 16px; font-size: 15px; line-height: 1.4; color: #cbd5e1; }
+.account-deletion-dialog[data-phase='confirm'] > div:has(> label) { margin-top: 16px; padding-top: 0; }
+.account-deletion-dialog[open] .account-deletion-actions { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.account-deletion-dialog[open] .account-deletion-actions:empty { display: none; }
+.account-deletion-dialog[open] .account-deletion-actions > button { flex: auto; width: 100%; min-height: 48px; border-radius: 10px; font-size: 15px; }
+.account-deletion-dialog[open] .account-deletion-actions > button:first-child { background: #1e293b; border-color: #334155; color: #f8fafc; }
+.account-deletion-dialog[data-phase='confirm'] .account-deletion-actions > button:last-child:not(:first-child) { background: #b91c1c; border-color: #b91c1c; }
+
+@media (max-width: 767px) {
+  .account-deletion-dialog[open] { padding: 22px; top: -44px; }
+  .account-deletion-dialog[open] > h2 { font-size: 24px; }
+}
+@media (max-height: 550px) {
+  .account-deletion-dialog[open] { top: 0; }
+}

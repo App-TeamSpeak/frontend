@@ -357,7 +357,7 @@ test('US-05 confirma y cancela desde el perfil sin enviar DELETE ni cerrar sesi�
   const entry = page.getByRole('button', { name: 'Eliminar cuenta', exact: true });
   await entry.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   const cancel = dialog.getByRole('button', { name: 'Cancelar' });
   const check = dialog.getByRole('checkbox', { name: /Entiendo las consecuencias/ });
   const destructive = dialog.getByRole('button', { name: 'Eliminar mi cuenta' });
@@ -640,7 +640,7 @@ test('US-05 espera la confirmación por token y vuelve al login tras un solo DEL
   });
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Eliminar mi cuenta' }).click();
   await expect(dialog.getByText('Eliminando cuenta…')).toBeVisible();
@@ -685,7 +685,7 @@ test('US-05 trata un 503 como incierto y conserva una salida segura sin reenviar
   });
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Eliminar mi cuenta' }).click();
   await expect(dialog.getByText('El resultado de la eliminación sigue sin confirmarse.')).toBeVisible();
@@ -731,7 +731,7 @@ test('US-05 recupera una respuesta perdida tras recargar sin identidad Firebase'
 
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   const confirm = dialog.getByRole('button', { name: 'Eliminar mi cuenta' });
   await expect(confirm).toBeEnabled();
@@ -790,12 +790,12 @@ test('US-05 coloca el seguimiento bloqueado al pie de Información personal y so
   expect(geometry).toEqual({ aligned: true, contained: true });
   await page.screenshot({ path: info.outputPath('us05-seguimiento.png'), scale: 'css' });
   await tracking.click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await expect(dialog.getByRole('alert')).toContainText('Contacta a soporte');
   await dialog.getByRole('button', { name: 'Cerrar' }).click();
   await expect(tracking).toBeFocused();
 
-  for (const [path, heading] of [['/dashboard', 'Tus salas'], ['/salas/crear', 'Crear sala'], ['/ayuda', 'Ayuda']]) {
+  for (const [path, heading] of [['/dashboard', 'Tus salas de estudio'], ['/salas/crear', 'Crear sala'], ['/ayuda', 'Ayuda']]) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     await expect(tracking).toHaveCount(0);
@@ -819,7 +819,7 @@ test('US-05 conserva la reautenticación dentro del diálogo de confirmación', 
   });
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Eliminar mi cuenta' }).click();
   await expect(dialog.getByLabel('Contraseña actual')).toBeVisible();
@@ -856,7 +856,7 @@ test('US-05 permite volver a confirmar después de un rechazo explícito', async
   });
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   const checkbox = dialog.getByRole('checkbox');
   const confirm = dialog.getByRole('button', { name: 'Eliminar mi cuenta' });
   await checkbox.check();
@@ -904,7 +904,7 @@ test('US-05 reintenta el cierre local sin otra solicitud DELETE', async ({ page 
   });
   await page.goto('/perfil');
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Eliminar mi cuenta' }).click();
   await expect(dialog.getByText('Finalizando la sesión local…')).toBeVisible();
@@ -933,7 +933,7 @@ test('Sprint 2 mantiene el perfil y el diálogo utilizables en una ventana inter
 
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
   await page.setViewportSize({ width: 800, height: 360 });
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
   const confirm = dialog.getByRole('button', { name: 'Eliminar mi cuenta' });
   await confirm.scrollIntoViewIfNeeded();
@@ -979,7 +979,7 @@ test('Fase 3 conserva la geometría visual del perfil y el diálogo de eliminaci
   }
 
   await deleteTrigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await expect(dialog).toBeVisible();
   const checkbox = dialog.getByRole('checkbox');
   const confirm = dialog.getByRole('button', { name: 'Eliminar mi cuenta' });
