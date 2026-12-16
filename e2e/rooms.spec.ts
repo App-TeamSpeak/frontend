@@ -316,7 +316,8 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
-  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room] } }));
+  const otherRoom = { ...room, roomId: 'second-room-id', name: 'Química' };
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room, otherRoom] } }));
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Unirse a sala' }).click();
   const join = page.getByRole('dialog', { name: 'Unirse a sala' });
@@ -324,15 +325,31 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   await page.screenshot({ path: info.outputPath('US06-unirse-modal.png'), scale: 'css' });
   await join.getByRole('button', { name: 'Cancelar' }).click();
 
-  const menu = page.getByRole('button', { name: 'Más opciones de Cálculo II' });
+  const menu = page.getByRole('button', { name: 'Más opciones de Química' });
+  let mutationCount = 0;
+  page.on('request', request => { if (['POST', 'PATCH', 'DELETE'].includes(request.method()) && new URL(request.url()).pathname.startsWith('/api/rooms')) mutationCount++; });
   await menu.click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('menuitem', { name: 'Compartir sala' }).click();
+  const share = page.getByRole('dialog', { name: 'Comparte tu sala' });
+  await expect(share.getByText(otherRoom.roomId, { exact: true })).toBeVisible();
+  await share.getByRole('button', { name: 'Copiar ID' }).click();
+  await expect(share.getByRole('status')).toContainText('ID copiado.');
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(otherRoom.roomId);
+  await share.getByRole('button', { name: 'Volver a mis salas' }).click();
+  await expect(menu).toBeFocused();
+  expect(mutationCount).toBe(0);
+
+  await page.locator('.sprint6-room-card').filter({ hasText: room.name }).getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar sala' });
   await expect(edit.getByLabel('Nombre de la sala')).toHaveValue(room.name);
   await page.screenshot({ path: info.outputPath('US06-editar-modal.png'), scale: 'css' });
   await edit.getByRole('button', { name: 'Cancelar' }).click();
-
-  await menu.click();
+  expect(mutationCount).toBe(0);
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
   const remove = page.getByRole('dialog', { name: '¿Eliminar esta sala?' });
   await expect(remove.getByRole('button', { name: 'Cancelar' })).toBeFocused();
@@ -351,7 +368,8 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
-  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room] } }));
+  let roomName = room.name;
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [{ ...room, name: roomName }] } }));
   const capture = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), scale: 'css' });
   const requests: string[] = [];
   let release!: () => void;
@@ -385,14 +403,14 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
       });
       return;
     }
-    if (method === 'PATCH') expect(route.request().postDataJSON()).toEqual({ name: 'Cálculo avanzado' });
+    if (method === 'PATCH') { expect(route.request().postDataJSON()).toEqual({ name: 'Cálculo avanzado' }); roomName = 'Cálculo avanzado'; }
     await route.fulfill({ json: { success: true, data: method === 'PATCH' ? { ...room, name: 'Cálculo avanzado' } : {} } });
   });
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: room.name })).toBeVisible();
   const openJoin = page.getByRole('button', { name: 'Unirse a sala' });
   await openJoin.click();
-  const join = page.getByRole('dialog', { name: 'Unirse a sala' });
+  const join = page.locator('dialog.sprint6-join-dialog');
   const joinSubmit = join.getByRole('button', { name: 'Unirse a la sala' });
   await joinSubmit.click();
   await expect(join.getByRole('alert')).toContainText('Ingresa el código');
@@ -408,28 +426,40 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   release();
   await expect(join.getByRole('alert')).toContainText('La sala no existe.');
   await capture('unirse-inexistente');
-  await joinSubmit.click();
+  await join.getByRole('button', { name: 'Reintentar' }).click();
   await expect(join.getByRole('alert')).toContainText('No tienes acceso a esta sala.');
   await capture('unirse-denegado');
-  await joinSubmit.click();
+  await join.getByRole('button', { name: 'Reintentar' }).click();
   await expect(join.getByRole('alert')).toContainText('El servicio no está disponible');
   await capture('unirse-error');
   if (!mobile) {
     for (const [width, height] of [[768, 1024], [800, 600], [800, 360], [320, 640]]) {
       await page.setViewportSize({ width, height });
-      await joinSubmit.scrollIntoViewIfNeeded();
-      await expect(joinSubmit).toBeInViewport();
+      const retry = join.getByRole('button', { name: 'Reintentar' });
+      await retry.scrollIntoViewIfNeeded();
+      await expect(retry).toBeInViewport();
       expect(await join.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await capture(`unirse-error-${width}x${height}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   }
-  await join.getByRole('button', { name: 'Cancelar' }).click();
+  await join.getByRole('button', { name: 'Volver a mis salas' }).click();
   await expect(openJoin).toBeFocused();
 
   await page.getByRole('button', { name: /Más opciones de Cálculo II/ }).click();
   await capture('sala-menu');
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('menuitem', { name: 'Compartir sala' }).click();
+  const share = page.getByRole('dialog', { name: 'Comparte tu sala' });
+  await expect(share.getByText(room.roomId, { exact: true })).toBeVisible();
+  await share.getByRole('button', { name: 'Copiar ID' }).click();
+  await expect(share.getByRole('status')).toContainText('ID copiado.');
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(room.roomId);
+  await share.getByRole('button', { name: 'Volver a mis salas' }).click();
+  expect(requests).toEqual([]);
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar sala' });
   const editName = edit.getByLabel('Nombre de la sala');
   const save = edit.getByRole('button', { name: 'Guardar cambios' });
@@ -451,6 +481,8 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   await expect(edit).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
   await capture('editar-sala-guardada');
+  await page.goto('/dashboard');
+  await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Más opciones de Cálculo avanzado' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
@@ -649,7 +681,7 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   const copyBtn = page.getByRole('button', { name: 'Copiar ID' }).first();
   const copyBox = await copyBtn.boundingBox();
   expect(copyBox).not.toBeNull();
-  expect(Math.round(copyBox!.width)).toBe(44);
+  expect(Math.round(copyBox!.width)).toBe(98);
   expect(Math.round(copyBox!.height)).toBe(44);
 
   await page.getByRole('button', { name: '＋ Crear sala' }).click();
@@ -659,18 +691,23 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
     .toBe('rgba(2, 6, 23, 0.72)');
   const createBox = await createDialog.boundingBox();
   expect(createBox).not.toBeNull();
-  expect(createBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
+  expect(Math.round(createBox!.width)).toBe(mobile ? 350 : 540);
   await createDialog.getByRole('button', { name: 'Crear sala' }).click();
   await expect(createDialog.getByRole('alert')).toContainText('Ingresa un nombre de entre 1 y 80 caracteres.');
   const createErrorBox = await createDialog.boundingBox();
   expect(createErrorBox).not.toBeNull();
-  expect(createErrorBox!.height).toBeLessThanOrEqual(365);
+  expect(Math.round(createErrorBox!.height)).toBe(mobile ? 350 : 370);
   await createDialog.getByRole('button', { name: 'Cancelar' }).click();
 
-  await page.getByRole('button', { name: `Más opciones de ${room.name}` }).click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
   await expect(editDialog).toBeVisible();
+  await editDialog.evaluate(async element => {
+    await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+  });
   const editBox = await editDialog.boundingBox();
   const readonlyId = editDialog.getByLabel('ID de la sala');
   const readonlyBox = await readonlyId.boundingBox();
@@ -683,6 +720,7 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   await expect(editDialog.getByLabel('Nombre de la sala')).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
   await editDialog.getByRole('button', { name: 'Cancelar' }).click();
 
+  await page.goto('/dashboard');
   await page.getByRole('button', { name: '＋ Unirse a sala' }).click();
   const joinDialog = page.getByRole('dialog', { name: 'Unirse a sala' });
   await expect(joinDialog).toBeVisible();
@@ -691,16 +729,17 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   });
   const joinBox = await joinDialog.boundingBox();
   expect(joinBox).not.toBeNull();
-  expect(joinBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
+  expect(Math.round(joinBox!.width)).toBe(mobile ? 350 : 540);
   const joinCancel = joinDialog.getByRole('button', { name: 'Cancelar' });
   const joinSubmit = joinDialog.getByRole('button', { name: 'Unirse a la sala' });
   const [jcBox, jsBox] = await Promise.all([joinCancel.boundingBox(), joinSubmit.boundingBox()]);
-  expect(Math.abs(jcBox!.y - jsBox!.y)).toBeLessThanOrEqual(2);
+  expect(jcBox!.y).toBeGreaterThanOrEqual(jsBox!.y + jsBox!.height);
   await joinSubmit.click();
   await expect(joinDialog.getByRole('alert')).toBeVisible();
   const [jcAfterBox, jsAfterBox] = await Promise.all([joinCancel.boundingBox(), joinSubmit.boundingBox()]);
-  expect(Math.abs(jcAfterBox!.y - jcBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(jsAfterBox!.y - jsBox!.y)).toBeLessThanOrEqual(1);
+  expect(jcAfterBox!.y - jsAfterBox!.y).toBeCloseTo(jcBox!.y - jsBox!.y, 0);
+  expect(jcAfterBox!.y - jcBox!.y).toBeCloseTo(19, 0);
+  expect(jsAfterBox!.y - jsBox!.y).toBeCloseTo(19, 0);
   await joinCancel.click();
 });
 
