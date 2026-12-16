@@ -399,10 +399,10 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       </div>
     )}
     <div className="dashboard-page-header flex items-center justify-between gap-6 max-[1100px]:flex-col max-[1100px]:items-start max-md:gap-5">
-      <div><PageTitle title="Tus salas" /><p className="mt-1.5 text-muted">Continúa donde lo dejaste o crea una sala para tu próximo encuentro.</p></div>
+      <div><PageTitle title="Tus salas de estudio" /><p className="mt-1.5 text-muted">Crea una sala o entra con el ID que te compartieron.</p></div>
       <div className="flex flex-wrap gap-3 max-md:grid max-md:w-full max-md:grid-cols-2">
-        <button className={`${actionBtnBase} min-w-[176px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover active:not-disabled:bg-primary-hover active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'create' })}>＋ Crear sala</button>
-        <button ref={joinTrigger} className={`${actionBtnBase} border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle active:not-disabled:bg-canvas active:not-disabled:border-link active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'join' })}>＋ Unirse a sala</button>
+        <button className={`${actionBtnBase} min-w-[176px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover active:not-disabled:bg-primary-hover active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" aria-label="＋ Crear sala" onClick={() => setManagementDialog({ kind: 'create' })}>Crear sala</button>
+        <button ref={joinTrigger} aria-label="＋ Unirse a sala" className={`${actionBtnBase} border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle active:not-disabled:bg-canvas active:not-disabled:border-link active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'join' })}>Unirse a sala</button>
       </div>
     </div>
     <section className="mt-7 md:mt-8" data-state={status} aria-labelledby="recent-rooms-title" aria-busy={loading}>
