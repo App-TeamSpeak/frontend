@@ -299,3 +299,4 @@ body:has(.dashboard-page) .s6-footer-copyright { padding-top: 12px; color: #94a3
 }
 @media (max-height: 600px) { .sprint6-room-options-dialog, .sprint6-delete-dialog { top: 16px; } }
 .sprint6-delete-dialog .sprint6-delete-actions { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+.sprint6-room-options-dialog { min-height: min(330px, calc(100dvh - 32px)); }
