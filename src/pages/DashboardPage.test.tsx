@@ -207,7 +207,7 @@ describe('DashboardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('La sala no existe.');
-    expect(screen.getByRole('dialog', { name: 'Unirse a sala' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'No pudimos entrar a la sala' })).toBeInTheDocument();
   });
 
   it('muestra carga, evita envíos duplicados y navega usando room.id devuelto por el backend', async () => {

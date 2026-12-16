@@ -78,6 +78,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
   const busyRef = useRef(false);
   const [invalid, setInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [joinError, setJoinError] = useState(false);
 
   useLayoutEffect(() => {
     const element = modal.current;
@@ -109,8 +110,8 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
       className={`room-form-dialog sprint6-join-dialog fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))] max-md:min-h-[min(360px,calc(100dvh-32px))] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] max-md:[&:has(.room-management-status)]:min-h-[min(416px,calc(100dvh-32px))] max-md:[&:has(.room-management-status)_.room-management-dialog-join-helper]:hidden${invalid ? ' room-management-dialog-join-error' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="manage-room-title"
-      aria-describedby="manage-room-description"
+      aria-labelledby={joinError ? "manage-room-error-title" : "manage-room-title"}
+      aria-describedby={joinError ? undefined : "manage-room-description"}
       aria-busy={busy}
     >
       <h2 id="manage-room-title">Unirse a sala</h2>
@@ -123,6 +124,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
         autoFocus
         onInvalidChange={setInvalid}
         onBusyChange={handleBusyChange}
+        onErrorChange={setJoinError}
         cancelAction={
           <button
             className="inline-flex h-12 min-h-[48px] w-[130px] items-center justify-center gap-3 rounded-[10px] border border-border-strong bg-surface px-4 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:opacity-60! max-md:h-auto max-md:min-h-[46px] max-md:w-auto max-md:min-w-0 max-md:flex-1 max-md:rounded-[9px] max-md:px-2 max-md:text-center max-md:whitespace-normal"

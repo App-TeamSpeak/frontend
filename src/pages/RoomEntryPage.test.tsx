@@ -96,14 +96,26 @@ describe('RoomEntryPage', () => {
     mocks.joinRoom.mockRejectedValueOnce(
       new ApiError(400, { success: false, code: 'VALIDATION_ERROR', message: 'Inválido' }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar ID' }));
     fireEvent.change(input, { target: { value: 'otra-sala' } });
     fireEvent.click(submit);
     expect(await screen.findByRole('alert')).toHaveTextContent('El código ingresado no tiene un formato válido');
 
     mocks.joinRoom.mockRejectedValueOnce(new Error('fallo de red'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar ID' }));
     fireEvent.change(input, { target: { value: 'sala-3' } });
     fireEvent.click(submit);
     expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos completar la operación. Inténtalo de nuevo.');
+  });
+
+  it('vuelve a mis salas desde el error de acceso', async () => {
+    mocks.joinRoom.mockRejectedValueOnce(new Error('fallo de red'));
+    renderEntry();
+    fireEvent.change(screen.getByLabelText('ID de la sala'), { target: { value: 'sala-3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('link', { name: 'Volver a mis salas' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/dashboard'));
   });
 
   it('muestra estado de carga, evita envíos duplicados y navega usando room.id del backend', async () => {

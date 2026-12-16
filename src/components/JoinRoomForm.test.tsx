@@ -115,13 +115,14 @@ describe('JoinRoomForm', () => {
     mocks.joinRoom.mockRejectedValueOnce(
       new ApiError(400, { success: false, code: 'VALIDATION_ERROR', message: 'Inválido' }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar ID' }));
     fireEvent.change(input, { target: { value: 'otro-id' } });
     fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('El código ingresado no tiene un formato válido');
   });
 
-  it('devuelve el foco al campo de código tras un error HTTP sin restaurarlo si se desmonta o tiene éxito', async () => {
+  it('enfoca reintentar tras un error y devuelve el foco al campo al cambiar el ID', async () => {
     mocks.joinRoom.mockRejectedValueOnce(
       new ApiError(404, { success: false, code: 'ROOM_NOT_FOUND', message: 'La sala no existe.' }),
     );
@@ -134,8 +135,28 @@ describe('JoinRoomForm', () => {
     fireEvent.click(submit);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('La sala no existe.');
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar ID' }));
     expect(input).toBeEnabled();
     expect(input).toHaveFocus();
+    expect(input).toHaveValue('NO-EXISTE');
+  });
+
+  it('reintenta con el ID conservado y evita solicitudes duplicadas', async () => {
+    mocks.joinRoom.mockRejectedValueOnce(new ApiError(404, { success: false, code: 'ROOM_NOT_FOUND', message: 'La sala no existe.' }));
+    let finish!: (room: { id: string; name: string; ownerId: string }) => void;
+    mocks.joinRoom.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderForm();
+    fireEvent.change(screen.getByLabelText('ID de la sala'), { target: { value: '  SALA-123  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('La sala no existe.');
+    expect(screen.getByText(/ID conservado:/)).toHaveTextContent('SALA-123');
+    const retry = screen.getByRole('button', { name: 'Reintentar' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(mocks.joinRoom).toHaveBeenCalledTimes(2);
+    expect(mocks.joinRoom).toHaveBeenLastCalledWith('SALA-123');
+    finish({ id: 'SALA-123', name: 'Sala', ownerId: 'host' });
   });
 });
 
