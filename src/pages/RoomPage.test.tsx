@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomPage } from './RoomPage';
+import { firebaseAuth } from '../firebase';
 import { PictureInPictureStrip, RoomPresentation } from '../components/RoomPresentation';
 import * as callSounds from '../domains/rooms/sounds/callSounds';
 
@@ -1355,12 +1356,101 @@ describe('RoomPage', () => {
     expect(mocks.socket.emit).not.toHaveBeenCalled();
   });
 
-  it('termina la espera si se agotan las reconexiones', async () => {
+  it('recupera una llamada tras más de tres fallos de red sin volver a cargar la sala', async () => {
     const { listeners } = await setupRealtime();
-    const failed = mocks.socket.io.on.mock.calls.find(([event]) => event === 'reconnect_failed')?.[1];
-    act(() => { listeners.disconnect('transport close'); failed?.(); });
-    expect(screen.getByText('No pudimos restablecer la conexión en tiempo real.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reintentar conexión' })).toBeVisible();
+    act(() => { listeners.connect(); acknowledgeJoin(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); });
+    vi.useFakeTimers();
+    try {
+      act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+      for (let attempt = 0; attempt < 5; attempt++) {
+        act(() => vi.advanceTimersByTime(15000));
+        act(() => { mocks.socket.active = false; listeners.connect_error({}); });
+        expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
+      }
+      act(() => vi.advanceTimersByTime(15000));
+      expect(mocks.socket.connect).toHaveBeenCalledTimes(7);
+      act(() => {
+        mocks.socket.connected = true;
+        listeners.connect();
+        acknowledgeJoin();
+        listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      });
+      expect(screen.getByText('EN VIVO')).toBeVisible();
+      expect(mocks.getRoom).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reintenta la renovación de Firebase sin enviar credenciales vacías tras una pérdida de red', async () => {
+    const { listeners } = await setupRealtime();
+    act(() => { listeners.connect(); acknowledgeJoin(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); });
+    vi.useFakeTimers();
+    try {
+      act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+      act(() => vi.advanceTimersByTime(15000));
+      const auth = mocks.io.mock.calls[0][1].auth;
+      const callback = vi.fn();
+      vi.mocked(firebaseAuth.currentUser!.getIdToken).mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'auth/network-request-failed' }));
+      await act(async () => { auth(callback); });
+      expect(callback).not.toHaveBeenCalled();
+      expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+      act(() => vi.advanceTimersByTime(15000));
+      await act(async () => { auth(callback); });
+      expect(callback).toHaveBeenCalledWith({ token: 'token' });
+      act(() => {
+        mocks.socket.connected = true;
+        listeners.connect();
+        acknowledgeJoin();
+        listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      });
+      expect(screen.getByText('EN VIVO')).toBeVisible();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('descarta una renovación de autenticación que termina después de salir de la sala', async () => {
+    const { view } = await setupRealtime();
+    const auth = mocks.io.mock.calls[0][1].auth;
+    const callback = vi.fn();
+    let resolveToken!: (token: string) => void;
+    vi.mocked(firebaseAuth.currentUser!.getIdToken).mockImplementationOnce(() => new Promise(resolve => { resolveToken = resolve; }));
+    act(() => auth(callback));
+    view.unmount();
+    await act(async () => resolveToken('late-token'));
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('detiene la reconexión si Firebase confirma que la cuenta está deshabilitada', async () => {
+    await setupRealtime();
+    const auth = mocks.io.mock.calls[0][1].auth;
+    const callback = vi.fn();
+    vi.mocked(firebaseAuth.currentUser!.getIdToken).mockRejectedValueOnce(Object.assign(new Error('revoked'), { code: 'auth/user-disabled' }));
+    await act(async () => { auth(callback); });
+    expect(callback).not.toHaveBeenCalled();
+    expect(screen.getAllByText('Realtime no disponible')[0]).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
+  });
+
+  it('reintenta una confirmación de ingreso vencida después de haber estado en la llamada', async () => {
+    const { listeners } = await setupRealtime();
+    act(() => { listeners.connect(); acknowledgeJoin(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); });
+    vi.useFakeTimers();
+    try {
+      act(() => { mocks.socket.connected = false; listeners.disconnect('transport close'); });
+      act(() => vi.advanceTimersByTime(15000));
+      act(() => { mocks.socket.connected = true; listeners.connect(); });
+      const staleAck = mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join').at(-1)![2];
+      act(() => vi.advanceTimersByTime(12000));
+      act(() => staleAck({ ok: true }));
+      expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+      act(() => vi.advanceTimersByTime(15000));
+      act(() => {
+        mocks.socket.connected = true;
+        listeners.connect();
+        listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+        acknowledgeJoin();
+      });
+      expect(screen.getByText('EN VIVO')).toBeVisible();
+    } finally { vi.useRealTimers(); }
   });
 
   it('ignora una confirmación después del timeout de ingreso', async () => {
@@ -2044,6 +2134,8 @@ describe('RoomPage', () => {
       mocks.socket.active = false;
       listeners.disconnect('io server disconnect');
     });
+    expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+    act(() => listeners['error:message']({ code: 'ROOM_ACCESS_DENIED' }));
     expect(screen.getByText('Sin conexión. No es posible enviar mensajes.')).toBeVisible();
   });
 
