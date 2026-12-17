@@ -281,7 +281,7 @@ body:has(.dashboard-page) .site-header a[aria-label="TeamSpeak · Mis salas"] > 
 .sprint6-join-error-actions > * { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; padding: 0 12px; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font: 600 15px 'Inter Variable', sans-serif; }
 .sprint6-join-error-actions > button[type="submit"] { min-height: 48px; border-color: #315bcc; background: #315bcc; }
 .sprint6-join-error-actions > :last-child { background: #111827; color: #75bfff; }
-.sprint6-join-loading .progress-indicator { margin-top: 16px; }
+.sprint6-join-loading .progress-indicator { margin-top: 16px; max-width: 22rem; }
 @media (max-width: 767px) { .sprint6-join-error-view h2 { font-size: 21px; } }
 .sprint6-join-form [hidden] { display: none !important; }
 /* Sprint 6 dashboard room-management dialogs. */
