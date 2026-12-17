@@ -12,7 +12,6 @@ import { useSpeakingParticipants } from '../realtime/useSpeakingParticipants';
 import { RoomPresentationStage } from '../components/RoomPresentationStage';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 import { liveTrack, presentRoomParticipants } from '../domains/rooms/presentation/participantPresentation';
-import { RoomManagementDialog } from '../components/RoomManagementDialog';
 import { CopyRoomId } from './RoomCreation';
 import './room-sprint6.css';
 import { ProgressIndicator } from '../components/ProgressIndicator';
@@ -47,8 +46,8 @@ function RoomView({ roomId }: { roomId: string }) {
   const { chat } = session;
   const canCaptureScreen = typeof navigator !== 'undefined'
     && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
-  const { showChat, setShowChat, managementDialog, setManagementDialog } = session.ui;
-  const { useChatOnly, saveRoomName } = session.actions;
+  const { showChat, setShowChat } = session.ui;
+  const { useChatOnly } = session.actions;
   const previousSharing = useRef(session.media.sharing);
   const hasJoinedOnce = useRef(false);
   const [hasConfirmedJoin, setHasConfirmedJoin] = useState(false);
@@ -88,10 +87,6 @@ function RoomView({ roomId }: { roomId: string }) {
     const exitedRoom = session.actions.leaveRoom();
     if (exitedRoom) navigate('/dashboard', { state: { exitedRoom } });
   }
-  async function deleteCurrentRoom() {
-    await session.actions.deleteCurrentRoom();
-    navigate('/dashboard', { replace: true });
-  }
   const chatStatus = chat.outgoing.sendingCount > 0
     ? { text: 'Enviando mensaje…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
     : realtime === 'reconnecting'
@@ -128,6 +123,10 @@ function RoomView({ roomId }: { roomId: string }) {
     : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
     : activeAv ? 'WebRTC activo'
     : 'Preparando A/V…';
+  const showAvAlertBadge = !mediaOwner || recoveringAv || blockedDevices.length === 2;
+  const mobileStatusLabel = connected
+    ? (avLabel === 'WebRTC activo' || avLabel === 'Preparando A/V…' ? realtimeLabel : avLabel)
+    : realtimeLabel;
   const cameraBlocked = blockedDevices.includes('camera');
   const micBlocked = blockedDevices.includes('microphone');
   const blockedDevicesMessage = blockedDevices.length === 2
@@ -141,7 +140,6 @@ function RoomView({ roomId }: { roomId: string }) {
     : realtime === 'connecting' || realtime === 'joining' || realtime === 'reconnecting'
       ? 'bg-avatar-blue text-link'
       : 'gap-1.5 bg-avatar-green text-success';
-  const ownerBtnBase = "flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-[10px] border bg-subtle px-[14px] font-['Inter_Variable',sans-serif] text-xs leading-none font-semibold transition-[border-color,background-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:border-link-strong [@media(hover:hover)_and_(pointer:fine)]:hover:bg-border active:translate-y-px active:border-focus-ring active:bg-canvas motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)]";
   const { visibleParticipants, thumbnails, presenters, presenter } = presentRoomParticipants({
     participants,
     microphoneEnabled: mic,
@@ -178,7 +176,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const mediaAlertTone = 'border-error bg-danger-surface [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-error [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-danger-hover active:not-disabled:border-error active:not-disabled:bg-danger-deep';
   const chatSecondaryBtn = 'inline-flex min-h-9 items-center justify-center justify-self-start rounded-[10px] border border-border-strong bg-surface px-[14px] py-1.5 text-[13px] font-semibold text-link-strong hover:bg-subtle';
   const chatAlertBanner = 'mt-3 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error';
-  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {room.id}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && avLabel === 'WebRTC activo' ? 'text-success' : 'text-muted'}`}>{connected ? avLabel : realtimeLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] max-md:whitespace-normal ${avLabel === 'WebRTC activo' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-link'}`} aria-live="polite">{avLabel === 'WebRTC activo' && <img src="/assets/figma/us12-webrtc-online.svg" alt="" />}{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={room.id} compact room />
+  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {room.id}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && !showAvAlertBadge ? 'text-success' : 'text-muted'}`}>{mobileStatusLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && showAvAlertBadge && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2 py-1 text-[11px] text-link max-md:whitespace-normal" aria-live="polite">{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={room.id} compact room />
     <details className="relative z-20">
       <summary className="grid min-h-11 min-w-11 cursor-pointer list-none place-items-center rounded-xl border border-border bg-subtle text-lg" aria-label="Opciones de sala"><img className="size-5" src="/assets/figma/more-options.svg" alt="" /></summary>
       <div className="absolute top-full right-0 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-2 rounded-xl border border-border bg-surface p-3 shadow-[var(--shadow-room-card-raised)]">
@@ -186,9 +184,8 @@ function RoomView({ roomId }: { roomId: string }) {
         <label className={`grid gap-1 px-2 pb-1 text-xs ${callSoundPreferences.enabled ? 'text-muted' : 'text-disabled-text'}`} htmlFor="call-sound-volume"><span className="flex justify-between gap-3"><span>Volumen de efectos</span><output htmlFor="call-sound-volume">{callSoundPreferences.volume}%</output></span><input id="call-sound-volume" name="call-sound-volume" type="range" min="0" max="100" step="5" value={callSoundPreferences.volume} disabled={!callSoundPreferences.enabled} onChange={event => setCallSoundPreferences(saveCallSoundPreferences({ ...callSoundPreferences, volume: Number(event.target.value) }))} /></label>
         <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm text-text"><input type="checkbox" checked={mirrorSelfCamera} onChange={event => updateMirrorSelfCamera(event.target.checked)} /><span>Efecto espejo de mi cámara</span></label>
         <p className="-mt-2 px-2 text-xs text-muted">Solo cambia tu vista previa.</p>
-        {room.ownerId === currentUserId && <div className="grid gap-2 border-t border-border pt-2"><button className={`${ownerBtnBase} border-border text-text`} type="button" onClick={() => setManagementDialog('edit')}>Editar sala</button><button className={`${ownerBtnBase} border-error text-error`} type="button" onClick={() => setManagementDialog('delete')}>Eliminar sala</button></div>}
       </div>
-    </details></div></header>{managementDialog && <RoomManagementDialog dialog={{ kind: managementDialog, room }} onClose={() => setManagementDialog(null)} onSave={saveRoomName} onDelete={deleteCurrentRoom} errorFallback={managementDialog === 'edit' ? 'No pudimos actualizar el nombre de la sala.' : 'No pudimos eliminar la sala.'} />}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chat.state.announcement}</p>{visibleAvDialog && <RoomAvDialog
+    </details></div></header><p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios del chat">{chat.state.announcement}</p>{visibleAvDialog && <RoomAvDialog
         key={visibleAvDialog}
         kind={visibleAvDialog}
         roomName={room.name}

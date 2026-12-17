@@ -153,18 +153,13 @@ test('FASE A: completa Error parcial de Dashboard y cancelaciones/salidas de sal
   expect(tracker.getCounts().postCalls).toBe(postsBeforeCancel);
   await page.screenshot({ path: info.outputPath('crear-salir-formulario.png'), scale: 'css' });
 
-  // 3. Editar sala -> Cancelación sin enviar PATCH
+  // 3. Opciones dentro de sala sin edición/eliminación para el anfitrión
   await page.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const edit = page.getByRole('dialog', { name: 'Editar sala' });
-  await edit.getByLabel('Nombre de la sala').fill('Nombre no guardado');
-  await edit.getByRole('button', { name: 'Cancelar' }).click();
-  await expect(edit).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Cálculo II' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
   expect(tracker.getCounts().patchCalls).toBe(0);
-  await page.screenshot({ path: info.outputPath('editar-sala-cancelacion.png'), scale: 'css' });
 
   // 4. Eliminar sala -> Cancelación sin enviar DELETE
   await page.goto('/dashboard');
@@ -307,12 +302,8 @@ test('FASE D: verificación responsive representativa en 768×1024, 800×600, 80
   await page.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
-  for (const [w, h] of responsiveSizes) {
-    await checkViewport(w, h, 'resp-us06-editar', editDialog.getByRole('button', { name: 'Guardar cambios' }));
-  }
-  await editDialog.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
 
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();

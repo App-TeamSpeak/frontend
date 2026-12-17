@@ -72,8 +72,7 @@ body:has(.s6-auth) .site-footer > div { max-width: 1440px; padding: 18px 90px 24
   .s6-auth .s6-password-hints { font-size: 13px; }
 }
 
-/* The final desktop footer is used only by the two authentication routes. */
-.s6-footer-desktop { display: none; }
+/* The final footer is styled globally by dashboard.css for all Sprint 6 routes. */
 @media (min-width: 1101px) {
   body:has(.s6-auth) .site-footer > .s6-footer-default { display: none; }
   body:has(.s6-auth) .site-footer > .s6-footer-desktop { display: block; max-width: 1440px; height: 123px; margin: 0 auto; padding: 0 90px; }
