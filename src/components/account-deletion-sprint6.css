@@ -14,6 +14,8 @@
 .account-deletion-dialog[open] > h2 { font-size: 30px; line-height: 1.2; font-weight: 700; }
 .account-deletion-dialog[open] > p:first-of-type { margin-top: 16px; font-size: 15px; line-height: 1.4; color: #cbd5e1; }
 .account-deletion-dialog[data-phase='confirm'] > div:has(> label) { margin-top: 16px; padding-top: 0; }
+.account-deletion-dialog[data-phase='sending'] [role='status'] { margin-top: 28px; margin-bottom: 16px; }
+.account-deletion-dialog[data-phase='sending'] [role='status'] .progress-indicator { margin-top: 10px; }
 .account-deletion-dialog[open] .account-deletion-actions { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
 .account-deletion-dialog[open] .account-deletion-actions:empty { display: none; }
 .account-deletion-dialog[open] .account-deletion-actions > button { flex: auto; width: 100%; min-height: 48px; border-radius: 10px; font-size: 15px; }
