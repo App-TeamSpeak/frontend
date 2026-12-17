@@ -7,6 +7,7 @@ type Props = {
   kind: RoomAvDialogKind;
   roomName: string;
   busy?: boolean;
+  confirmDisabled?: boolean;
   partial?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -15,7 +16,7 @@ type Props = {
 const assets = '/assets/figma/us12-';
 const button = 'min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-60';
 
-export function RoomAvDialog({ kind, roomName, busy, partial, onCancel, onConfirm }: Props) {
+export function RoomAvDialog({ kind, roomName, busy, confirmDisabled, partial, onCancel, onConfirm }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -73,11 +74,12 @@ export function RoomAvDialog({ kind, roomName, busy, partial, onCancel, onConfir
           </ul>
         )}
       </div>}
+      {!leaving && confirmDisabled && <p className="mt-4 text-sm text-muted" role="status">Preparando audio y video. Puedes continuar solo con chat.</p>}
       <div className="mt-4 flex flex-wrap justify-end gap-3 max-sm:flex-col">
         <button ref={cancel} type="button" disabled={busy} className={`${button} border-border bg-subtle`} onClick={onCancel}>
           {leaving ? 'Quedarme' : guide ? partial ? 'Volver a la sala' : 'Continuar solo con chat' : 'Entrar solo con chat'}
         </button>
-        <button type="button" disabled={busy} className={`${button} border-transparent ${leaving ? 'bg-danger-action' : 'bg-primary'}`} onClick={onConfirm}>
+        <button type="button" disabled={busy || (!leaving && confirmDisabled)} className={`${button} border-transparent ${leaving ? 'bg-danger-action' : 'bg-primary'}`} onClick={onConfirm}>
           {busy ? 'Solicitando acceso…' : leaving ? 'Salir' : guide ? 'Reintentar acceso' : 'Permitir cámara y micrófono'}
         </button>
       </div>

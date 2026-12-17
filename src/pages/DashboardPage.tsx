@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { JoinRoomForm } from '../components/JoinRoomForm';
 import { RoomManagementDialog } from '../components/RoomManagementDialog';
+import { createRoomListCache, RoomListCacheContext, sameRooms } from './roomListCache';
 import { useRoomOperation } from './roomCreationState';
 import { CopyRoomId, RoomCreation } from './RoomCreation';
 import { PageTitle } from '../components/PageTitle';
@@ -173,12 +174,12 @@ function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClo
   </dialog>;
 }
 
-function RoomCard({ room, index, openMenu, onToggleMenu, onDelete, menuButtonRef }: { room: RoomPreview; index: number; openMenu: boolean; onToggleMenu: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
+function RoomCard({ room, index, animate, openMenu, onToggleMenu, onDelete, menuButtonRef }: { room: RoomPreview; index: number; animate: boolean; openMenu: boolean; onToggleMenu: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
   const activityLabel = formatRoomActivity(room);
   const connectedCount = typeof room.connected === 'number' && Number.isFinite(room.connected)
     ? Math.max(0, Math.trunc(room.connected))
     : undefined;
-  return <article className="room-card room-card-enter sprint6-room-card" style={{ '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
+  return <article className={animate ? 'room-card room-card-enter sprint6-room-card' : 'room-card sprint6-room-card'} style={{ '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
     <h3>{room.name}</h3>
     <div className="sprint6-room-meta">
       {room.participants !== undefined && <p>{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
@@ -198,31 +199,38 @@ function RoomCard({ room, index, openMenu, onToggleMenu, onDelete, menuButtonRef
 
 export function DashboardPage() {
   const uid = useOptionalAuth()?.user?.id;
-  return <OwnRoomsDashboard key={uid ?? ''} uid={uid} />;
+  const cache = useContext(RoomListCacheContext);
+  return <OwnRoomsDashboard key={`${uid ?? ''}:${cache?.id ?? ''}`} uid={uid} />;
 }
 
 function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const { state: navigationState } = useLocation();
   const exitedRoom = navigationState?.exitedRoom as { id?: unknown; name?: unknown } | undefined;
+  const sharedCache = useContext(RoomListCacheContext);
+  const [standaloneCache] = useState(createRoomListCache);
+  const cache = sharedCache ?? standaloneCache;
+  const [animateInitial] = useState(() => cache.rooms === null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [roomList, setRoomList] = useState<RoomPreview[]>([]);
+  const [roomList, setRoomList] = useState<RoomPreview[]>(() => (cache.rooms ?? cache.pendingCreated).map((room, index) => toPreview(room, index)));
+  const roomsRef = useRef(roomList);
   const [managementDialog, setManagementDialog] = useState<RoomDialogState>(null);
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const dialogRoomId = useRef<string | null>(null);
   const previousMenu = useRef<string | null>(null);
   const joinTrigger = useRef<HTMLButtonElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
-  const [status, setStatus] = useState<DashboardStatus>('loading');
+  const [status, setStatus] = useState<DashboardStatus>(() => cache.rooms === null ? (cache.pendingCreated.length ? 'success' : 'loading') : cache.rooms.length ? 'success' : 'empty');
   const [loadError, setLoadError] = useState('');
-  const [partial, setPartial] = useState(false);
+  const [partial, setPartial] = useState(() => cache.rooms === null && cache.pendingCreated.length > 0);
   const { state: creation, shared, operation } = useRoomOperation();
   const sequence = useRef(0);
   const mutationEpoch = useRef(0);
-  const lastRefreshAt = useRef(0);
+  const lastRefreshAt = useRef(cache.lastRefreshAt);
   const foregroundInFlight = useRef(false);
+  const foregroundController = useRef<AbortController | null>(null);
   const silentController = useRef<AbortController | null>(null);
-  const listFailed = useRef(false);
-  const createdDuringLoad = useRef<Room[]>([]);
+  const listFailed = useRef(partial);
+  const createdDuringLoad = useRef(cache.pendingCreated);
   const active = useRef(false);
   useLayoutEffect(() => {
     if (previousMenu.current && !openMenu && !managementDialog) menuButtonRefs.current[previousMenu.current]?.focus();
@@ -252,14 +260,32 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       document.removeEventListener('pointerdown', handlePointerDown);
     };
   }, [managementDialog, openMenu]);
-  function acceptRooms(rooms: Room[]) {
+  function updatePending(rooms: Room[]) {
+    createdDuringLoad.current = rooms;
+    cache.pendingCreated = rooms;
+  }
+
+  function updateVisibleRooms(rooms: Room[], complete = cache.rooms !== null) {
     const owned = uid ? rooms.filter(room => room.ownerId === uid) : rooms;
-    setRoomList(owned.map((item, index) => toPreview(item, index)));
+    if (complete) cache.rooms = owned;
+    if (!sameRooms(roomsRef.current, owned)) {
+      const previews = owned.map((room, index) => toPreview(room, index));
+      roomsRef.current = previews;
+      setRoomList(previews);
+    }
     setStatus(owned.length ? 'success' : 'empty');
+  }
+
+  function acceptRooms(rooms: Room[], preservePending = false) {
+    // Only merge creations when the request predates a successful POST.
+    updatePending(preservePending ? createdDuringLoad.current.filter(created => !rooms.some(room => room.id === created.id)) : []);
+    updateVisibleRooms([...createdDuringLoad.current, ...rooms], true);
+    cache.lastRefreshAt = Date.now();
+    lastRefreshAt.current = cache.lastRefreshAt;
   }
   async function loadRooms(silent = false) {
     if (silent) {
-      if (document.visibilityState === 'hidden' || foregroundInFlight.current || silentController.current) return;
+      if (document.visibilityState === 'hidden' || !navigator.onLine || foregroundInFlight.current || silentController.current) return;
       const controller = new AbortController();
       silentController.current = controller;
       lastRefreshAt.current = Date.now();
@@ -268,8 +294,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       try {
         const data = await api.listRooms(controller.signal);
         if (active.current && !controller.signal.aborted && attempt === sequence.current && epoch === mutationEpoch.current) {
-          const confirmed = createdDuringLoad.current;
-          acceptRooms([...confirmed.filter(created => !data.some(room => room.id === created.id)), ...data]);
+          acceptRooms(data);
           listFailed.current = false;
           setPartial(false);
           lastRefreshAt.current = Date.now();
@@ -285,42 +310,49 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     silentController.current?.abort();
     silentController.current = null;
     const attempt = ++sequence.current;
-    mutationEpoch.current++;
+    const epoch = ++mutationEpoch.current;
+    foregroundController.current?.abort();
+    const controller = new AbortController();
+    foregroundController.current = controller;
     foregroundInFlight.current = true;
     lastRefreshAt.current = Date.now();
-    if (!partial) createdDuringLoad.current = [];
     if (!partial) setStatus('loading');
     try {
-      const data = await api.listRooms();
-      if (active.current && attempt === sequence.current) {
-        const confirmed = createdDuringLoad.current;
-        acceptRooms([...confirmed.filter(created => !data.some(room => room.id === created.id)), ...data]);
+      const data = await api.listRooms(controller.signal);
+      if (active.current && !controller.signal.aborted && attempt === sequence.current) {
+        acceptRooms(data, epoch !== mutationEpoch.current);
         listFailed.current = false;
         setPartial(false);
         lastRefreshAt.current = Date.now();
       }
     } catch (error) {
-      if (active.current && attempt === sequence.current) {
+      if (active.current && !controller.signal.aborted && attempt === sequence.current) {
         listFailed.current = true;
         if (createdDuringLoad.current.length || partial) { setPartial(true); return; }
         setLoadError(roomError(error, 'No fue posible obtener la lista de salas. Comprueba tu conexión e inténtalo de nuevo.'));
         setStatus('error');
       }
     } finally {
-      if (attempt === sequence.current) foregroundInFlight.current = false;
+      if (foregroundController.current === controller) {
+        foregroundController.current = null;
+        foregroundInFlight.current = false;
+      }
     }
   }
   useEffect(() => {
     active.current = true;
-    void loadRooms();
+    if (cache.rooms === null) void loadRooms();
+    else if (Date.now() - cache.lastRefreshAt >= ROOMS_REVALIDATE_GAP_MS) void loadRooms(true);
     return () => {
       active.current = false;
       sequence.current++;
       silentController.current?.abort();
       silentController.current = null;
+      foregroundController.current?.abort();
+      foregroundController.current = null;
       foregroundInFlight.current = false;
     };
-  }, [uid]);
+  }, [uid, cache]);
   const pollEnabled = status === 'success' || status === 'empty';
   useEffect(() => {
     if (!pollEnabled) return;
@@ -336,10 +368,13 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     const onFocus = () => revalidate(true);
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onFocus);
+    const onOnline = () => revalidate(false);
+    window.addEventListener('online', onOnline);
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
     };
   }, [pollEnabled, uid]);
 
@@ -350,8 +385,10 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     mutationEpoch.current++;
     silentController.current?.abort();
     silentController.current = null;
-    createdDuringLoad.current = createdDuringLoad.current.map(room => room.id === updated.id ? updated : room);
-    setRoomList(current => current.map((room, index) => room.id === updated.id ? { ...room, ...toPreview(updated, index) } : room));
+    foregroundController.current?.abort();
+    foregroundInFlight.current = false;
+    updatePending(createdDuringLoad.current.map(room => room.id === updated.id ? updated : room));
+    updateVisibleRooms(roomsRef.current.map(room => room.id === updated.id ? { ...room, ...updated } : room));
     setManagementDialog(null);
   }
 
@@ -359,19 +396,21 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     mutationEpoch.current++;
     silentController.current?.abort();
     silentController.current = null;
-    createdDuringLoad.current = [room, ...createdDuringLoad.current.filter(item => item.id !== room.id)];
+    updatePending([room, ...createdDuringLoad.current.filter(item => item.id !== room.id)]);
     if (listFailed.current) setPartial(true);
-    setRoomList(current => [room, ...current.filter(item => item.id !== room.id)].map((item, index) => toPreview(item, index)));
-    setStatus('success');
+    updateVisibleRooms([room, ...roomsRef.current.filter(item => item.id !== room.id)]);
   }
   useEffect(() => {
-    if (!shared) return;
+    if (!shared || cache.lastCreation === creation) return;
+    cache.lastCreation = creation;
     if (creation.phase === 'created') handleCreateRoom(creation.room);
     if (creation.phase === 'reviewed') {
       sequence.current++;
       mutationEpoch.current++;
       silentController.current?.abort();
       silentController.current = null;
+      foregroundController.current?.abort();
+      foregroundInFlight.current = false;
       acceptRooms(creation.rooms);
       listFailed.current = false;
       setPartial(false);
@@ -392,9 +431,11 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     mutationEpoch.current++;
     silentController.current?.abort();
     silentController.current = null;
-    createdDuringLoad.current = createdDuringLoad.current.filter(room => room.id !== id);
+    foregroundController.current?.abort();
+    foregroundInFlight.current = false;
+    updatePending(createdDuringLoad.current.filter(room => room.id !== id));
     if (creation.phase === 'created' && creation.room.id === id) operation.set({ phase: 'idle' });
-    setRoomList(current => current.filter(room => room.id !== id));
+    updateVisibleRooms(roomsRef.current.filter(room => room.id !== id));
     setManagementDialog(null);
   }
   const loading = status === 'loading';
@@ -429,7 +470,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       {loading ? <>
         <div className="mt-3 mb-4 grid gap-2" role="status" aria-live="polite" aria-busy="true"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p><ProgressIndicator label="Carga de salas" /></div>
         <div className="grid min-w-0 grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">{['#2857c5', '#0f766e', '#7c3aed', '#7c3aed'].map((accent, index) => <RoomCardSkeleton key={`${accent}-${index}`} accent={accent} />)}</div>
-      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
+      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} animate={animateInitial} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
     </section>
     <p className="mt-6 max-md:mt-5 flex items-center gap-2 text-xs text-muted"><img src="/assets/figma/status-dot.svg" alt="" /> Comparte el ID solo con las personas invitadas.</p>
     {managementDialog?.kind === 'create' && <RoomCreation dialog onClose={() => setManagementDialog(null)} onCreated={handleCreateRoom} onReviewed={rooms => { sequence.current++; acceptRooms(rooms); setPartial(false); }} />}

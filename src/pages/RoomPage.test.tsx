@@ -71,6 +71,54 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it('confirma el ingreso y permite chat mientras la configuración multimedia sigue pendiente', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    let finishProvider!: (value: { provider: string; ready: boolean }) => void;
+    mocks.getMediaProvider.mockReturnValueOnce(new Promise(resolve => { finishProvider = resolve; }));
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.getMeteredMediaToken.mockResolvedValue({ token: 'signed', channel: 'room', expiresInSeconds: 300 });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1',
+        sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
+    });
+    expect(screen.getByText('EN VIVO')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeDisabled();
+    expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar solo con chat' }));
+    await act(async () => finishProvider({ provider: 'metered-peer', ready: true }));
+    await waitFor(() => expect(mocks.getMeteredMediaToken).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled());
+    expect(mocks.socket.connect).toHaveBeenCalledOnce();
+  });
+
+  it('no inicia medios si el acceso fue revocado mientras se verificaba el proveedor', async () => {
+    vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
+    let finishProvider!: (value: { provider: string; ready: boolean }) => void;
+    mocks.getMediaProvider.mockReturnValueOnce(new Promise(resolve => { finishProvider = resolve; }));
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      listeners['room:access-revoked']({ roomId: 'room-1', code: 'ROOM_ACCESS_DENIED' });
+    });
+    await act(async () => finishProvider({ provider: 'metered-peer', ready: true }));
+    expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
+    expect(mocks.meteredPeers).toHaveLength(0);
+    expect(screen.getAllByText('No tienes acceso a esta sala.').length).toBeGreaterThan(0);
+  });
+
   it('mantiene el efecto espejo de cámara desactivado por defecto y guarda la preferencia local', async () => {
     window.localStorage.removeItem('teamspeak.room.mirrorSelfCamera');
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });

@@ -1,13 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../services/api';
 import { DashboardPage } from './DashboardPage';
+import { RoomCreationSession } from './RoomCreationSession';
 
 const { listRooms, createRoom, updateRoom, deleteRoom, joinRoom, auth } = vi.hoisted(() => ({ listRooms: vi.fn().mockResolvedValue([]), createRoom: vi.fn(), updateRoom: vi.fn(), deleteRoom: vi.fn(), joinRoom: vi.fn(), auth: { user: undefined as undefined | { id: string } } }));
 beforeEach(() => { vi.clearAllMocks(); listRooms.mockReset().mockResolvedValue([]); auth.user = undefined; });
 afterEach(() => cleanup());
 vi.mock('../auth/AuthContext', () => ({ useOptionalAuth: () => auth }));
+vi.mock('../firebase', () => ({ firebaseAuth: { currentUser: null } }));
 vi.mock('../services/api', () => {
   class MockApiError extends Error {
     readonly code: string;
@@ -27,6 +29,46 @@ function LocationProbe() {
 }
 
 describe('DashboardPage', () => {
+  it('conserva las salas al volver de otra ruta y revalida sin mostrar la carga ni animar de nuevo', async () => {
+    const room = { id: 'room-1', name: 'Física', ownerId: 'u1', connected: 0 };
+    auth.user = { id: 'u1' };
+    let finish!: (rooms: unknown) => void;
+    listRooms.mockResolvedValueOnce([room]).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const now = vi.spyOn(Date, 'now');
+    try {
+      const started = Date.now();
+      now.mockReturnValue(started);
+      render(<MemoryRouter><RoomCreationSession>
+        <Link to="/otro">Otra pantalla</Link><Link to="/">Mis salas</Link>
+        <Routes><Route path="/" element={<DashboardPage />} /><Route path="/otro" element={<p>Otra pantalla abierta</p>} /></Routes>
+      </RoomCreationSession></MemoryRouter>);
+      await screen.findByRole('heading', { name: 'Física' });
+      fireEvent.click(screen.getByRole('link', { name: 'Otra pantalla' }));
+      now.mockReturnValue(started + 2000);
+      fireEvent.click(screen.getByRole('link', { name: 'Mis salas' }));
+      const card = screen.getByRole('heading', { name: 'Física' }).closest('article');
+      expect(card).not.toHaveClass('room-card-enter');
+      expect(screen.queryByText(/Estamos obteniendo tus salas/)).not.toBeInTheDocument();
+      expect(listRooms).toHaveBeenCalledTimes(2);
+      await act(async () => finish([{ ...room, connected: 2 }]));
+      expect(screen.getByText('2 personas conectadas ahora')).toBeVisible();
+      expect(screen.getByRole('heading', { name: 'Física' }).closest('article')).toBe(card);
+    } finally { now.mockRestore(); }
+  });
+
+  it('no muestra las salas almacenadas después de cambiar de cuenta', async () => {
+    auth.user = { id: 'u1' };
+    listRooms.mockResolvedValueOnce([{ id: 'room-1', name: 'Privada', ownerId: 'u1' }]);
+    const page = <MemoryRouter><RoomCreationSession><DashboardPage /></RoomCreationSession></MemoryRouter>;
+    const view = render(page);
+    await screen.findByRole('heading', { name: 'Privada' });
+    auth.user = { id: 'u2' };
+    listRooms.mockResolvedValueOnce([{ id: 'room-2', name: 'Nueva cuenta', ownerId: 'u2' }]);
+    view.rerender(<MemoryRouter><RoomCreationSession><DashboardPage /></RoomCreationSession></MemoryRouter>);
+    expect(screen.queryByRole('heading', { name: 'Privada' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Nueva cuenta' })).toBeVisible();
+  });
+
   it('carga el estado vacío desde la API', async () => {
     render(<MemoryRouter><DashboardPage /></MemoryRouter>);
     expect(await screen.findByRole('heading', { name: 'No tienes salas' })).toBeInTheDocument();

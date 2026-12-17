@@ -190,6 +190,7 @@ function RoomView({ roomId }: { roomId: string }) {
         kind={visibleAvDialog}
         roomName={room.name}
         busy={avBusy && visibleAvDialog !== 'leave'}
+        confirmDisabled={!mediaProviderReady && visibleAvDialog !== 'leave'}
         partial={mic || camera}
         onCancel={visibleAvDialog === 'leave' || (visibleAvDialog === 'guide' && (mic || camera)) ? () => setAvDialog(null) : useChatOnly}
         onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
