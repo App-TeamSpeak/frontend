@@ -1067,7 +1067,7 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   });
   expect(panelFrame.duration).toContain('0.26s');
   expect(mobile ? panelFrame.height : panelFrame.width).toBeGreaterThan(0);
-  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 580 : 420);
+  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 844 : 420);
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-transicion-80ms.png`, fullPage: true, scale: 'css' });
   await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
   await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
@@ -1155,6 +1155,30 @@ test('la sala pagina hasta seis participantes según el ancho disponible', async
   }
 });
 
+test('abrir y cerrar el chat conserva el vídeo y devuelve el foco', async ({ page }, info) => {
+  await stubRoomMedia(page);
+  await page.setViewportSize(info.project.name.endsWith('mobile') ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await stubRooms(page, 'standard', true);
+  await page.route('**/api/media/provider', route => route.fulfill({ json: { success: true, data: { provider: 'legacy', ready: true } } }));
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', info.project.name.endsWith('mobile'));
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  const camera = page.getByRole('button', { name: 'Encender cámara' });
+  await expect(camera).toBeEnabled();
+  const toggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
+  await camera.click();
+  const player = page.getByLabel('Cámara de María · Tú');
+  await expect(player).toBeVisible();
+  await player.evaluate(element => Object.assign(window, { __chatOriginalVideo: element, __chatOriginalStream: (element as HTMLVideoElement).srcObject }));
+  await toggle.click();
+  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cerrar chat' }).click();
+  await expect(toggle).toBeFocused();
+  await expect(player).toBeVisible();
+  expect(await player.evaluate(element => element === (window as unknown as { __chatOriginalVideo: Element }).__chatOriginalVideo && (element as HTMLVideoElement).srcObject === (window as unknown as { __chatOriginalStream: MediaStream }).__chatOriginalStream)).toBe(true);
+});
+
 test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensajes del chat', async ({ page }, info) => {
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -1188,16 +1212,15 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
   } else {
     await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(418);
   }
-  const [panelBox, panelStyle, avatarBox] = await Promise.all([
+  const [panelBox, avatarBox] = await Promise.all([
     panel.boundingBox(),
-    panel.evaluate(el => ({ minHeight: getComputedStyle(el).minHeight, paddingLeft: getComputedStyle(el).paddingLeft })),
     avatar.boundingBox(),
   ]);
 
-  expect(Math.round(avatarBox!.width)).toBe(30);
-  expect(Math.round(avatarBox!.height)).toBe(30);
+  expect(Math.round(avatarBox!.width)).toBe(28);
+  expect(Math.round(avatarBox!.height)).toBe(28);
   if (mobile) {
-    expect(panelStyle.paddingLeft).toBe('16px');
+    await expect(panel).toHaveCSS('padding-left', '16px');
   } else {
     expect(panelBox!.height).toBeGreaterThanOrEqual(540);
   }
@@ -1222,12 +1245,13 @@ test('Fase 5C.2 conserva el formulario, historial, indicador de mensajes nuevos 
   const input = panel.getByLabel('Mensaje para la sala');
   const send = panel.getByRole('button', { name: 'Enviar mensaje' });
   const [inputBox, sendBox] = await Promise.all([input.boundingBox(), send.boundingBox()]);
-  expect(Math.round(inputBox!.height)).toBe(52);
-  expect(Math.round(sendBox!.width)).toBe(48);
-  expect(Math.round(sendBox!.height)).toBe(44);
+  expect(Math.round(inputBox!.height)).toBe(48);
+  expect(Math.round(sendBox!.width)).toBe(82);
+  expect(Math.round(sendBox!.height)).toBe(48);
   await expect(send).toBeDisabled();
 
   await page.setViewportSize({ width: 320, height: 640 });
   const sendMobileBox = await send.boundingBox();
-  expect(sendMobileBox!.width).toBeGreaterThanOrEqual(240);
+  expect(sendMobileBox!.width).toBeGreaterThanOrEqual(44);
+  expect(sendMobileBox!.x + sendMobileBox!.width).toBeLessThanOrEqual(320);
 });

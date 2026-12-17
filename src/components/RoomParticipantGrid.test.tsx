@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ParticipantIndicators, RoomParticipantGrid } from './RoomParticipantGrid';
 
 const participant = {
@@ -29,6 +29,18 @@ describe('ParticipantIndicators', () => {
 });
 
 describe('RoomParticipantGrid', () => {
+  it('conserva las cuatro tarjetas móviles al abrir y cerrar el chat', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const participants = Array.from({ length: 4 }, (_, index) => ({ ...participant, id: `u${index}`, name: `Persona ${index}`, mediaStateKnown: true }));
+    const { rerender, unmount } = render(<RoomParticipantGrid participants={participants} panelOpen={false} />);
+    const cards = screen.getAllByRole('article');
+    rerender(<RoomParticipantGrid participants={participants} panelOpen />);
+    expect(screen.getAllByRole('article')).toEqual(cards);
+    rerender(<RoomParticipantGrid participants={participants} panelOpen={false} />);
+    expect(screen.getAllByRole('article')).toEqual(cards);
+    unmount();
+    vi.unstubAllGlobals();
+  });
   it('cambia el tamaño sin reemplazar la tarjeta del participante', () => {
     const { unmount } = render(<RoomParticipantGrid participants={[{ ...participant, active: true, mediaStateKnown: true }]} panelOpen={false} />);
     const card = screen.getByRole('article', { name: 'Ana' });

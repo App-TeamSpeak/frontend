@@ -135,7 +135,6 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
       : count <= 4
         ? 'md:max-w-[1018px]'
         : 'md:max-w-[1250px]';
-  const condensed = panelOpen && mobile;
   return (
     <div ref={stageRef} className="participant-grid-stage relative flex min-w-0 flex-1 flex-col justify-center" data-camera-size={cameraSize}>
       <div className="room-camera-sizes" role="group" aria-label="Tamaño de cámaras"><span>Cámaras</span>{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div>
@@ -155,8 +154,6 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
             : count === 3 && index === 2
               ? 'col-span-6 md:col-span-3 md:col-start-2 md:translate-x-[16.666%]'
               : count > 4 ? 'col-span-3 md:col-span-2' : 'col-span-3';
-          const hiddenByPanel = condensed && index > 1;
-          if (hiddenByPanel) return null;
           return (
             <li key={participant.id ?? participant.name} data-participant-key={participant.id ?? participant.name} className={`participant-grid-item min-w-0 ${columns}`}>
               <article

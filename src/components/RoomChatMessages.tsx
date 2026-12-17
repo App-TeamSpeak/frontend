@@ -40,7 +40,8 @@ export function RoomChatMessages({ messages, currentUserId, participants }: Prop
                 )}
               </div>
             )}
-            <div className={`min-w-0 max-w-[80%] rounded-xl px-3 py-2 ${own ? 'rounded-tr-sm bg-[#123b35]' : 'rounded-tl-sm bg-subtle'}`}>
+            <div className={`room-chat-bubble relative min-w-0 max-w-[80%] rounded-xl px-3 py-2 ${own ? 'rounded-tr-sm bg-[#123b35]' : 'rounded-tl-sm bg-subtle'}`}>
+              {own && <div className="room-chat-message-meta mb-1 text-xs font-semibold text-link">Tú</div>}
               {!own && !grouped && (
                 <div className="room-chat-message-meta mb-1 text-xs font-semibold text-text [overflow-wrap:anywhere]">
                   <strong>{message.sender}</strong>
