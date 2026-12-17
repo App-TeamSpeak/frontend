@@ -175,6 +175,17 @@ test('US-12 conserva el chat si se deniegan ambos permisos y permite pedirlos ot
   await expect(page.getByRole('textbox', { name: 'Mensaje para la sala' })).toBeVisible();
   await page.getByRole('button', { name: 'Cómo habilitar' }).click();
   await expect(guide.getByRole('button', { name: 'Reintentar acceso' })).toBeEnabled();
+  await guide.getByRole('button', { name: 'Reintentar acceso' }).click();
+  await expect(guide.getByRole('button', { name: 'Reintentar acceso' })).toBeEnabled();
+  await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
+  const input = page.getByRole('textbox', { name: 'Mensaje para la sala' });
+  await input.fill('Mensaje conservado');
+  await expect(page.getByRole('button', { name: 'Cómo habilitar' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Cómo habilitar' }).click();
+  await guide.getByRole('button', { name: 'Continuar solo con chat' }).click();
+  await expect(input).toHaveValue('Mensaje conservado');
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.id}$`));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
 test('US-12 mantiene el micrófono activo si se deniega la cámara', async ({ page }) => {
