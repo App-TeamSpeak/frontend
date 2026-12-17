@@ -16,18 +16,18 @@ const avatarTones: Record<RoomMessage['avatarTone'], string> = {
 
 export function ChatMessageBubble({ message, isOwnMessage, avatarUrl, avatarInitials }: ChatMessageBubbleProps) {
   const avatar = (
-    <div className={`room-chat-avatar grid size-[30px] shrink-0 place-items-center overflow-hidden rounded-full text-[11px] font-semibold ${avatarTones[message.avatarTone]}`} aria-hidden="true">
+    <div className={`room-chat-avatar grid size-7 shrink-0 place-items-center overflow-hidden rounded-full text-[11px] font-semibold ${avatarTones[message.avatarTone]}`} aria-hidden="true">
       {avatarUrl ? <img alt="" className="size-full object-cover" src={avatarUrl} /> : avatarInitials ?? message.initials}
     </div>
   );
 
   return (
     <article
-      aria-label={`Mensaje de ${message.sender}`}
+      aria-label={isOwnMessage ? 'Mensaje propio' : `Mensaje de ${message.sender}`}
       className={`room-chat-message flex min-w-0 items-start gap-3 ${isOwnMessage ? 'justify-end' : 'justify-start'}`}
     >
       {!isOwnMessage && avatar}
-      <div className={`flex w-[78%] min-h-[76px] max-w-[calc(100%-42px)] min-w-0 flex-col rounded-xl border px-3 py-2 font-['Inter_Variable',sans-serif] ${isOwnMessage ? 'border-[#286a56] bg-[#103c30]' : 'border-[#334155] bg-[#1e293b]'}`}>
+      <div className={`room-chat-bubble relative flex w-[78%] min-h-[76px] max-w-[calc(100%-40px)] min-w-0 flex-col rounded-xl border px-3 py-2 font-['Inter_Variable',sans-serif] ${isOwnMessage ? 'border-[#286a56] bg-[#103c30]' : 'border-[#334155] bg-[#1e293b]'}`}>
         <div className="room-chat-message-meta flex min-w-0 items-baseline">
           <strong className="min-w-0 truncate text-xs leading-[1.2] font-semibold text-text">{isOwnMessage ? 'Tú' : message.sender}</strong>
         </div>

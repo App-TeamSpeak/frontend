@@ -1011,7 +1011,7 @@ describe('RoomPage', () => {
       expect(screen.getByText('Solo chat · A/V sin permiso')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Continuar solo con chat' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Cómo habilitar' }));
+      fireEvent.click(within(document.querySelector('.room-stage')!).getByRole('button', { name: 'Cómo habilitar' }));
       expect(screen.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Micrófono sin permiso, configurar' }));
       expect(screen.getByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
@@ -1037,8 +1037,8 @@ describe('RoomPage', () => {
       listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Salir' }));
-    expect(screen.getByRole('dialog', { name: '¿Salir de «Sala de pruebas»?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Salir y detener A/V' }));
+    expect(screen.getByRole('dialog', { name: '¿Salir de la llamada?' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog', { name: '¿Salir de la llamada?' })).getByRole('button', { name: 'Salir' }));
     expect(await screen.findByText('{"exitedRoom":{"id":"room-1","name":"Sala de pruebas"}}')).toBeInTheDocument();
   });
 
@@ -1062,7 +1062,7 @@ describe('RoomPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Encender cámara' }));
       expect(await screen.findByRole('dialog', { name: 'Habilita cámara y micrófono en tu navegador' })).toBeInTheDocument();
       expect(getUserMedia).toHaveBeenCalledTimes(2);
-      expect(await screen.findByText(/sin permiso del navegador/)).toBeInTheDocument();
+      expect(await within(document.querySelector('.room-stage')!).findByText(/sin permiso del navegador/)).toBeInTheDocument();
     } finally {
       Reflect.deleteProperty(navigator, 'mediaDevices');
     }

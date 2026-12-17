@@ -149,13 +149,15 @@ test('FASE A: completa Error parcial de Dashboard y cancelaciones/salidas de sal
   await page.getByLabel('Nombre de la sala').fill('Borrador cancelado');
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Tus salas' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tus salas de estudio' })).toBeVisible();
   expect(tracker.getCounts().postCalls).toBe(postsBeforeCancel);
   await page.screenshot({ path: info.outputPath('crear-salir-formulario.png'), scale: 'css' });
 
   // 3. Editar sala -> Cancelación sin enviar PATCH
-  await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar sala' });
   await edit.getByLabel('Nombre de la sala').fill('Nombre no guardado');
   await edit.getByRole('button', { name: 'Cancelar' }).click();
@@ -165,6 +167,7 @@ test('FASE A: completa Error parcial de Dashboard y cancelaciones/salidas de sal
   await page.screenshot({ path: info.outputPath('editar-sala-cancelacion.png'), scale: 'css' });
 
   // 4. Eliminar sala -> Cancelación sin enviar DELETE
+  await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
   const remove = page.getByRole('dialog', { name: '¿Eliminar esta sala?' });
@@ -184,7 +187,7 @@ test('FASE C: reproduce Fallo de navegación tras eliminación completada en nav
   await page.goto('/perfil');
   await expect(page.getByRole('heading', { name: 'Mi perfil' })).toBeVisible();
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
 
   // Simula fallo de navegación SPA tras cerrar sesión local hasta que el usuario reintente
@@ -274,7 +277,7 @@ test('FASE D: verificación responsive representativa en 768×1024, 800×600, 80
 
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const deleteDialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const deleteDialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await deleteDialog.getByRole('checkbox').check();
   for (const [w, h] of responsiveSizes) {
     await checkViewport(w, h, 'resp-us05-confirmacion', deleteDialog.getByRole('button', { name: 'Eliminar mi cuenta' }));
@@ -301,14 +304,17 @@ test('FASE D: verificación responsive representativa en 768×1024, 800×600, 80
   }
   await joinDialog.getByRole('button', { name: 'Cancelar' }).click();
 
-  await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
   for (const [w, h] of responsiveSizes) {
     await checkViewport(w, h, 'resp-us06-editar', editDialog.getByRole('button', { name: 'Guardar cambios' }));
   }
   await editDialog.getByRole('button', { name: 'Cancelar' }).click();
 
+  await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
   const removeDialog = page.getByRole('dialog', { name: '¿Eliminar esta sala?' });

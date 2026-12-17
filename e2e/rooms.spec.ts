@@ -16,7 +16,7 @@ async function expectRoomState(page: Page, state: string, mobile: boolean) {
   await expect(status).toBeVisible();
 }
 
-async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncertain' = 'standard') {
+async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncertain' = 'standard', mediaSnapshots = false) {
   await page.route(/\/src\/firebase\.ts(\?.*)?$/, route => route.fulfill({
     contentType: 'application/javascript',
     body: `export const firebaseAuth = { currentUser: { uid: 'us06-owner', emailVerified: true,
@@ -42,7 +42,17 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
     contentType: 'application/javascript',
     body: `export function io(_url, options) {
       const listeners = new Map();
-      const dispatchServerEvent = ({ detail }) => listeners.get(detail.event)?.(detail.payload);
+      let snapshot;
+      let revision = 0;
+      const dispatchServerEvent = ({ detail }) => {
+        if (snapshot && detail.event === 'media:state' && snapshot.media[detail.payload.fromUserId]) {
+          Object.assign(snapshot.media[detail.payload.fromUserId], detail.payload.payload);
+        }
+        listeners.get(detail.event)?.(detail.payload);
+      };
+      const sendSnapshot = () => {
+        if (snapshot) listeners.get('room:media-snapshot')?.({ ...snapshot, revision: ++revision });
+      };
       return {
         connected: false, active: false, io: { on() {}, off() {} },
         removeAllListeners() { listeners.clear(); },
@@ -78,8 +88,16 @@ async function stubRooms(page: Page, scenario: 'standard' | 'success' | 'uncerta
                 ...event.detail,
               });
               ack?.({ ok: true });
+              if (${JSON.stringify(mediaSnapshots)}) {
+                const participants = event.detail?.participants ?? ['us06-owner'];
+                const sessions = Object.fromEntries(participants.map(id => [id, id + ':1']));
+                const media = Object.fromEntries(participants.map(id => [id, { microphone: false, camera: false, sharing: false }]));
+                snapshot = { roomId: payload.roomId, sessions, selfSessionId: sessions['us06-owner'], media };
+                sendSnapshot();
+              }
             }, { once: true });
           }
+          if (name === 'room:media-sync') sendSnapshot();
         },
         disconnect() { window.removeEventListener('us06-server-event', dispatchServerEvent); },
       };
@@ -176,13 +194,14 @@ test('crea una sala propia, copia el ID real y confirma el ingreso como anfitri�
 
   const confirmation = page.getByRole('dialog', { name: 'Sala creada correctamente' });
   await expect(confirmation.getByRole('heading')).toBeFocused();
-  await expect(confirmation.getByText(room.name)).toBeVisible();
+  await expect(confirmation.getByText('Envía este ID a tu grupo para que se una.')).toBeVisible();
+  await expect(confirmation.getByText(room.roomId, { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('crear-exito.png'), scale: 'css' });
   if (!mobile) {
     for (const [width, height] of [[768, 1024], [800, 600], [800, 360], [320, 640]]) {
       await page.setViewportSize({ width, height });
-      await expect(confirmation.getByText(`ID ${room.roomId}`)).toBeVisible();
-      const exit = confirmation.getByRole('link', { name: 'Entrar' });
+      await expect(confirmation.getByText(room.roomId, { exact: true })).toBeVisible();
+      const exit = confirmation.getByRole('link', { name: 'Entrar a la sala' });
       await exit.scrollIntoViewIfNeeded();
       await expect(exit).toBeInViewport();
       expect(await confirmation.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -192,7 +211,7 @@ test('crea una sala propia, copia el ID real y confirma el ingreso como anfitri�
   }
   await confirmation.getByRole('button', { name: 'Ir a mis salas' }).click();
   const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: room.name }) });
-  await expect(card.getByText(`ID ${room.roomId}`)).toBeVisible();
+  await expect(card.getByText(room.roomId, { exact: true })).toBeVisible();
   await expect(card.getByText('1 participante')).toBeVisible();
   await expect(card.getByText('1 persona conectada ahora')).toBeVisible();
   await expect(card.getByText(/Última actividad/)).toBeVisible();
@@ -212,7 +231,7 @@ test('crea una sala propia, copia el ID real y confirma el ingreso como anfitri�
   await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
   await expectRoomState(page, 'EN VIVO', mobile);
   await page.screenshot({ path: info.outputPath('sala-anfitrion.png'), scale: 'css' });
-  await page.getByRole('button', { name: 'Chat', exact: true }).focus();
+  await page.locator('.room-header').getByRole('button', { name: 'Copiar ID' }).focus();
   await page.keyboard.press('Tab');
   const roomOptions = page.locator('.room-header summary');
   await expect(roomOptions).toBeFocused();
@@ -234,7 +253,7 @@ test('crea una sala propia, copia el ID real y confirma el ingreso como anfitri�
   }
   await page.evaluate(() => window.dispatchEvent(new Event('us06-disconnect')));
   await expectRoomState(page, 'Realtime no disponible', mobile);
-  await expect(page.locator('.room-header').getByText('Tu sesión no tiene autorización para el ingreso en tiempo real.')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Tu sesión no tiene autorización para el ingreso en tiempo real.', { exact: true }).filter({ visible: true })).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('sala-desconexion-terminal.png'), scale: 'css' });
 });
 
@@ -316,7 +335,8 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
-  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room] } }));
+  const otherRoom = { ...room, roomId: 'second-room-id', name: 'Química' };
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room, otherRoom] } }));
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Unirse a sala' }).click();
   const join = page.getByRole('dialog', { name: 'Unirse a sala' });
@@ -324,15 +344,31 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   await page.screenshot({ path: info.outputPath('US06-unirse-modal.png'), scale: 'css' });
   await join.getByRole('button', { name: 'Cancelar' }).click();
 
-  const menu = page.getByRole('button', { name: 'Más opciones de Cálculo II' });
+  const menu = page.getByRole('button', { name: 'Más opciones de Química' });
+  let mutationCount = 0;
+  page.on('request', request => { if (['POST', 'PATCH', 'DELETE'].includes(request.method()) && new URL(request.url()).pathname.startsWith('/api/rooms')) mutationCount++; });
   await menu.click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('menuitem', { name: 'Compartir sala' }).click();
+  const share = page.getByRole('dialog', { name: 'Comparte tu sala' });
+  await expect(share.getByText(otherRoom.roomId, { exact: true })).toBeVisible();
+  await share.getByRole('button', { name: 'Copiar ID' }).click();
+  await expect(share.getByRole('status')).toContainText('ID copiado.');
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(otherRoom.roomId);
+  await share.getByRole('button', { name: 'Volver a mis salas' }).click();
+  await expect(menu).toBeFocused();
+  expect(mutationCount).toBe(0);
+
+  await page.locator('.sprint6-room-card').filter({ hasText: room.name }).getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar sala' });
   await expect(edit.getByLabel('Nombre de la sala')).toHaveValue(room.name);
   await page.screenshot({ path: info.outputPath('US06-editar-modal.png'), scale: 'css' });
   await edit.getByRole('button', { name: 'Cancelar' }).click();
-
-  await menu.click();
+  expect(mutationCount).toBe(0);
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
   const remove = page.getByRole('dialog', { name: '¿Eliminar esta sala?' });
   await expect(remove.getByRole('button', { name: 'Cancelar' })).toBeFocused();
@@ -351,7 +387,8 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
   await stubRooms(page);
-  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [room] } }));
+  let roomName = room.name;
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [{ ...room, name: roomName }] } }));
   const capture = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), scale: 'css' });
   const requests: string[] = [];
   let release!: () => void;
@@ -385,14 +422,14 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
       });
       return;
     }
-    if (method === 'PATCH') expect(route.request().postDataJSON()).toEqual({ name: 'Cálculo avanzado' });
+    if (method === 'PATCH') { expect(route.request().postDataJSON()).toEqual({ name: 'Cálculo avanzado' }); roomName = 'Cálculo avanzado'; }
     await route.fulfill({ json: { success: true, data: method === 'PATCH' ? { ...room, name: 'Cálculo avanzado' } : {} } });
   });
   await page.goto('/dashboard');
   await expect(page.getByRole('heading', { name: room.name })).toBeVisible();
   const openJoin = page.getByRole('button', { name: 'Unirse a sala' });
   await openJoin.click();
-  const join = page.getByRole('dialog', { name: 'Unirse a sala' });
+  const join = page.locator('dialog.sprint6-join-dialog');
   const joinSubmit = join.getByRole('button', { name: 'Unirse a la sala' });
   await joinSubmit.click();
   await expect(join.getByRole('alert')).toContainText('Ingresa el código');
@@ -408,28 +445,40 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   release();
   await expect(join.getByRole('alert')).toContainText('La sala no existe.');
   await capture('unirse-inexistente');
-  await joinSubmit.click();
+  await join.getByRole('button', { name: 'Reintentar' }).click();
   await expect(join.getByRole('alert')).toContainText('No tienes acceso a esta sala.');
   await capture('unirse-denegado');
-  await joinSubmit.click();
+  await join.getByRole('button', { name: 'Reintentar' }).click();
   await expect(join.getByRole('alert')).toContainText('El servicio no está disponible');
   await capture('unirse-error');
   if (!mobile) {
     for (const [width, height] of [[768, 1024], [800, 600], [800, 360], [320, 640]]) {
       await page.setViewportSize({ width, height });
-      await joinSubmit.scrollIntoViewIfNeeded();
-      await expect(joinSubmit).toBeInViewport();
+      const retry = join.getByRole('button', { name: 'Reintentar' });
+      await retry.scrollIntoViewIfNeeded();
+      await expect(retry).toBeInViewport();
       expect(await join.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await capture(`unirse-error-${width}x${height}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   }
-  await join.getByRole('button', { name: 'Cancelar' }).click();
+  await join.getByRole('button', { name: 'Volver a mis salas' }).click();
   await expect(openJoin).toBeFocused();
 
   await page.getByRole('button', { name: /Más opciones de Cálculo II/ }).click();
   await capture('sala-menu');
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('menuitem', { name: 'Compartir sala' }).click();
+  const share = page.getByRole('dialog', { name: 'Comparte tu sala' });
+  await expect(share.getByText(room.roomId, { exact: true })).toBeVisible();
+  await share.getByRole('button', { name: 'Copiar ID' }).click();
+  await expect(share.getByRole('status')).toContainText('ID copiado.');
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(room.roomId);
+  await share.getByRole('button', { name: 'Volver a mis salas' }).click();
+  expect(requests).toEqual([]);
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const edit = page.getByRole('dialog', { name: 'Editar sala' });
   const editName = edit.getByLabel('Nombre de la sala');
   const save = edit.getByRole('button', { name: 'Guardar cambios' });
@@ -451,6 +500,8 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   await expect(edit).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
   await capture('editar-sala-guardada');
+  await page.goto('/dashboard');
+  await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Más opciones de Cálculo avanzado' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
@@ -544,19 +595,18 @@ test('US-06 conserva la geometría visual de /salas/unirse y JoinRoomForm', asyn
   if (!mobile) {
     expect(sectionBox!.width).toBeLessThanOrEqual(500);
     expect(Math.abs((sectionBox!.x + sectionBox!.width / 2) - (viewport.width / 2))).toBeLessThanOrEqual(4);
-    expect(Math.round(inputBox!.height)).toBe(54);
-    expect(Math.round(cancelBox!.width)).toBe(130);
-    expect(Math.round(submitBox!.width)).toBe(164);
-  } else {
-    expect(Math.round(inputBox!.height)).toBe(51);
   }
+  expect(Math.round(inputBox!.height)).toBe(46);
   expect(inputBox!.y - (labelBox!.y + labelBox!.height)).toBeLessThanOrEqual(10);
-  expect(Math.abs(cancelBox!.y - submitBox!.y)).toBeLessThanOrEqual(2);
-  expect(submitBox!.x).toBeGreaterThan(cancelBox!.x + cancelBox!.width);
+  expect(Math.abs(cancelBox!.width - submitBox!.width)).toBeLessThanOrEqual(1);
+  expect(cancelBox!.width).toBeGreaterThan(0);
+  expect(cancelBox!.y).toBeGreaterThanOrEqual(submitBox!.y + submitBox!.height);
 
   await submit.click();
   await expect(page.getByRole('alert')).toBeVisible();
-  await expect(input).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toHaveAttribute('aria-describedby', 'room-entry-error');
+  await expect(input).toHaveCSS('border-top-color', 'rgb(51, 65, 85)');
 
   await input.fill('CALC-8F2K');
   await submit.click();
@@ -625,12 +675,16 @@ test('Fase 4A conserva la geometría visual del dashboard, tarjetas y estados', 
   await expect(card).toHaveCount(1);
   const cardBox = await card.boundingBox();
   expect(cardBox).not.toBeNull();
-  if (!mobile) expect(Math.round(cardBox!.width)).toBe(648);
-  const idTypography = await card.locator('.room-card-id').evaluate(node => ({
+  if (!mobile) {
+    const gridBox = await page.locator('.sprint6-room-grid').boundingBox();
+    expect(gridBox).not.toBeNull();
+    expect(cardBox!.width).toBeCloseTo((gridBox!.width - 40) / 3, 0);
+  }
+  const idTypography = await card.locator('.room-card-id strong').evaluate(node => ({
     fontSize: getComputedStyle(node).fontSize,
     lineHeight: getComputedStyle(node).lineHeight,
   }));
-  expect(idTypography).toEqual({ fontSize: '12px', lineHeight: '16px' });
+  expect(idTypography).toEqual({ fontSize: '18px', lineHeight: '22.5px' });
 });
 
 test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogos de gestión', async ({ page }, info) => {
@@ -649,7 +703,7 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   const copyBtn = page.getByRole('button', { name: 'Copiar ID' }).first();
   const copyBox = await copyBtn.boundingBox();
   expect(copyBox).not.toBeNull();
-  expect(Math.round(copyBox!.width)).toBe(44);
+  expect(Math.round(copyBox!.width)).toBe(98);
   expect(Math.round(copyBox!.height)).toBe(44);
 
   await page.getByRole('button', { name: '＋ Crear sala' }).click();
@@ -659,18 +713,23 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
     .toBe('rgba(2, 6, 23, 0.72)');
   const createBox = await createDialog.boundingBox();
   expect(createBox).not.toBeNull();
-  expect(createBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
+  expect(Math.round(createBox!.width)).toBe(mobile ? 350 : 540);
   await createDialog.getByRole('button', { name: 'Crear sala' }).click();
   await expect(createDialog.getByRole('alert')).toContainText('Ingresa un nombre de entre 1 y 80 caracteres.');
   const createErrorBox = await createDialog.boundingBox();
   expect(createErrorBox).not.toBeNull();
-  expect(createErrorBox!.height).toBeLessThanOrEqual(365);
+  expect(Math.round(createErrorBox!.height)).toBe(mobile ? 350 : 370);
   await createDialog.getByRole('button', { name: 'Cancelar' }).click();
 
-  await page.getByRole('button', { name: `Más opciones de ${room.name}` }).click();
-  await page.getByRole('menuitem', { name: 'Editar sala' }).click();
+  await page.getByRole('link', { name: 'Entrar', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
+  await page.getByLabel('Opciones de sala').click();
+  await page.getByRole('button', { name: 'Editar sala' }).click();
   const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
   await expect(editDialog).toBeVisible();
+  await editDialog.evaluate(async element => {
+    await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+  });
   const editBox = await editDialog.boundingBox();
   const readonlyId = editDialog.getByLabel('ID de la sala');
   const readonlyBox = await readonlyId.boundingBox();
@@ -683,6 +742,7 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   await expect(editDialog.getByLabel('Nombre de la sala')).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
   await editDialog.getByRole('button', { name: 'Cancelar' }).click();
 
+  await page.goto('/dashboard');
   await page.getByRole('button', { name: '＋ Unirse a sala' }).click();
   const joinDialog = page.getByRole('dialog', { name: 'Unirse a sala' });
   await expect(joinDialog).toBeVisible();
@@ -691,16 +751,17 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   });
   const joinBox = await joinDialog.boundingBox();
   expect(joinBox).not.toBeNull();
-  expect(joinBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
+  expect(Math.round(joinBox!.width)).toBe(mobile ? 350 : 540);
   const joinCancel = joinDialog.getByRole('button', { name: 'Cancelar' });
   const joinSubmit = joinDialog.getByRole('button', { name: 'Unirse a la sala' });
   const [jcBox, jsBox] = await Promise.all([joinCancel.boundingBox(), joinSubmit.boundingBox()]);
-  expect(Math.abs(jcBox!.y - jsBox!.y)).toBeLessThanOrEqual(2);
+  expect(jcBox!.y).toBeGreaterThanOrEqual(jsBox!.y + jsBox!.height);
   await joinSubmit.click();
   await expect(joinDialog.getByRole('alert')).toBeVisible();
   const [jcAfterBox, jsAfterBox] = await Promise.all([joinCancel.boundingBox(), joinSubmit.boundingBox()]);
-  expect(Math.abs(jcAfterBox!.y - jcBox!.y)).toBeLessThanOrEqual(1);
-  expect(Math.abs(jsAfterBox!.y - jsBox!.y)).toBeLessThanOrEqual(1);
+  expect(jcAfterBox!.y - jsAfterBox!.y).toBeCloseTo(jcBox!.y - jsBox!.y, 0);
+  expect(jcAfterBox!.y - jcBox!.y).toBeCloseTo(19, 0);
+  expect(jsAfterBox!.y - jsBox!.y).toBeCloseTo(19, 0);
   await joinCancel.click();
 });
 
@@ -711,7 +772,7 @@ test('Fase 5A conserva la estructura, encabezado y layout responsive de la sala'
 
   let releaseRoom!: () => void;
   let mode: 'hold' | 'error' | 'ready' = 'hold';
-  await page.route(`**/api/rooms/${room.id}`, async route => {
+  await page.route(`**/api/rooms/${room.roomId}`, async route => {
     if (mode === 'hold') {
       await new Promise<void>(resolve => { releaseRoom = resolve; });
     }
@@ -722,11 +783,11 @@ test('Fase 5A conserva la estructura, encabezado y layout responsive de la sala'
     await route.fulfill({ json: { success: true, data: room } });
   });
 
-  await page.goto(`/salas/${room.id}`);
-  await expect(page.getByRole('heading', { name: 'Preparando tu sala' })).toBeVisible();
-  const loadingBox = await page.getByRole('heading', { name: 'Preparando tu sala' }).locator('..').boundingBox();
+  await page.goto(`/salas/${room.roomId}`);
+  await expect(page.getByRole('heading', { name: 'Verificando el acceso a la sala' })).toBeVisible();
+  const loadingBox = await page.getByRole('heading', { name: 'Verificando el acceso a la sala' }).locator('..').boundingBox();
   expect(loadingBox).not.toBeNull();
-  expect(loadingBox!.width).toBeLessThanOrEqual(440);
+  expect(loadingBox!.width).toBeLessThanOrEqual(512);
 
   mode = 'error';
   releaseRoom();
@@ -737,7 +798,7 @@ test('Fase 5A conserva la estructura, encabezado y layout responsive de la sala'
   expect(backBox!.height).toBeGreaterThanOrEqual(44);
 
   mode = 'ready';
-  await page.goto(`/salas/${room.id}`);
+  await page.goto(`/salas/${room.roomId}`);
   const header = page.locator('.room-header');
   const exit = page.getByLabel('Controles multimedia').getByRole('button', { name: 'Salir', exact: true });
   await expect(header).toBeVisible();
@@ -788,7 +849,7 @@ test('Fase 5B.1 conserva las tarjetas de participantes, avatares y distribución
   await expect(avatar).toBeVisible();
 
   const metrics = await page.evaluate(() => {
-    const grid = document.querySelector('.participant-card')?.parentElement;
+    const grid = document.querySelector('.participant-card')?.closest('ul');
     const card = document.querySelector('.participant-card');
     const av = document.querySelector('.participant-avatar');
     const gridStyle = grid ? getComputedStyle(grid) : null;
@@ -805,14 +866,14 @@ test('Fase 5B.1 conserva las tarjetas de participantes, avatares y distribución
   expect(metrics.avatarW).toBe(mobile ? 48 : 64);
   expect(metrics.avatarH).toBe(mobile ? 48 : 64);
   expect(metrics.columns).toBe(mobile ? 2 : 6);
-  expect(metrics.minHeight).toBe('auto');
+  expect(metrics.minHeight).toBe('0px');
 });
 
 test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de presentación', async ({ page }, info) => {
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-  await stubRooms(page);
+  await stubRooms(page, 'standard', true);
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));
@@ -832,24 +893,24 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   await expect(micButton).toBeEnabled();
   expect(await micButton.evaluate(el => getComputedStyle(el).borderStyle)).toBe('solid');
   const chatPanel = page.getByRole('complementary', { name: 'Chat de sala' });
-  if (await chatPanel.isVisible()) await page.getByRole('button', { name: 'Chat', exact: true }).click();
+  const chatToggle = page.locator('button[aria-label="Chat"]:visible').first();
+  if (await chatToggle.getAttribute('aria-expanded') === 'true') await chatToggle.click();
   await expect(chatPanel).toBeHidden();
 
-  const [controlsStyle, micBox, camBox, shareBox] = await Promise.all([
-    controls.evaluate(el => ({ position: getComputedStyle(el).position, flexWrap: getComputedStyle(el).flexWrap })),
+  const [toolbarBox, micBox, camBox, shareBox] = await Promise.all([
+    controls.boundingBox(),
     micButton.boundingBox(),
     camButton.boundingBox(),
     shareButton.boundingBox(),
   ]);
-  expect(controlsStyle.position).toBe(mobile ? 'fixed' : 'absolute');
-  if (mobile) {
-    expect(controlsStyle.flexWrap).toBe('nowrap');
-  } else {
-    expect(micBox!.width).toBeGreaterThanOrEqual(44);
-    expect(Math.round(micBox!.height)).toBe(52);
-    expect(Math.round(camBox!.width)).toBe(Math.round(micBox!.width));
-    expect(Math.round(shareBox!.width)).toBe(Math.round(micBox!.width));
+  expect(toolbarBox!.x).toBeGreaterThanOrEqual(0);
+  expect(toolbarBox!.x + toolbarBox!.width).toBeLessThanOrEqual(mobile ? 390 : 1440);
+  for (const box of [micBox!, camBox!, shareBox!]) {
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
   }
+  expect(micBox!.x + micBox!.width).toBeLessThanOrEqual(camBox!.x);
+  expect(camBox!.x + camBox!.width).toBeLessThanOrEqual(shareBox!.x);
 
   await shareButton.click();
   const stopShareButton = controls.getByRole('button', { name: 'Dejar de compartir' });
@@ -857,6 +918,10 @@ test('Fase 5B.2 conserva los controles audiovisuales y muestra el estado de pres
   const presentation = page.getByRole('region', { name: 'Estás compartiendo tu pantalla' });
   await expect(presentation.getByLabel(/Pantalla de/)).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Participantes de la presentación' })).toBeVisible();
+  for (const name of ['Activar micrófono', 'Encender cámara', 'Dejar de compartir', 'Salir']) {
+    await expect(controls.getByRole('button', { name })).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await stopShareButton.click();
   await expect(presentation).toHaveCount(0);
 });
@@ -886,11 +951,42 @@ test('US-14 explica la falta de captura y mantiene recepción, chat y controles 
   await expect(page.getByRole('region', { name: 'Presentación de Luis Herrera' })).toBeVisible();
 });
 
+test('cabecera de sala y acceso inferior al chat mantienen sus controles visibles', async ({ page }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await stubRooms(page);
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', mobile);
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  await expect(page.getByRole('heading', { name: room.name })).toBeVisible();
+  const header = page.locator('.room-header');
+  await expect(header.getByText(`ID ${room.roomId}`, { exact: true }).last()).toBeVisible();
+  await header.getByRole('button', { name: 'Copiar ID' }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(room.roomId);
+  await expect(header.getByText('ID copiado', { exact: true })).toBeVisible();
+  const chat = page.getByLabel('Controles multimedia').getByRole('button', { name: 'Chat' });
+  await chat.focus();
+  const initiallyOpen = await chat.getAttribute('aria-expanded') === 'true';
+  await page.keyboard.press('Enter');
+  await expect(chat).toHaveAttribute('aria-expanded', String(!initiallyOpen));
+  await page.keyboard.press('Enter');
+  await expect(chat).toHaveAttribute('aria-expanded', String(initiallyOpen));
+  await expect(chat).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  if (!mobile) {
+    const title = page.locator('#participants-title');
+    const stage = page.getByRole('region', { name: 'Participantes', exact: true });
+    const [text, container] = await Promise.all([title.boundingBox(), stage.boundingBox()]);
+    expect(text!.x).toBeGreaterThanOrEqual(container!.x);
+    expect(text!.x + text!.width).toBeLessThanOrEqual(container!.x + container!.width);
+  }
+});
+
 test('TS-03 muestra los estados visuales de medios y presentación', async ({ page }, info) => {
   await stubRoomMedia(page);
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-  await stubRooms(page);
+  await stubRooms(page, 'standard', true);
   await page.route('**/api/media/provider', route => route.fulfill({
     json: { success: true, data: { provider: 'legacy', ready: true } },
   }));
@@ -975,7 +1071,7 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   });
   expect(panelFrame.duration).toContain('0.26s');
   expect(mobile ? panelFrame.height : panelFrame.width).toBeGreaterThan(0);
-  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 580 : 420);
+  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 844 : 500);
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-transicion-80ms.png`, fullPage: true, scale: 'css' });
   await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
   await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
@@ -1063,6 +1159,33 @@ test('la sala pagina hasta seis participantes según el ancho disponible', async
   }
 });
 
+test('abrir y cerrar el chat conserva el vídeo y devuelve el foco', async ({ page }, info) => {
+  await stubRoomMedia(page);
+  await page.setViewportSize(info.project.name.endsWith('mobile') ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await stubRooms(page, 'standard', true);
+  await page.route('**/api/media/provider', route => route.fulfill({ json: { success: true, data: { provider: 'legacy', ready: true } } }));
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', info.project.name.endsWith('mobile'));
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  const camera = page.getByRole('button', { name: 'Encender cámara' });
+  await expect(camera).toBeEnabled();
+  const toggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
+  await camera.click();
+  const player = page.getByLabel('Cámara de María · Tú');
+  await expect(player).toBeVisible();
+  await player.evaluate(element => Object.assign(window, { __chatOriginalVideo: element, __chatOriginalStream: (element as HTMLVideoElement).srcObject }));
+  await toggle.click();
+  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cerrar chat' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.room-chat-participants summary')).toBeFocused();
+  await page.getByRole('button', { name: 'Cerrar chat' }).click();
+  await expect(toggle).toBeFocused();
+  await expect(player).toBeVisible();
+  expect(await player.evaluate(element => element === (window as unknown as { __chatOriginalVideo: Element }).__chatOriginalVideo && (element as HTMLVideoElement).srcObject === (window as unknown as { __chatOriginalStream: MediaStream }).__chatOriginalStream)).toBe(true);
+});
+
 test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensajes del chat', async ({ page }, info) => {
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -1089,25 +1212,44 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
   const avatar = message.locator('.room-chat-avatar');
   await expect(panel).toBeVisible();
   await expect(message).toBeVisible();
+  await expect(message.locator('.room-chat-bubble > p')).toHaveCSS('font-size', mobile ? '15px' : '14px');
+  await expect(message.locator('.room-chat-message-meta')).toHaveCSS('font-size', mobile ? '13px' : '12px');
+  await expect(message.locator('time')).toHaveCSS('font-size', mobile ? '12px' : '11px');
 
   if (mobile) {
     await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.height ?? 0)))
       .toBeGreaterThanOrEqual(540);
   } else {
-    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(418);
+    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(474);
   }
-  const [panelBox, panelStyle, avatarBox] = await Promise.all([
+  const [panelBox, avatarBox] = await Promise.all([
     panel.boundingBox(),
-    panel.evaluate(el => ({ minHeight: getComputedStyle(el).minHeight, paddingLeft: getComputedStyle(el).paddingLeft })),
     avatar.boundingBox(),
   ]);
 
-  expect(Math.round(avatarBox!.width)).toBe(30);
-  expect(Math.round(avatarBox!.height)).toBe(30);
+  expect(Math.round(avatarBox!.width)).toBe(28);
+  expect(Math.round(avatarBox!.height)).toBe(28);
   if (mobile) {
-    expect(panelStyle.paddingLeft).toBe('16px');
+    await expect(panel).toHaveCSS('padding-left', '16px');
   } else {
     expect(panelBox!.height).toBeGreaterThanOrEqual(540);
+  }
+});
+
+test('chat conserva controles y scroll en 320 y 1024 píxeles', async ({ page }, info) => {
+  await stubRooms(page);
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', info.project.name.endsWith('mobile'));
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  const toggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  for (const viewport of [{ width: 320, height: 640 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    const panel = page.getByRole('complementary', { name: 'Chat de sala' });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByLabel('Mensaje para la sala')).toBeInViewport();
+    await expect(panel.getByRole('button', { name: 'Enviar mensaje' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   }
 });
 
@@ -1130,12 +1272,13 @@ test('Fase 5C.2 conserva el formulario, historial, indicador de mensajes nuevos 
   const input = panel.getByLabel('Mensaje para la sala');
   const send = panel.getByRole('button', { name: 'Enviar mensaje' });
   const [inputBox, sendBox] = await Promise.all([input.boundingBox(), send.boundingBox()]);
-  expect(Math.round(inputBox!.height)).toBe(52);
-  expect(Math.round(sendBox!.width)).toBe(48);
-  expect(Math.round(sendBox!.height)).toBe(44);
+  expect(Math.round(inputBox!.height)).toBe(48);
+  expect(Math.round(sendBox!.width)).toBe(82);
+  expect(Math.round(sendBox!.height)).toBe(48);
   await expect(send).toBeDisabled();
 
   await page.setViewportSize({ width: 320, height: 640 });
   const sendMobileBox = await send.boundingBox();
-  expect(sendMobileBox!.width).toBeGreaterThanOrEqual(240);
+  expect(sendMobileBox!.width).toBeGreaterThanOrEqual(44);
+  expect(sendMobileBox!.x + sendMobileBox!.width).toBeLessThanOrEqual(320);
 });

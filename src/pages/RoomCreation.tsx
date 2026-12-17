@@ -13,7 +13,7 @@ import type { createRoomOperation } from './roomCreationState';
 
 export { RoomCreationSession } from './RoomCreationSession';
 
-export function CopyRoomId({ id, compact = false }: { id: string; compact?: boolean }) {
+export function CopyRoomId({ id, compact = false, share = false, card = false, room = false, onCopied }: { id: string; compact?: boolean; share?: boolean; card?: boolean; room?: boolean; onCopied?: () => void }) {
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -26,14 +26,15 @@ export function CopyRoomId({ id, compact = false }: { id: string; compact?: bool
     try {
       await navigator.clipboard.writeText(id);
       setFeedback({ kind: 'success', text: 'ID copiado.' });
+      onCopied?.();
     } catch {
       setFeedback({ kind: 'error', text: 'No pudimos copiar el ID. Selecciónalo para copiarlo manualmente.' });
     }
   }
 
   const copied = feedback?.kind === 'success';
-  return <div className={`${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
-    <span className="room-card-id text-xs leading-4 text-muted">ID {id}</span>
+  return <div className={`${share ? 'sprint6-copy-share ' : card ? 'sprint6-copy-card ' : ''}${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
+    <span className="room-card-id text-xs leading-4 text-muted">{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
     <button
       className={`inline-grid h-11 w-11 shrink-0 place-items-center rounded-[9px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:scale-[0.98] motion-reduce:active:not-disabled:scale-100 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
       type="button"
@@ -42,7 +43,7 @@ export function CopyRoomId({ id, compact = false }: { id: string; compact?: bool
       data-copied={copied ? 'true' : undefined}
       onClick={() => void copy()}
     >
-      {copied ? (
+      {share || card ? (copied ? 'Copiado' : 'Copiar ID') : copied ? (
         <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
         </svg>
@@ -55,9 +56,9 @@ export function CopyRoomId({ id, compact = false }: { id: string; compact?: bool
     </button>
     <span
       role="status"
-      className={`empty:absolute ${feedback ? `inline-flex min-h-[22px] items-center rounded-full border px-2 py-0.5 font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold ${feedback.kind === 'success' ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-[#995360] bg-[#3a202b] text-error'}` : ''}`}
+      className={room && feedback ? 'room-copy-feedback' : `empty:absolute ${feedback ? `inline-flex min-h-[22px] items-center rounded-full border px-2 py-0.5 font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold ${feedback.kind === 'success' ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-[#995360] bg-[#3a202b] text-error'}` : ''}`}
     >
-      {feedback?.text ?? ''}
+      {room && copied ? <><span className="room-copy-feedback-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg></span><span><strong>ID copiado</strong><span>Compártelo con tu grupo</span></span></> : feedback?.text ?? ''}
     </span>
   </div>;
 }
@@ -87,12 +88,14 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
   const outcomeHeading = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState<string>();
   const [invalid, setInvalid] = useState('');
+  const [shareCopied, setShareCopied] = useState(false);
   const name = draft ?? ('name' in state ? state.name : '');
   const saving = state.phase === 'saving';
   const reviewing = state.phase === 'reviewing';
   const uncertain = state.phase === 'uncertain' || reviewing || state.phase === 'reviewed';
   const reviewed = state.phase === 'reviewed' ? state.rooms : undefined;
   const created = state.phase === 'created' ? state.room : undefined;
+  useEffect(() => { setShareCopied(false); }, [created?.id]);
   const fieldError = invalid || (draft === undefined && state.phase === 'error' && state.field ? state.message : '');
   const notice = 'message' in state && !(state.phase === 'error' && state.field) ? state.message : '';
 
@@ -188,6 +191,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
     const phase = operation.snapshot().phase;
     if (phase === 'saving' || phase === 'reviewing') return;
     if (phase === 'created' || phase === 'error') operation.set({ phase: 'idle' });
+    setShareCopied(false);
     onClose();
   }
 
@@ -196,7 +200,13 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
   const secondaryAction = `${actionBtn} w-[126px] border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle`;
   const primaryAction = `${actionBtn} w-[156px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover`;
 
-  const content = created ? <>
+  const content = created && dialog ? <>
+    <h2 id="create-room-title" ref={outcomeHeading} tabIndex={-1} aria-label="Sala creada correctamente">{shareCopied ? 'ID copiado' : 'Comparte tu sala'}</h2>
+    <p className="sprint6-share-description">{shareCopied ? <>Comparte {created.id} con tu grupo.</> : 'Envía este ID a tu grupo para que se una.'}</p>
+    {shareCopied ? <p className="sprint6-copy-success" role="status">✓ &nbsp;ID copiado al portapapeles</p> : <CopyRoomId id={created.id} share onCopied={() => setShareCopied(true)} />}
+    <Link onClick={() => operation.set({ phase: 'idle' })} className="sprint6-share-enter" to={`/salas/${encodeURIComponent(created.id)}`}>Entrar a la sala</Link>
+    <button type="button" className="sprint6-share-close" onClick={close} aria-label="Ir a mis salas">Volver a mis salas</button>
+  </> : created ? <>
     <h2 id="create-room-title" ref={outcomeHeading} tabIndex={-1} aria-label="Sala creada correctamente">
       <span className="max-md:hidden">Sala creada correctamente</span>
       <span className="hidden max-md:inline" aria-hidden="true">Sala creada</span>
@@ -215,11 +225,11 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
     </div>
   </> : <>
     <h2 id="create-room-title">Crear sala</h2>
-    <p className="mt-3 text-[15px] leading-[21px] text-muted">Configura una sala para tu grupo de estudio.</p>
+    <p className="mt-3 text-[15px] leading-[21px] text-muted">Ponle un nombre a tu sala de estudio.</p>
     <form className="mt-9 max-md:mt-[30px]" onSubmit={event => { event.preventDefault(); void submit(); }} noValidate aria-busy={saving}>
       <div className="mb-5">
         <label className="mb-2 block text-sm leading-[18px] font-medium" htmlFor="create-room-name">Nombre de la sala</label>
-        <input className="h-[52px] max-md:h-[51px] w-full rounded-[9px] border bg-surface px-4 py-3 text-text placeholder:text-muted placeholder:opacity-100 not-aria-[invalid=true]:border-border-strong aria-[invalid=true]:border-[1.5px] aria-[invalid=true]:border-error-strong" ref={input} id="create-room-name" placeholder="Ej. Física · Grupo de laboratorio"
+        <input className="h-[52px] max-md:h-[51px] w-full rounded-[9px] border bg-surface px-4 py-3 text-text placeholder:text-muted placeholder:opacity-100 not-aria-[invalid=true]:border-border-strong aria-[invalid=true]:border-[1.5px] aria-[invalid=true]:border-error-strong" ref={input} id="create-room-name" placeholder="Ej. Cálculo II · Grupo A"
           value={name} required disabled={saving} aria-invalid={Boolean(fieldError)}
           aria-describedby={fieldError ? 'create-room-error' : undefined}
           onChange={event => { setDraft(event.target.value); setInvalid(''); }} />
@@ -230,7 +240,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
         <p>Preparando tu espacio.</p>
         <ProgressIndicator label="Creación de sala" />
       </div> :
-        !notice && !fieldError && <p className="my-3 text-[13px] text-muted">El identificador se asigna al crear la sala.</p>}
+        !notice && !fieldError && <p className="sprint6-create-hint my-3 text-[13px] text-muted">El identificador se asigna al crear la sala.</p>}
       {notice && <div className="my-4 rounded-xl border border-[#995360] bg-[#3a202b] px-4 py-[11px] text-error [overflow-wrap:anywhere] max-md:min-h-[74px] [&_strong]:block [&_strong]:font-['Inter_Variable',sans-serif] [&_strong]:text-[15px] [&_strong]:leading-5 [&_p]:mt-1.5 [&_p]:text-[13px] [&_p]:leading-[18px] [&_p]:text-muted" role="alert">
         <strong>{uncertain ? 'Resultado sin confirmar' : 'Error al crear'}</strong>
         <p>{notice}</p>
@@ -254,7 +264,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
   </>;
 
   const panelClass = `w-[min(500px,100%)] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-6 shadow-[0_24px_64px_var(--dialog-shadow)] [overflow-wrap:anywhere] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] ${created ? 'min-h-[348px] pt-8 pb-6 max-md:min-h-[min(352px,calc(100dvh-32px))] max-md:[&_h2]:text-[26px] [&_h2]:focus:outline-none [&_h2]:focus:shadow-none [&>p]:mt-6 [&>p]:max-w-[44ch] [&>p]:text-[15px] [&>p]:text-muted' : 'min-h-[330px] max-md:min-h-[min(360px,calc(100dvh-32px))]'}`;
-  const dialogClass = `room-form-dialog ${panelClass} fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto text-text backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))]${!created && (saving || notice) ? ' max-md:min-h-[min(416px,calc(100dvh-32px))]' : ''}`;
+  const dialogClass = `room-form-dialog sprint6-create-dialog ${created ? 'sprint6-created' : ''} ${shareCopied ? 'sprint6-copied' : ''} ${panelClass} fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto text-text backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))]${!created && (saving || notice) ? ' max-md:min-h-[min(416px,calc(100dvh-32px))]' : ''}`;
   return <>{(protectNavigation || (dialog && shared)) && <CreationNavigation operation={operation} />}{dialog ? <dialog ref={modal} className={dialogClass}
     aria-labelledby="create-room-title" onCancel={event => {
       event.preventDefault();

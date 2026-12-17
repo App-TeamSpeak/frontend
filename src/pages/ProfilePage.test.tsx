@@ -212,7 +212,7 @@ describe('US-05', () => {
       openProfile();
       const entry = await screen.findByRole('button', { name: 'Eliminar cuenta' });
       fireEvent.click(entry);
-      expect(screen.getByRole('dialog', { name: 'Eliminar cuenta' })).toHaveAccessibleDescription(/Esta acción es definitiva/);
+      expect(screen.getByRole('dialog', { name: '¿Eliminar tu cuenta?' })).toHaveAccessibleDescription(/Esta acción es definitiva/);
       expect(screen.getByText(/perderás el acceso a TeamSpeak/)).toBeVisible();
       expect(screen.getByRole('button', { name: 'Cancelar' })).toHaveFocus();
       const confirmation = screen.getByRole('checkbox', { name: /Entiendo las consecuencias/ });
@@ -407,7 +407,7 @@ describe('US-05', () => {
     expect(screen.getAllByRole('button', { name: 'Ver seguimiento de eliminación' })).toEqual([button]);
     expect(card.lastElementChild).toContainElement(button);
     fireEvent.click(button);
-    const dialog = screen.getByRole('dialog', { name: 'Eliminar cuenta' });
+    const dialog = screen.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
     expect(dialog).toHaveTextContent(phase === 'blocked' ? 'El proceso está bloqueado' : 'La eliminación aún está pendiente');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
     expect(button).toHaveFocus();

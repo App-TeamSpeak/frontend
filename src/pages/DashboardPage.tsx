@@ -78,6 +78,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
   const busyRef = useRef(false);
   const [invalid, setInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [joinError, setJoinError] = useState(false);
 
   useLayoutEffect(() => {
     const element = modal.current;
@@ -106,16 +107,16 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
     <dialog
       ref={modal}
       onCancel={cancel}
-      className={`room-form-dialog fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))] max-md:min-h-[min(360px,calc(100dvh-32px))] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] max-md:[&:has(.room-management-status)]:min-h-[min(416px,calc(100dvh-32px))] max-md:[&:has(.room-management-status)_.room-management-dialog-join-helper]:hidden${invalid ? ' room-management-dialog-join-error' : ''}`}
+      className={`room-form-dialog sprint6-join-dialog fixed inset-0 m-auto max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay max-md:w-[min(358px,calc(100%-32px))] max-md:min-h-[min(360px,calc(100dvh-32px))] max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h2]:text-[26px] [&_h2]:leading-8 max-md:[&_h2]:text-[25px] max-md:[&_h2]:leading-[30px] max-md:[&:has(.room-management-status)]:min-h-[min(416px,calc(100dvh-32px))] max-md:[&:has(.room-management-status)_.room-management-dialog-join-helper]:hidden${invalid ? ' room-management-dialog-join-error' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="manage-room-title"
-      aria-describedby="manage-room-description"
+      aria-labelledby={joinError ? "manage-room-error-title" : "manage-room-title"}
+      aria-describedby={joinError ? undefined : "manage-room-description"}
       aria-busy={busy}
     >
       <h2 id="manage-room-title">Unirse a sala</h2>
       <p className="mt-3 text-[15px] leading-[21px] text-muted" id="manage-room-description">
-        Ingresa únicamente el ID de la sala que te compartieron.
+        Escribe el ID que te compartió tu grupo.
       </p>
       <JoinRoomForm
         inputId="manage-room-input"
@@ -123,6 +124,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
         autoFocus
         onInvalidChange={setInvalid}
         onBusyChange={handleBusyChange}
+        onErrorChange={setJoinError}
         cancelAction={
           <button
             className="inline-flex h-12 min-h-[48px] w-[130px] items-center justify-center gap-3 rounded-[10px] border border-border-strong bg-surface px-4 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:opacity-60! max-md:h-auto max-md:min-h-[46px] max-md:w-auto max-md:min-w-0 max-md:flex-1 max-md:rounded-[9px] max-md:px-2 max-md:text-center max-md:whitespace-normal"
@@ -142,43 +144,53 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
   );
 }
 
-function RoomCard({ room, index, openMenu, onToggleMenu, onEdit, onDelete, menuButtonRef }: { room: RoomPreview; index: number; openMenu: boolean; onToggleMenu: () => void; onEdit: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
+function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClose: () => void; onDelete: () => void }) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [sharing, setSharing] = useState(false);
+  useLayoutEffect(() => {
+    const element = modal.current;
+    if (element && !element.open) {
+      if (typeof element.showModal === 'function') element.showModal();
+      else element.open = true;
+    }
+  }, []);
+  useLayoutEffect(() => { if (sharing) heading.current?.focus(); }, [sharing]);
+  return <dialog ref={modal} className="sprint6-room-options-dialog" id={`room-menu-${room.id}`} aria-labelledby="sprint6-options-title" onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <h2 id="sprint6-options-title" ref={heading} tabIndex={-1}>{sharing ? 'Comparte tu sala' : 'Opciones de sala'}</h2>
+    <p>{sharing ? 'Envía este ID a tu grupo para que se una.' : <>Administra {room.name}.</>}</p>
+    {sharing ? <><CopyRoomId id={room.id} share /><Link className="sprint6-share-enter" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar a la sala</Link><button className="sprint6-share-close" type="button" onClick={onClose}>Volver a mis salas</button></> : <div className="sprint6-room-options-actions" role="menu" onKeyDown={event => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
+      event.preventDefault(); items[next]?.focus();
+    }}>
+      <button type="button" role="menuitem" onClick={() => setSharing(true)}>Compartir sala</button>
+      <button type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
+      <button type="button" role="menuitem" onClick={onClose}>Cancelar</button>
+    </div>}
+  </dialog>;
+}
+
+function RoomCard({ room, index, openMenu, onToggleMenu, onDelete, menuButtonRef }: { room: RoomPreview; index: number; openMenu: boolean; onToggleMenu: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
   const activityLabel = formatRoomActivity(room);
   const connectedCount = typeof room.connected === 'number' && Number.isFinite(room.connected)
     ? Math.max(0, Math.trunc(room.connected))
     : undefined;
-  const menuItemBase = "flex min-h-11 w-full items-center border-0 bg-transparent px-[15px] py-[10px] text-left font-['Source_Sans_3_Variable',sans-serif] text-[15px] leading-5 font-normal transition-[background-color,color] duration-[120ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
-  return <article className="room-card room-card-enter min-w-0 min-h-[244px] max-md:min-h-[148px] overflow-visible rounded-[20px] max-md:rounded-[15px] border border-border-strong bg-surface [background-image:linear-gradient(to_bottom,var(--room-accent)_0_6px,transparent_6px)] [@media(hover:hover)_and_(pointer:fine)]:hover:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:bg-surface-soft active:border-link active:bg-canvas focus-within:border-focus-ring focus-within:bg-surface focus-within:outline-2 focus-within:outline-focus-ring" style={{ '--room-accent': room.accent, '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
-    <div className="h-[6px] w-full overflow-hidden rounded-t-[19px]" />
-    <div className="relative flex min-h-[238px] flex-col gap-3 px-6 pt-[19px] pb-5 max-md:min-h-[142px] max-md:gap-[5px] max-md:px-[17px] max-md:py-3 [&_.room-card-id]:text-xs [&_.room-card-id]:leading-4 [&_.room-card-id]:text-muted">
-      <div className="flex min-h-8 items-center justify-between gap-3">
-        <h3 className="min-w-0 font-['Inter_Variable',sans-serif] text-[20px] max-md:text-lg leading-[1.25] font-semibold [overflow-wrap:anywhere]">{room.name}</h3>
-        <div className="relative shrink-0" data-room-menu>
-          <button ref={menuButtonRef} className="grid h-11 w-11 place-items-center rounded-[10px] border border-transparent bg-transparent p-0 text-muted transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-link-strong active:scale-[0.98] focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] [&_img]:h-8 [&_img]:w-8" type="button" aria-label={`Más opciones de ${room.name}`} aria-haspopup="menu" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>
-            <img src="/assets/figma/more-options.svg" alt="" />
-          </button>
-          {openMenu && <div className="room-card-menu absolute top-[46px] right-0 z-[3] grid w-[200px] origin-top-right animate-[room-menu-enter_200ms_var(--ease-standard)_both] motion-reduce:animate-none rounded-[10px] border border-input-border bg-stage-active py-1 shadow-[0_8px_20px_-4px_rgb(0_0_0_/_28%)]" id={`room-menu-${room.id}`} role="menu">
-            <button className={`${menuItemBase} min-h-11 text-text hover:bg-subtle focus-visible:bg-subtle active:bg-canvas`} type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
-            <div className="mx-[15px] my-1.5 h-px bg-input-border" role="separator" />
-            <button className={`${menuItemBase} min-h-11 text-error hover:bg-danger-surface focus-visible:bg-danger-surface active:bg-danger-deep`} type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
-          </div>}
-        </div>
-      </div>
-      {activityLabel && <p className="text-sm leading-5 text-muted">{activityLabel}</p>}
-      <CopyRoomId id={room.id} compact />
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 max-md:pt-2">
-        {room.participants !== undefined && <p className="text-xs leading-4 text-muted">{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
-        {connectedCount !== undefined && (
-          connectedCount > 0 ? (
-            <p className="flex items-center gap-2 text-xs leading-4 text-success">
-              <img className="h-2 w-2 shrink-0" src="/assets/figma/status-dot.svg" alt="" />
-              {connectedCount} {connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}
-            </p>
-          ) : (
-            <p className="flex items-center gap-2 text-xs leading-4 text-muted">Sin personas conectadas ahora</p>
-          )
-        )}
-        <Link className="ml-auto inline-flex min-h-11 items-center rounded-lg px-3 font-['Inter_Variable',sans-serif] text-[13px] font-semibold text-link-strong transition-[background-color,color,transform] duration-[120ms] ease-out hover:bg-subtle hover:text-text active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0 focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar&nbsp; →</Link>
+  return <article className="room-card room-card-enter sprint6-room-card" style={{ '--room-card-index': Math.min(index, 3) } as React.CSSProperties}>
+    <h3>{room.name}</h3>
+    <div className="sprint6-room-meta">
+      {room.participants !== undefined && <p>{room.participants} {room.participants === 1 ? 'participante' : 'participantes'}</p>}
+      {activityLabel && <p>{activityLabel}</p>}
+      {connectedCount !== undefined && <p>{connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}` : 'Sin personas conectadas ahora'}</p>}
+    </div>
+    <CopyRoomId id={room.id} compact card />
+    <div className="sprint6-room-actions">
+      <Link className="sprint6-room-enter" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar</Link>
+      <div className="sprint6-room-menu" data-room-menu>
+        <button ref={menuButtonRef} className="sprint6-room-options" type="button" aria-label={`Más opciones de ${room.name}`} id={`room-options-${room.id}`} aria-haspopup="dialog" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>Opciones</button>
+        {openMenu && <RoomOptionsMenu room={room} onClose={() => { onToggleMenu(); document.getElementById(`room-options-${room.id}`)?.focus(); }} onDelete={onDelete} />}
       </div>
     </div>
   </article>;
@@ -197,7 +209,9 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const [managementDialog, setManagementDialog] = useState<RoomDialogState>(null);
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const dialogRoomId = useRef<string | null>(null);
+  const previousMenu = useRef<string | null>(null);
   const joinTrigger = useRef<HTMLButtonElement>(null);
+  const createTrigger = useRef<HTMLButtonElement>(null);
   const [status, setStatus] = useState<DashboardStatus>('loading');
   const [loadError, setLoadError] = useState('');
   const [partial, setPartial] = useState(false);
@@ -210,17 +224,23 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const listFailed = useRef(false);
   const createdDuringLoad = useRef<Room[]>([]);
   const active = useRef(false);
+  useLayoutEffect(() => {
+    if (previousMenu.current && !openMenu && !managementDialog) menuButtonRefs.current[previousMenu.current]?.focus();
+    previousMenu.current = openMenu;
+  }, [openMenu, managementDialog]);
   useEffect(() => {
     if (managementDialog && (managementDialog.kind === 'edit' || managementDialog.kind === 'delete')) dialogRoomId.current = managementDialog.room.id;
     else if (dialogRoomId.current) {
-      menuButtonRefs.current[dialogRoomId.current]?.focus();
+      const trigger = menuButtonRefs.current[dialogRoomId.current];
+      if (trigger) trigger.focus();
+      else createTrigger.current?.focus();
       dialogRoomId.current = null;
     }
   }, [managementDialog]);
   useEffect(() => {
     if (!openMenu && !managementDialog) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !managementDialog) setOpenMenu(null);
+      if (event.key === 'Escape' && !managementDialog && openMenu) { menuButtonRefs.current[openMenu]?.focus(); setOpenMenu(null); }
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (openMenu && event.target instanceof Element && !event.target.closest('[data-room-menu]')) setOpenMenu(null);
@@ -380,11 +400,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const loading = status === 'loading';
   const error = status === 'error';
   const actionBtnBase = "inline-flex min-h-[48px] items-center justify-center gap-3 rounded-[10px] border px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-2 focus-visible:shadow-[0_0_0_2px_var(--focus-gap)] active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:border-dashed disabled:border-border-strong disabled:bg-surface disabled:text-muted disabled:opacity-100! max-md:min-w-0 max-md:min-h-[46px] max-md:px-2 max-md:rounded-[9px]";
-  const roomsGridClass = roomList.length === 1
-    ? 'grid min-w-0 gap-6 grid-cols-[minmax(0,648px)] max-md:grid-cols-1 max-md:gap-4'
-    : roomList.length === 2 || roomList.length === 3
-      ? 'grid min-w-0 gap-6 grid-cols-2 max-md:grid-cols-1 max-md:gap-4'
-      : 'grid min-w-0 gap-6 grid-cols-3 max-[1100px]:grid-cols-2 max-md:grid-cols-1 max-md:gap-4';
+  const roomsGridClass = 'sprint6-room-grid';
   return <section className="dashboard-page mx-auto max-w-[1136px] px-8 max-md:px-0">
     {typeof exitedRoom?.id === 'string' && typeof exitedRoom.name === 'string' && (
       <div className="mb-8 flex items-center justify-between gap-4 rounded-2xl border border-[#226f54] bg-[#102a27] px-5 py-4 max-sm:flex-wrap">
@@ -399,10 +415,10 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       </div>
     )}
     <div className="dashboard-page-header flex items-center justify-between gap-6 max-[1100px]:flex-col max-[1100px]:items-start max-md:gap-5">
-      <div><PageTitle title="Tus salas" /><p className="mt-1.5 text-muted">Continúa donde lo dejaste o crea una sala para tu próximo encuentro.</p></div>
+      <div><PageTitle title="Tus salas de estudio" /><p className="mt-1.5 text-muted">Crea una sala o entra con el ID que te compartieron.</p></div>
       <div className="flex flex-wrap gap-3 max-md:grid max-md:w-full max-md:grid-cols-2">
-        <button className={`${actionBtnBase} min-w-[176px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover active:not-disabled:bg-primary-hover active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'create' })}>＋ Crear sala</button>
-        <button ref={joinTrigger} className={`${actionBtnBase} border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle active:not-disabled:bg-canvas active:not-disabled:border-link active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'join' })}>＋ Unirse a sala</button>
+        <button ref={createTrigger} className={`${actionBtnBase} min-w-[176px] border-link bg-primary text-text hover:not-disabled:bg-primary-hover active:not-disabled:bg-primary-hover active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" aria-label="＋ Crear sala" onClick={() => setManagementDialog({ kind: 'create' })}>Crear sala</button>
+        <button ref={joinTrigger} aria-label="＋ Unirse a sala" className={`${actionBtnBase} border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle active:not-disabled:bg-canvas active:not-disabled:border-link active:not-disabled:shadow-[inset_0_0_0_1px_var(--link)]`} type="button" onClick={() => setManagementDialog({ kind: 'join' })}>Unirse a sala</button>
       </div>
     </div>
     <section className="mt-7 md:mt-8" data-state={status} aria-labelledby="recent-rooms-title" aria-busy={loading}>
@@ -413,7 +429,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       {loading ? <>
         <div className="mt-3 mb-4 grid gap-2" role="status" aria-live="polite" aria-busy="true"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p><ProgressIndicator label="Carga de salas" /></div>
         <div className="grid min-w-0 grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">{['#2857c5', '#0f766e', '#7c3aed', '#7c3aed'].map((accent, index) => <RoomCardSkeleton key={`${accent}-${index}`} accent={accent} />)}</div>
-      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onEdit={() => { setOpenMenu(null); setManagementDialog({ kind: 'edit', room }); }} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
+      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
     </section>
     <p className="mt-6 max-md:mt-5 flex items-center gap-2 text-xs text-muted"><img src="/assets/figma/status-dot.svg" alt="" /> Comparte el ID solo con las personas invitadas.</p>
     {managementDialog?.kind === 'create' && <RoomCreation dialog onClose={() => setManagementDialog(null)} onCreated={handleCreateRoom} onReviewed={rooms => { sequence.current++; acceptRooms(rooms); setPartial(false); }} />}
@@ -421,6 +437,6 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       joinTrigger.current?.focus();
       setManagementDialog(null);
     }} onJoined={handleJoinRoom} />}
-    {managementDialog && (managementDialog.kind === 'edit' || managementDialog.kind === 'delete') && <RoomManagementDialog dialog={managementDialog} onClose={() => setManagementDialog(null)} onSave={handleSaveRoom} onDelete={handleDeleteRoom} />}
+    {managementDialog && (managementDialog.kind === 'edit' || managementDialog.kind === 'delete') && <RoomManagementDialog sprint6Dashboard dialog={managementDialog} onClose={() => setManagementDialog(null)} onSave={handleSaveRoom} onDelete={handleDeleteRoom} />}
   </section>;
 }

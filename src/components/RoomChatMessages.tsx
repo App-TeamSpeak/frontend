@@ -15,16 +15,19 @@ export function RoomChatMessages({ messages, currentUserId, currentUserName, par
   const ownInitials = ownParticipant?.initials ?? currentUserName?.trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
 
   return (
-    <div className="grid min-w-0 gap-2">
-      {messages.map(message => (
-        <ChatMessageBubble
-          key={message.id}
-          message={message}
-          isOwnMessage={Boolean(currentUserId && message.authorId === currentUserId)}
-          avatarUrl={avatars.get(message.authorId)}
-          avatarInitials={message.authorId === currentUserId ? ownInitials : undefined}
-        />
-      ))}
+    <div className="grid min-w-0 gap-3">
+      {messages.map(message => {
+        const own = Boolean(currentUserId && message.authorId === currentUserId);
+        return (
+          <ChatMessageBubble
+            key={message.id}
+            message={message}
+            isOwnMessage={own}
+            avatarUrl={avatars.get(message.authorId)}
+            avatarInitials={own ? ownInitials || message.initials : message.initials}
+          />
+        );
+      })}
     </div>
   );
 }

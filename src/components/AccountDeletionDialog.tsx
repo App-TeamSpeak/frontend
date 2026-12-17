@@ -6,6 +6,7 @@ import { clearAuthProfileCache, currentFirebaseUser, deleteUserAccount, logoutUs
 
 import { clearDeletionTracking, createDeletionToken, lastDeletionIdentity, readDeletionTracking, rememberDeletionIdentity, saveDeletionTracking, type DeletionTracking } from '../services/deletionTracking';
 import { ProgressIndicator } from './ProgressIndicator';
+import './account-deletion-sprint6.css';
 
 type Phase = 'confirm' | 'reauth' | 'sending' | 'pending' | 'unknown' | 'blocked' | 'completed';
 type Attempt = {
@@ -334,14 +335,14 @@ export function AccountDeletionProvider({ children }: { children: ReactNode }) {
     <DeletionCompleted.Provider value={phase === 'completed' && !visible && !user}>
       <OpenTracking.Provider value={tracking}>{children}</OpenTracking.Provider>
     </DeletionCompleted.Provider>
-    <dialog ref={dialog} className={`fixed inset-0 m-auto w-[min(500px,calc(100%-40px))] max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] rounded-[20px] max-md:rounded-[19px] border border-[#7d424c] max-md:border-[#854857] bg-surface px-[31px] pt-[37px] pb-[44px] max-md:px-[21px] max-md:pt-7 max-md:pb-10 [@media(max-height:550px)]:py-6 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-[rgb(7_16_29_/_72%)] max-md:backdrop:bg-[rgb(7_16_29_/_74%)] [&>h2]:text-[26px] [&>h2]:leading-8 max-md:[&>h2]:text-[23px] max-md:[&>h2]:leading-7 [&>p]:mt-4 [&>p]:text-muted [&>a]:mt-3 [&>a]:inline-block [&>a]:text-link [&>a]:underline ${(phase === 'confirm' || phase === 'sending') ? 'open:flex open:flex-col open:min-h-[min(430px,calc(100dvh-32px))] max-md:open:min-h-[min(433px,calc(100dvh-32px))] [@media(min-width:768px)_and_(min-height:550px)]:-top-[26px]' : ''}`} data-phase={phase}
+    <dialog ref={dialog} className={`account-deletion-dialog fixed inset-0 m-auto w-[min(500px,calc(100%-40px))] max-w-[calc(100%-32px)] max-h-[calc(100dvh-32px)] overflow-auto [overflow-wrap:anywhere] rounded-[20px] max-md:rounded-[19px] border border-[#7d424c] max-md:border-[#854857] bg-surface px-[31px] pt-[37px] pb-[44px] max-md:px-[21px] max-md:pt-7 max-md:pb-10 [@media(max-height:550px)]:py-6 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-[rgb(7_16_29_/_72%)] max-md:backdrop:bg-[rgb(7_16_29_/_74%)] [&>h2]:text-[26px] [&>h2]:leading-8 max-md:[&>h2]:text-[23px] max-md:[&>h2]:leading-7 [&>p]:mt-4 [&>p]:text-muted [&>a]:mt-3 [&>a]:inline-block [&>a]:text-link [&>a]:underline ${(phase === 'confirm' || phase === 'sending') ? 'open:flex open:flex-col open:min-h-[min(430px,calc(100dvh-32px))] max-md:open:min-h-[min(433px,calc(100dvh-32px))] [@media(min-width:768px)_and_(min-height:550px)]:-top-[26px]' : ''}`} data-phase={phase}
       aria-labelledby={`${id}-title`} aria-describedby={`${id}-warning`}
       onCancel={event => { if (operation.current || attempt.current?.completed) event.preventDefault(); }}
       onClose={() => {
         setVisible(false);
         if (trigger.current?.isConnected) trigger.current.focus();
       }}>
-      <h2 id={`${id}-title`}>Eliminar cuenta</h2>
+      <h2 id={`${id}-title`}>¿Eliminar tu cuenta?</h2>
       <p className="mt-[29px] text-base leading-[22px] max-md:mt-[27px] max-md:text-[15px] max-md:leading-[21px]" id={`${id}-warning`}>{phase === 'sending' ? 'Estamos procesando tu solicitud.' :
         'Si eliminas tu cuenta, perderás el acceso a TeamSpeak. Esta acción es definitiva.'}</p>
       {showConfirmation && <div className={phase === 'confirm' ? 'mt-auto pt-6' : 'mt-6'}>
@@ -385,7 +386,7 @@ export function AccountDeletionProvider({ children }: { children: ReactNode }) {
       {localFailure === 'navigation' && <p role="alert">La sesión está cerrada, pero no pudimos abrir el inicio de sesión.</p>}
       {phase !== 'confirm' && error && <p className={statusError} role="alert">{error}</p>}
       {(phase === 'unknown' || phase === 'blocked') && <Link to="/ayuda" onClick={() => dialog.current?.close()}>Ir a ayuda</Link>}
-      <div className={`flex justify-end gap-4 max-md:gap-[14px] ${phase === 'sending' ? 'empty:hidden mt-6' : phase === 'confirm' && !error ? 'mt-[59px] max-md:mt-[94px] [@media(max-height:550px)]:mt-6' : 'mt-6'}`}>
+      <div className={`account-deletion-actions flex justify-end gap-4 max-md:gap-[14px] ${phase === 'sending' ? 'empty:hidden mt-6' : phase === 'confirm' && !error ? 'mt-[59px] max-md:mt-[94px] [@media(max-height:550px)]:mt-6' : 'mt-6'}`}>
         {phase !== 'completed' && phase !== 'sending' && <button ref={cancel} className={actionSecondary} type="button" disabled={busy}
           onClick={() => dialog.current?.close()}>{showConfirmation ? 'Cancelar' : 'Cerrar'}</button>}
         {phase === 'completed' && !busy && <button className={actionSecondary} type="button"
