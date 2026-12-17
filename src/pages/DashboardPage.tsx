@@ -211,7 +211,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   const cache = sharedCache ?? standaloneCache;
   const [animateInitial] = useState(() => cache.rooms === null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [roomList, setRoomList] = useState<RoomPreview[]>(() => (cache.rooms ?? cache.pendingCreated).map(toPreview));
+  const [roomList, setRoomList] = useState<RoomPreview[]>(() => (cache.rooms ?? cache.pendingCreated).map((room, index) => toPreview(room, index)));
   const roomsRef = useRef(roomList);
   const [managementDialog, setManagementDialog] = useState<RoomDialogState>(null);
   const menuButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -269,7 +269,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
     const owned = uid ? rooms.filter(room => room.ownerId === uid) : rooms;
     if (complete) cache.rooms = owned;
     if (!sameRooms(roomsRef.current, owned)) {
-      const previews = owned.map(toPreview);
+      const previews = owned.map((room, index) => toPreview(room, index));
       roomsRef.current = previews;
       setRoomList(previews);
     }
