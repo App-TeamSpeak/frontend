@@ -1067,7 +1067,7 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   });
   expect(panelFrame.duration).toContain('0.26s');
   expect(mobile ? panelFrame.height : panelFrame.width).toBeGreaterThan(0);
-  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 844 : 420);
+  expect(mobile ? panelFrame.height : panelFrame.width).toBeLessThan(mobile ? 844 : 500);
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-chat-transicion-80ms.png`, fullPage: true, scale: 'css' });
   await chatToggle.evaluate(element => (element as HTMLButtonElement).click());
   await expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
@@ -1173,6 +1173,9 @@ test('abrir y cerrar el chat conserva el vídeo y devuelve el foco', async ({ pa
   await player.evaluate(element => Object.assign(window, { __chatOriginalVideo: element, __chatOriginalStream: (element as HTMLVideoElement).srcObject }));
   await toggle.click();
   await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cerrar chat' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.room-chat-participants summary')).toBeFocused();
   await page.getByRole('button', { name: 'Cerrar chat' }).click();
   await expect(toggle).toBeFocused();
   await expect(player).toBeVisible();
@@ -1205,12 +1208,15 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
   const avatar = message.locator('.room-chat-avatar');
   await expect(panel).toBeVisible();
   await expect(message).toBeVisible();
+  await expect(message.locator('.room-chat-bubble > p')).toHaveCSS('font-size', mobile ? '15px' : '14px');
+  await expect(message.locator('.room-chat-message-meta')).toHaveCSS('font-size', mobile ? '13px' : '12px');
+  await expect(message.locator('time')).toHaveCSS('font-size', mobile ? '12px' : '11px');
 
   if (mobile) {
     await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.height ?? 0)))
       .toBeGreaterThanOrEqual(540);
   } else {
-    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(418);
+    await expect.poll(() => panel.boundingBox().then(box => Math.round(box?.width ?? 0))).toBe(474);
   }
   const [panelBox, avatarBox] = await Promise.all([
     panel.boundingBox(),
@@ -1223,6 +1229,23 @@ test('Fase 5C.1 conserva el panel lateral, encabezado y presentación de mensaje
     await expect(panel).toHaveCSS('padding-left', '16px');
   } else {
     expect(panelBox!.height).toBeGreaterThanOrEqual(540);
+  }
+});
+
+test('chat conserva controles y scroll en 320 y 1024 píxeles', async ({ page }, info) => {
+  await stubRooms(page);
+  await page.goto(`/salas/${room.roomId}`);
+  await expectRoomState(page, 'Confirmando ingreso…', info.project.name.endsWith('mobile'));
+  await page.evaluate(() => window.dispatchEvent(new Event('us06-confirm-join')));
+  const toggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  for (const viewport of [{ width: 320, height: 640 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    const panel = page.getByRole('complementary', { name: 'Chat de sala' });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByLabel('Mensaje para la sala')).toBeInViewport();
+    await expect(panel.getByRole('button', { name: 'Enviar mensaje' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   }
 });
 
