@@ -11,12 +11,13 @@ export type RoomManagementDialogState = {
 /**
  * Diálogo reutilizable para editar el nombre o eliminar una sala desde el dashboard o dentro de la sala.
  */
-export function RoomManagementDialog({ dialog, onClose, onSave, onDelete, errorFallback = 'No pudimos completar la operación. Inténtalo de nuevo.' }: {
+export function RoomManagementDialog({ dialog, onClose, onSave, onDelete, sprint6Dashboard = false, errorFallback = 'No pudimos completar la operación. Inténtalo de nuevo.' }: {
   dialog: RoomManagementDialogState;
   onClose: () => void;
   onSave: (name: string) => Promise<void>;
   onDelete: () => Promise<void>;
   errorFallback?: string;
+  sprint6Dashboard?: boolean;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -113,12 +114,12 @@ export function RoomManagementDialog({ dialog, onClose, onSave, onDelete, errorF
     </dialog>;
   }
 
-  return <dialog ref={modal} onCancel={cancel} className={`${dialogShell} min-h-[360px] pt-[27px]`} role="dialog" aria-modal="true" aria-labelledby="delete-room-title" aria-describedby="delete-room-description delete-room-warning" aria-busy={busy}>
+  return <dialog ref={modal} onCancel={cancel} className={`${dialogShell} min-h-[360px] pt-[27px]${sprint6Dashboard ? ' sprint6-delete-dialog' : ''}`} role="dialog" aria-modal="true" aria-labelledby="delete-room-title" aria-describedby={sprint6Dashboard ? 'delete-room-description' : 'delete-room-description delete-room-warning'} aria-busy={busy}>
     <h2 id="delete-room-title">¿Eliminar esta sala?</h2>
-    <p className="mt-3 max-w-[436px] text-[15px] leading-[21px] text-muted" id="delete-room-description">Vas a eliminar «{dialog.room.name}». La Sala dejará de estar disponible para ti y sus participantes.</p>
-    <div className="mt-6 max-md:mt-5 flex min-h-16 items-center rounded-[10px] border border-danger-action-hover bg-danger-deep px-[15px] py-5 text-sm leading-5 text-error" id="delete-room-warning">Esta acción no se puede deshacer.</div>
+    <p className="sprint6-delete-description mt-3 max-w-[436px] text-[15px] leading-[21px] text-muted" id="delete-room-description">{sprint6Dashboard ? <>Se eliminará {dialog.room.name} y sus participantes perderán el acceso. <span id="delete-room-warning">Esta acción no se puede deshacer.</span></> : <>Vas a eliminar «{dialog.room.name}». La Sala dejará de estar disponible para ti y sus participantes.</>}</p>
+    {!sprint6Dashboard && <div className="sprint6-delete-warning mt-6 max-md:mt-5 flex min-h-16 items-center rounded-[10px] border border-danger-action-hover bg-danger-deep px-[15px] py-5 text-sm leading-5 text-error" id="delete-room-warning">Esta acción no se puede deshacer.</div>}
     {notice}
-    <div className="mt-[51px] max-md:mt-7 flex justify-end gap-3 max-md:flex-row max-md:gap-[13px]">
+    <div className="sprint6-delete-actions mt-[51px] max-md:mt-7 flex justify-end gap-3 max-md:flex-row max-md:gap-[13px]">
       <button ref={cancelButtonRef} className={`${dialogBtnBase} w-[120px] rounded-lg border-2 border-link bg-surface text-text hover:not-disabled:bg-subtle`} type="button" disabled={busy} onClick={close}>Cancelar</button>
       <button className={`${dialogBtnBase} w-[148px] rounded-lg border-error-strong bg-danger-action text-text hover:not-disabled:bg-danger-action-hover`} type="button" disabled={busy} onClick={() => void submit(onDelete)}>Eliminar sala</button>
     </div>

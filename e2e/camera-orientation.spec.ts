@@ -105,6 +105,9 @@ test('camera capture, self preview, participant grid, presentation thumbnails an
 
   await page.evaluate(() => (window as Window & { __setCameraMirrorPreview: (enabled: boolean) => void }).__setCameraMirrorPreview(true));
   await expect(page.locator('.room-camera-mirror-preview')).toHaveCount(3);
+  await expect.poll(() => page.locator('.room-camera-mirror-preview').evaluateAll(elements =>
+    elements.every(element => Number.parseFloat(getComputedStyle(element).scale) === -1)
+  )).toBe(true);
   const mirroredViews = await videos.evaluateAll(items => items.map(video => {
     let mirrored = false;
     let element: HTMLElement | null = video as HTMLElement;

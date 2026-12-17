@@ -19,7 +19,7 @@ function JoinRoomPage() {
   return (
     <section className={`room-join-page mx-auto w-[min(500px,100%)] min-h-[370px] rounded-[20px] border border-border bg-surface px-8 pt-7 pb-5 shadow-[0_24px_64px_var(--dialog-shadow)] [overflow-wrap:anywhere] max-md:min-h-0 max-md:rounded-[19px] max-md:px-[23px] max-md:pt-[26px] max-md:pb-6 [&_h1]:text-[26px] [&_h1]:leading-8${invalid ? ' room-management-dialog-join-error' : ''}`}>
       <PageTitle title="Unirse a sala" />
-      <p className="mt-3 text-[15px] text-muted">Ingresa únicamente el ID de la sala que te compartieron.</p>
+      <p className="mt-3 text-[15px] text-muted">Escribe el ID que te compartió tu grupo.</p>
       <JoinRoomForm
         inputId="room-entry"
         errorId="room-entry-error"

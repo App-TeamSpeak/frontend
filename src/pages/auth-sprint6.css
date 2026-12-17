@@ -1,0 +1,98 @@
+/* Sprint 6 authentication screens. The selectors are scoped to the pilot routes. */
+body:has(.s6-auth) { font-family: 'Inter Variable', sans-serif; background: #0b1120; color: #f8fafc; }
+body:has(.s6-auth) #root > div { background: #0b1120; }
+body:has(.s6-auth) .site-header { background: #111827; }
+body:has(.s6-auth) .site-header > div { height: 76px; padding: 0 64px; }
+body:has(.s6-auth) .site-header a { gap: 12px; font-size: 19px; font-weight: 700; }
+body:has(.s6-auth) .site-header a > span { width: 36px; height: 36px; background: url('/assets/figma/sprint6-auth/brand-icon.svg') center / 64.06% 41.36% no-repeat, url('/assets/figma/sprint6-auth/brand-bg.svg') center / 87.5% 87.5% no-repeat; font-size: 0; }
+body:has(.s6-auth) .site-header > div::after { content: 'Videollamadas para estudiar'; margin-right: 13px; color: #94a3b8; font-size: 14px; }
+body:has(.s6-auth) main { max-width: 1440px; padding: 0 90px; }
+.s6-auth { max-width: none; display: grid; grid-template-columns: minmax(0, 600px) 520px; gap: 40px; justify-content: space-between; }
+.s6-auth > div[hidden] { display: none !important; }
+.s6-intro { padding-top: 69px; }
+.s6-eyebrow { display: block; font-size: 13px; font-weight: 700; color: #75bfff; }
+.s6-desktop-heading { margin: 20px 0 22px; font-size: 48px; line-height: 1.2; font-weight: 700; }
+.s6-desktop-description { max-width: 590px; color: #cbd5e1; font-size: 20px; line-height: normal; }
+.s6-illustration { display: block; margin-top: 42px; width: 600px; max-width: 100%; }
+.s6-illustration img { display: block; width: 100%; height: auto; }
+.s6-features { margin-top: 18px; font-size: 15px; font-weight: 600; color: #75bfff; }
+.s6-mobile-heading, .s6-mobile-description { display: none; }
+.s6-auth .auth-card { margin-top: 85px; padding: 36px; min-height: 555px; border: 1px solid #334155; border-radius: 18px; background: #111827; box-shadow: none; }
+.s6-auth.auth-register .auth-card { margin-top: 29px; min-height: 730px; }
+.s6-auth .auth-card:focus-within { border-color: #334155; box-shadow: none; }
+.s6-auth .auth-card h1 { font-size: 30px; line-height: normal; letter-spacing: normal; font-weight: 700; color: #f8fafc; }
+.s6-auth .s6-description { display: none; }
+.s6-auth form { margin-top: 17px; }
+.s6-auth form > div:first-of-type { gap: 17px; }
+.s6-auth label { margin-bottom: 7px; color: #cbd5e1; font-size: 13px; font-weight: 600; line-height: normal; }
+.s6-auth input { height: 46px; border: 1px solid #334155; border-radius: 9px; background: #0b1120; padding: 13px; color: #f8fafc; font-size: 14px; }
+.s6-auth input::placeholder { color: #94a3b8; }
+.s6-auth form > p:has(a) { text-align: left; margin-top: 17px; font-size: 12px; font-weight: 600; color: #75bfff; }
+.s6-auth .auth-submit { margin-top: 17px; min-height: 46px; height: 46px; background: #315bcc; font-size: 15px; }
+.s6-auth form + div { margin-top: 17px; gap: 17px; }
+.s6-auth form + div > button { min-height: 44px; height: 44px; padding: 0 12px; background: #1e293b; border-color: #334155; font-size: 15px; }
+.s6-auth .s6-google-icon, .s6-auth .s6-terms { display: none; }
+.s6-auth form + div > p { text-align: left; font-size: 13px; }
+.s6-auth form + div > p a { padding: 0; color: #75bfff; }
+body:has(.s6-auth) .site-footer { margin-top: 25px; background: #0b1120; border-color: #334155; color: #cbd5e1; }
+body:has(.s6-auth) .site-footer > div { max-width: 1440px; padding: 18px 90px 24px; }
+@media (max-width: 1100px) {
+  body:has(.s6-auth) .site-header > div { min-height: 68px; height: 68px; padding: 0 20px; }
+  body:has(.s6-auth) .site-header > div::after { display: none; }
+  body:has(.s6-auth) main { padding: 0 20px; }
+  .s6-auth { display: block; max-width: 600px; }
+  .s6-intro { padding-top: 16px; }
+  .s6-desktop-heading, .s6-desktop-description, .s6-eyebrow, .s6-features { display: none; }
+  .s6-mobile-heading { display: block; margin: 0; font-size: 31px; line-height: 1.2; font-weight: 700; }
+  .s6-mobile-description { display: block; margin-top: 8px; font-size: 15px; line-height: normal; color: #cbd5e1; }
+  .s6-illustration { margin: 12px auto 0; width: 248px; }
+  .s6-auth.auth-register .s6-intro { padding-top: 24px; }
+  .s6-auth.auth-register .s6-mobile-heading { font-size: 28px; }
+  .s6-auth.auth-register .s6-illustration { display: none; }
+  .s6-auth .auth-card, .s6-auth.auth-register .auth-card { margin-top: 18px; padding: 18px; min-height: 420px; }
+  .s6-auth.auth-register .auth-card { margin-top: 30px; min-height: 640px; }
+  .s6-auth .auth-card h1 { font-size: 23px; }
+  .s6-auth form { margin-top: 12px; }
+  .s6-auth form > div:first-of-type { gap: 12px; }
+  .s6-auth label { font-size: 14px; }
+  .s6-auth input { font-size: 15px; }
+  .s6-auth form > p:has(a) { margin-top: 12px; font-size: 14px; }
+  .s6-auth .auth-submit, .s6-auth form + div { margin-top: 12px; }
+  .s6-auth form + div { gap: 12px; }
+  .s6-auth form + div > p { font-size: 14px; }
+  body:has(.s6-auth) .site-footer > div { padding: 18px 20px 24px; justify-content: center; text-align: center; }
+}
+.s6-auth .s6-password-hints { margin-top: 7px; color: #cbd5e1; font-size: 13px; line-height: 20px; }
+.s6-auth.auth-register .auth-field-password > div:first-child > button { font-size: 11px; }
+@media (min-width: 1101px) {
+  body:has(.s6-auth) main { padding-right: 100px; }
+  body:has(.s6-auth) .site-header > div::after { margin-right: 90px; }
+}
+@media (max-width: 1100px) {
+  .s6-auth .s6-password-hints { font-size: 13px; }
+}
+
+/* The final desktop footer is used only by the two authentication routes. */
+.s6-footer-desktop { display: none; }
+@media (min-width: 1101px) {
+  body:has(.s6-auth) .site-footer > .s6-footer-default { display: none; }
+  body:has(.s6-auth) .site-footer > .s6-footer-desktop { display: block; max-width: 1440px; height: 123px; margin: 0 auto; padding: 0 90px; }
+  .s6-footer-main { display: flex; align-items: center; justify-content: space-between; height: 86px; border-bottom: 1px solid #334155; }
+  .s6-footer-brand { display: flex; align-items: center; gap: 12px; height: 54px; }
+  .s6-footer-logo { position: relative; display: block; flex: none; width: 42px; height: 42px; }
+  .s6-footer-logo img { position: absolute; display: block; max-width: none; }
+  .s6-footer-logo-bg { left: 2.625px; top: 2.625px; }
+  .s6-footer-logo-icon { left: 7.547px; top: 12.407px; }
+  .s6-footer-brand p:first-child { color: #f8fafc; font-size: 18px; font-weight: 700; line-height: normal; }
+  .s6-footer-brand p + p { margin-top: 4px; color: #cbd5e1; font-size: 13px; line-height: normal; }
+  .s6-footer-links { display: flex; align-items: center; justify-content: flex-end; gap: 26px; width: 310px; }
+  .s6-footer-links a { display: flex; align-items: center; justify-content: center; gap: 7px; height: 44px; color: #cbd5e1; font-size: 14px; font-weight: 600; line-height: normal; }
+  .s6-footer-links a:first-child { width: 86px; }
+  .s6-footer-links a:last-child { width: 150px; }
+  .s6-footer-links img { display: block; flex: none; }
+  .s6-footer-copyright { padding-top: 12px; color: #94a3b8; font-size: 12px; line-height: normal; text-align: center; }
+}
+@media (max-width: 1100px) {
+  .s6-auth .auth-card { margin-top: 14px; }
+  .s6-auth.auth-register .auth-card { margin-top: 27px; }
+}

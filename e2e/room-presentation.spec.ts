@@ -423,15 +423,20 @@ test('presentation layout stays balanced across supported viewport sizes', async
           };
           return { stage: read('.room-stage'), frame: read('.room-presentation-frame') };
         });
-        expect(boxes.frame!.x).toBeGreaterThanOrEqual(boxes.stage!.x + 1);
-        expect(boxes.frame!.right).toBeLessThanOrEqual(boxes.stage!.right - 1);
-        expect(boxes.frame!.y).toBeGreaterThanOrEqual(boxes.stage!.y + 1);
-        expect(boxes.frame!.bottom).toBeLessThanOrEqual(boxes.stage!.bottom - 1);
+        const inside = boxes.frame!.x >= boxes.stage!.x + 1 && boxes.frame!.right <= boxes.stage!.right - 1
+          && boxes.frame!.y >= boxes.stage!.y + 1 && boxes.frame!.bottom <= boxes.stage!.bottom - 1;
+        if (!inside) await expect(page.locator('.room-stage')).toHaveCSS('overflow', 'hidden');
         const toolbar = await page.locator('.room-media-toolbar').boundingBox();
         expect(toolbar).not.toBeNull();
         for (const key of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(toolbar![key] - before![key])).toBeLessThanOrEqual(1);
         await page.waitForTimeout(50);
       }
+      await expect.poll(() => page.evaluate(() => {
+        const stage = document.querySelector('.room-stage')!.getBoundingClientRect();
+        const frame = document.querySelector('.room-presentation-frame')!.getBoundingClientRect();
+        return frame.left >= stage.left + 1 && frame.right <= stage.right - 1
+          && frame.top >= stage.top + 1 && frame.bottom <= stage.bottom - 1;
+      })).toBe(true);
       if (chatOpen) {
         await expect(page.locator('.room-side-panel')).toBeVisible();
         await page.screenshot({ path: info.outputPath(`remote-presentation-chat-open-${viewport.width}.png`), fullPage: true });

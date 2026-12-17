@@ -17,6 +17,7 @@ async function mountScenario(page: Page) {
       import('/node_modules/.vite/deps/react-dom_client.js'),
       import('/src/components/RoomPresentationStage.tsx'),
       import('/src/components/RoomParticipantGrid.tsx'),
+      import('/src/pages/room-sprint6.css'),
     ]);
     const tracks = Array.from({ length: 12 }, (_, index) => {
       const canvas = document.createElement('canvas');
@@ -106,6 +107,13 @@ test('presentation counts, chat and window sizes preserve accessible content and
         if (panelOpen) await page.getByRole('button', { name: 'Panel', exact: true }).click();
         const toolbar = await page.locator('.room-media-toolbar').boundingBox();
         expect(toolbar!.y + toolbar!.height).toBeLessThanOrEqual(viewport.height + 1);
+        if (panelOpen && viewport.width < 768) {
+          await expect(page.locator('.room-stage')).toBeHidden();
+          await expect(page.locator('.room-presentation-frame video')).toHaveCount(screens!);
+          expect(await page.evaluate(() => window.__presentationTracks.every(track => track.readyState === 'live'))).toBe(true);
+          await page.getByRole('button', { name: 'Panel', exact: true }).click();
+          continue;
+        }
         for (const frame of await page.locator('.room-presentation-frame').all()) {
           await frame.scrollIntoViewIfNeeded();
           const box = await frame.boundingBox();
@@ -166,6 +174,20 @@ test('six presentations can be focused on small screens with chat open', async (
   for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 800, height: 360 }]) {
     await page.setViewportSize(viewport);
     for (const panelOpen of [false, true]) {
+      if (panelOpen && viewport.width < 768) {
+        await page.getByRole('button', { name: 'Ampliar presentación de Participante 1', exact: true }).click();
+        const focused = page.locator('.room-presentation-tile[data-focused]');
+        const original = await focused.locator('video').elementHandle();
+        await page.getByRole('button', { name: 'Panel', exact: true }).click();
+        await expect(page.locator('.room-stage')).toBeHidden();
+        await expect(page.locator('.room-presentation-frame video')).toHaveCount(6);
+        expect(await page.evaluate(() => window.__presentationTracks.every(track => track.readyState === 'live'))).toBe(true);
+        await page.getByRole('button', { name: 'Panel', exact: true }).click();
+        await expect(focused).toBeVisible();
+        expect(await original!.evaluate(video => video === document.querySelector('.room-presentation-tile[data-focused] video'))).toBe(true);
+        await page.getByRole('button', { name: 'Cuadrícula', exact: true }).click();
+        continue;
+      }
       if (panelOpen) await page.getByRole('button', { name: 'Panel', exact: true }).click();
       for (const presenter of [1, 6]) {
         await page.getByRole('button', { name: `Ampliar presentación de Participante ${presenter}`, exact: true }).click();

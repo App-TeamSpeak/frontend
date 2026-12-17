@@ -1,3 +1,4 @@
+import './profile-sprint6.css';
 import { ProfileAvatar, ProfileAvatarEditor } from '../components/ProfileAvatar';
 import { ProfileEmailChange } from '../components/ProfileEmailChange';
 import { AccountDeletionDialog, AccountDeletionTrackingButton } from '../components/AccountDeletionDialog';
@@ -211,13 +212,13 @@ function ProfileContent({ uid }: { uid: string }) {
         }} />}
     </div>
   </div>;
-  return <section className="profile-page mx-auto max-w-[1072px]">
+  return <section className="profile-page sprint6-profile-page mx-auto max-w-[1072px]">
     <div className="mb-8 flex min-h-[78px] items-start justify-between gap-4 max-[900px]:mb-[30px] max-[900px]:min-h-0 max-[900px]:flex-wrap [&_h1]:text-[32px] [&_h1]:font-semibold max-[900px]:[&_h1]:text-[28px] [&_p]:mt-2 [&_p]:text-muted">
-      <div><PageTitle title="Mi perfil" /><p>{editing ? 'Actualiza tu información personal.' : 'Consulta y administra los datos de tu cuenta.'}</p></div>
+      <div><PageTitle title="Mi perfil" /><p>{editing ? 'Actualiza tu información personal.' : 'Consulta y actualiza tus datos.'}</p></div>
       {!user?.username && <Link className={`${secondaryBtn} shrink-0`} to="/dashboard">Mis salas</Link>}
     </div>
-    <div className="relative grid grid-cols-[minmax(0,682fr)_minmax(0,364fr)] items-start gap-[26px] max-[900px]:grid-cols-1 max-[900px]:gap-4">
-      <section className={`rounded-[18px] border border-border bg-surface px-[29px] py-[26px] max-[900px]:p-[21px] [&>h2]:text-[21px] ${editing ? 'flex min-h-[648px] flex-col max-md:min-h-[560px]' : 'min-h-[445px] max-[900px]:min-h-0'}${(query.status === 'loading' || query.status === 'error') ? ' max-md:min-h-[472px]' : ''}`} aria-labelledby="profile-heading">
+    <div className="sprint6-profile-grid relative grid grid-cols-[minmax(0,682fr)_minmax(0,364fr)] items-start gap-[26px] max-[900px]:grid-cols-1 max-[900px]:gap-4">
+      <section className={`sprint6-profile-card rounded-[18px] border border-border bg-surface px-[29px] py-[26px] max-[900px]:p-[21px] [&>h2]:text-[21px] ${editing ? 'flex min-h-[648px] flex-col max-md:min-h-[560px]' : 'min-h-[445px] max-[900px]:min-h-0'}${(query.status === 'loading' || query.status === 'error') ? ' max-md:min-h-[472px]' : ''}`} aria-labelledby="profile-heading">
         <h2 id="profile-heading" ref={heading} tabIndex={-1}>{editing && !saved ? 'Editar información personal' : 'Información personal'}</h2>
         {!draft && identity}
         {query.status === 'loading' && <div className="my-7 text-muted" role="status">
@@ -260,7 +261,7 @@ function ProfileContent({ uid }: { uid: string }) {
             {saving && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-primary bg-surface-soft`} role="status"><strong>Guardando cambios…</strong><p>Actualizando tu perfil.</p><ProgressIndicator label="Guardado de perfil" /></div>}
             {saved && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-[#286a56] bg-[#103c30] text-success`} role="status"><strong>Cambios guardados.</strong><p>Tu información se actualizó correctamente.</p></div>}
             {feedback && <div className={`${noticeBase} mt-[18px] mb-0 min-h-[78px] rounded-[11px] border-error-strong bg-danger-surface text-error`} role="alert"><strong>Error al guardar</strong><p>{feedback}</p></div>}
-          </form> : <dl className="mb-[38px] max-[900px]:mb-0 [overflow-wrap:anywhere] [&>div]:py-[10px] [&>div+div]:border-t [&>div+div]:border-border max-[900px]:[&>div+div]:border-t-0 [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-[3px] [&_dd]:text-lg">
+          </form> : <dl className="sprint6-profile-fields mb-[38px] max-[900px]:mb-0 [overflow-wrap:anywhere] [&>div]:py-[10px] [&>div+div]:border-t [&>div+div]:border-border max-[900px]:[&>div+div]:border-t-0 [&_dt]:text-sm [&_dt]:text-muted [&_dd]:mt-[3px] [&_dd]:text-lg">
             <div><dt>Nombre completo</dt><dd>{name}</dd></div>
             <div><dt>Nombre de usuario</dt><dd>{profile.username}</dd></div>
             <div><dt>Correo electrónico</dt><dd>{profile.email}</dd></div>
@@ -271,17 +272,18 @@ function ProfileContent({ uid }: { uid: string }) {
               <button className={`${primaryBtn} min-w-[min(100%,206px)] max-[900px]:min-w-0 max-[900px]:min-h-[46px] max-[900px]:px-2`} type="submit" form="profile-edit-form" disabled={saving || emailBusy}>{saving ? 'Guardando…' : feedback ? 'Reintentar' : 'Guardar cambios'}</button>
             </>}
           </div>}
-          {!draft && <button type="button" className={`${primaryBtn} absolute top-[130px] right-6 w-[calc((100%-26px)*364/1046-48px)] max-[900px]:static max-[900px]:mt-[26px] max-[900px]:w-full`} onClick={() => {
+          {!draft && <button type="button" className={`${primaryBtn} sprint6-profile-edit absolute top-[130px] right-6 w-[calc((100%-26px)*364/1046-48px)] max-[900px]:static max-[900px]:mt-[26px] max-[900px]:w-full`} onClick={() => {
             setDraft(toProfileDraft(profile));
             focusHeading();
           }}>Editar perfil</button>}
         </>}
+        {profile && !editing && <div className="sprint6-profile-delete"><AccountDeletionDialog /></div>}
         <AccountDeletionTrackingButton uid={uid} />
       </section>
       <div className={editing ? 'max-[900px]:[&:not(:has(.user-profile-notice))]:hidden' : ''}>
-        <div className={`min-h-[265px] rounded-[18px] border border-border bg-surface px-6 py-[22px] max-[900px]:hidden [&>h2]:text-[19px] [&_p]:mt-2 [&_p]:text-muted ${profile && !draft ? 'pb-24' : ''}`}>
+        <div className={`sprint6-profile-settings min-h-[265px] rounded-[18px] border border-border bg-surface px-6 py-[22px] max-[900px]:hidden [&>h2]:text-[19px] [&_p]:mt-2 [&_p]:text-muted ${profile && !draft ? 'pb-24' : ''}`}>
           <h2>Configuración de cuenta</h2>
-          <p>Administra tu perfil y controla las acciones importantes.</p>
+          <p>Protege tu cuenta. Puedes cerrar sesión o eliminarla.</p>
           {editing && <p className="!mt-[26px] !text-success font-semibold">Tus datos son privados</p>}
         </div>
         {profile && <div>
@@ -292,7 +294,6 @@ function ProfileContent({ uid }: { uid: string }) {
               setUser(result.user);
             }} />
         </div>}
-        {profile && !editing && <AccountDeletionDialog />}
       </div>
     </div>
     <dialog className="hidden open:flex open:flex-col fixed inset-0 m-auto w-[min(500px,100%)] max-[900px]:w-[calc(100%-40px)] max-w-[calc(100%-32px)] min-h-[min(355px,calc(100dvh-32px))] max-[900px]:min-h-[min(300px,calc(100dvh-32px))] max-h-[calc(100dvh-32px)] overflow-auto rounded-[18px] border border-border bg-surface p-7 text-text shadow-[0_24px_64px_var(--dialog-shadow)] backdrop:bg-overlay [&>h2]:text-2xl [&>p]:mt-3 [&>p]:text-[15px] [&>p]:text-muted" ref={discardDialog}

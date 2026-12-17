@@ -4,7 +4,7 @@ test.describe('auditoría pública de accesibilidad', () => {
   test('login tiene etiquetas, foco visible y validación anunciable', async ({ page }) => {
     await page.goto('/login');
 
-    await expect(page.getByRole('heading', { name: 'Bienvenido de nuevo' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
     await expect(page.getByLabel('Correo electrónico')).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Contraseña', exact: true })).toBeVisible();
 
