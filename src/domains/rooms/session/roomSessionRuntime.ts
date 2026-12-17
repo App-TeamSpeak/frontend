@@ -16,6 +16,7 @@ import { bindRoomChatEvents } from '../realtime/chatEvents';
 import type { useRoomChat } from '../hooks/useRoomChat';
 import type { useRoomParticipants } from '../hooks/useRoomParticipants';
 import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
+import { RoomReconnect } from './roomReconnect';
 import type { RoomMediaControlSession, useRoomMediaControls } from '../hooks/useRoomMediaControls';
 
 function trimTrailingSlashes(value: string) { let end = value.length; while (end > 0 && value[end - 1] === '/') end -= 1; return value.slice(0, end); }
@@ -107,7 +108,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     let confirmedParticipantAvatars: Record<string, string | null> = {};
     let terminalMessage = '';
     let authorizationFailed = false;
-    let detachReconnect: (() => void) | undefined;
+    let recovery: RoomReconnect | undefined;
+    let everJoined = false;
     let detachParticipantEvents: (() => void) | undefined;
     let detachChatEvents: (() => void) | undefined;
     let mediaSignals: MediaSignalQueue | undefined;
@@ -159,7 +161,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         retainedTracksRef.current = meteredMediaRef.current.takeLocalTracks();
       } else if (preserveLocalMedia && roomMediaRef.current) {
         retainedTracksRef.current = roomMediaRef.current.takeLocalTracks();
-      } else {
+      } else if (!preserveLocalMedia) {
         for (const track of Object.values(retainedTracksRef.current)) track?.stop();
         retainedTracksRef.current = {};
       }
@@ -187,6 +189,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     }
 
     function failRealtime(message: string, denied = false) {
+      recovery?.close();
       resetJoin();
       authorizationFailed = authorizationFailed || denied;
       terminalMessage = message;
@@ -233,18 +236,86 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         if (!valid()) return;
         if (!identity) { failRealtime('Tu sesión expiró. Vuelve a iniciar sesión.', true); return; }
         const authenticatedId = identity.uid;
+        let authGeneration = 0;
+        let intentionalDisconnect = false;
         const socket = io(realtimeUrl, { auth: callback => {
-          void identity.getIdToken().then(token => callback({ token }), () => callback({}));
-        }, reconnection: true, reconnectionAttempts: 3, autoConnect: false });
+          const generation = ++authGeneration;
+          const current = () => valid() && !authorizationFailed && authGeneration === generation;
+          void identity.getIdToken().then(token => {
+            if (current()) callback({ token });
+          }, (error: unknown) => {
+            if (!current()) return;
+            const code = (error as { code?: string } | null)?.code;
+            if (code === 'auth/user-disabled' || code === 'auth/user-token-expired'
+              || code === 'auth/invalid-user-token' || code === 'auth/user-not-found') {
+              denyOrFail('AUTH_INVALID', '');
+            } else restartTransport();
+          });
+        }, reconnection: false, autoConnect: false, timeout: 20000 });
         socketRef.current = socket;
+        function abortTransport() {
+          authGeneration++;
+          intentionalDisconnect = true;
+          try { socket.disconnect(); }
+          finally { intentionalDisconnect = false; }
+        }
+        recovery = new RoomReconnect({
+          valid: () => valid() && !authorizationFailed,
+          connect: () => socket.connect(),
+          abort: abortTransport,
+          onWaiting: () => {
+            setRealtime('reconnecting');
+            setCanRetry(false);
+            setNotice('');
+          },
+        });
+
+        function suspendMembership() {
+          authGeneration++;
+          latestMediaSessions = undefined;
+          latestMediaStates = {};
+          ownMediaSession = '';
+          mediaSnapshotRevision = 0;
+          hasPresenceSnapshot = false;
+          roster.cancelProfileRefresh();
+          if (mediaProvider === 'metered-peer' && everJoined) {
+            // Do not destroy an independently healthy media provider just
+            // because the Socket.IO namespace is temporarily unreachable.
+            chat.history.cancelCatchup();
+            chat.outgoing.resetPendingSends();
+            clearMeteredStateSignals();
+            clearTimeout(joinTimer);
+            lifecycle.invalidateAttempt();
+            joined = false;
+            joining = false;
+            acknowledged = false;
+            confirmedParticipants = undefined;
+            confirmedParticipantNames = {};
+            confirmedParticipantAvatars = {};
+            pendingMediaEvents.length = 0;
+            return;
+          }
+          if (joined || joining) resetJoin(true);
+        }
+
+        function restartTransport() {
+          suspendMembership();
+          abortTransport();
+          recovery?.retry();
+        }
+
         function denyOrFail(code: string | undefined, fallback: string) {
           const denied = code !== undefined && authorizationCodes.has(code);
+          if (code === 'AUTHORIZATION_UNAVAILABLE' && everJoined) {
+            restartTransport();
+            return;
+          }
           const message = code === 'ROOM_NOT_FOUND' ? 'La sala no existe.'
             : code === 'ROOM_ACCESS_DENIED' ? 'No tienes acceso a esta sala.'
               : code === 'AUTHORIZATION_UNAVAILABLE' ? 'No pudimos verificar el acceso a la sala. Inténtalo de nuevo.'
                 : denied ? 'Tu sesión no tiene autorización para el ingreso en tiempo real.' : fallback;
           failRealtime(message, denied);
-          if (denied) socket.disconnect();
+          abortTransport();
         }
 
         function confirmJoin() {
@@ -252,6 +323,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           clearTimeout(joinTimer);
           joining = false;
           joined = true;
+          everJoined = true;
+          recovery?.confirmedJoin();
           setRealtime('joined');
           chat.history.startCatchup(valid, () => joined, () => Boolean(socketRef.current?.connected));
           setNotice('');
@@ -362,6 +435,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
 
         socket.on('connect', () => {
           if (!valid() || authorizationFailed || joining || joined) return;
+          recovery?.transportConnected();
           terminalMessage = '';
           joining = true;
           const attempt = lifecycle.beginAttempt();
@@ -370,7 +444,11 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setNotice('');
           joinTimer = setTimeout(() => {
             if (valid() && joining && lifecycle.ownsAttempt(attempt)) {
-              failRealtime('No pudimos confirmar el ingreso en tiempo real.');
+              if (everJoined) restartTransport();
+              else {
+                failRealtime('No pudimos confirmar el ingreso en tiempo real.');
+                abortTransport();
+              }
             }
           }, 12000);
           socket.emit('room:join', { roomId }, (response: { ok?: boolean; error?: { code?: string } }) => {
@@ -545,7 +623,6 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         mediaSyncTimer = setInterval(() => {
           if (valid() && joined && socket.connected) socket.emit('room:media-sync');
         }, 5000);
-        socket.on('disconnect', () => { latestMediaSessions = undefined; ownMediaSession = ''; mediaSnapshotRevision = 0; hasPresenceSnapshot = false; });
 
         if (mediaProviderValid && mediaProvider === 'legacy') socket.on('webrtc:config', (message: { iceServers?: RTCIceServer[] } | undefined) => {
           if (!valid() || (!joining && !joined) || !Array.isArray(message?.iceServers)) return;
@@ -584,45 +661,21 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setRoom(current => current ? { ...current, name: event.name! } : current);
         });
         socket.on('disconnect', () => {
-          if (!valid()) return;
-          roster.cancelProfileRefresh();
-          if (mediaProvider === 'metered-peer' && socket.active && !authorizationFailed) {
-            clearMeteredStateSignals();
-            joined = false;
-            joining = false;
-            acknowledged = false;
-            confirmedParticipants = undefined;
-            latestMediaSessions = undefined;
-            ownMediaSession = '';
-            mediaSnapshotRevision = 0;
-            setRealtime('reconnecting');
-            setCanRetry(false);
-            return;
-          }
-          resetJoin(true);
-          if (socket.active && !authorizationFailed) {
-            setRealtime('reconnecting');
-            setCanRetry(false);
-          } else {
-            failRealtime(terminalMessage || 'La conexión en tiempo real terminó.', authorizationFailed);
-          }
+          if (!valid() || intentionalDisconnect || authorizationFailed || terminalMessage) return;
+          suspendMembership();
+          recovery?.retry();
         });
         socket.on('connect_error', (error: { data?: { code?: string } }) => {
-          if (!valid()) return;
-          if (authorizationCodes.has(error.data?.code ?? '')) {
-            denyOrFail(error.data?.code, '');
-          } else if (socket.active) {
-            setRealtime('reconnecting');
-            setCanRetry(false);
+          if (!valid() || authorizationFailed || terminalMessage) return;
+          const code = error.data?.code;
+          if (code && authorizationCodes.has(code)) {
+            denyOrFail(code, '');
+          } else if (everJoined || socket.active || code === 'AUTHORIZATION_UNAVAILABLE') {
+            restartTransport();
           } else {
-            denyOrFail(error.data?.code, 'No pudimos conectar con el servicio en tiempo real.');
+            denyOrFail(code, 'No pudimos conectar con el servicio en tiempo real.');
           }
         });
-        const reconnectFailed = () => {
-          if (valid() && !authorizationFailed) failRealtime('No pudimos restablecer la conexión en tiempo real.');
-        };
-        socket.io.on('reconnect_failed', reconnectFailed);
-        detachReconnect = () => socket.io.off('reconnect_failed', reconnectFailed);
         socket.on('error:message', ({ code }: { code?: string } = {}) => {
           if (!valid()) return;
           if (chat.outgoing.shouldSuppressSocketError(code, joined)) return;
@@ -701,7 +754,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           setMediaProviderReady(false);
           setMediaNotice({ kind: 'connection', text: 'No se pudo iniciar el audio o video. El chat sigue disponible.' });
         });
-        socket.connect();
+        recovery.start();
       } catch {
         if (valid()) failRealtime('No pudimos conectar con el servicio en tiempo real.');
       }
@@ -711,6 +764,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       lifecycle.close();
       if (releaseMediaRef.current === releaseMedia) releaseMediaRef.current = null;
       if (meteredRetryFinishRef.current === finishMeteredRetry) meteredRetryFinishRef.current = null;
+      recovery?.close();
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       chat.history.cancelCatchup(false);
@@ -726,7 +780,6 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         detachChatEvents?.();
         detachParticipantEvents?.();
         socket.removeAllListeners();
-        detachReconnect?.();
         socket.disconnect();
         socketRef.current = null;
       }
