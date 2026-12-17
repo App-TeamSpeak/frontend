@@ -187,7 +187,7 @@ test('FASE C: reproduce Fallo de navegación tras eliminación completada en nav
   await page.goto('/perfil');
   await expect(page.getByRole('heading', { name: 'Mi perfil' })).toBeVisible();
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const dialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await dialog.getByRole('checkbox').check();
 
   // Simula fallo de navegación SPA tras cerrar sesión local hasta que el usuario reintente
@@ -277,7 +277,7 @@ test('FASE D: verificación responsive representativa en 768×1024, 800×600, 80
 
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Eliminar cuenta', exact: true }).click();
-  const deleteDialog = page.getByRole('dialog', { name: 'Eliminar cuenta' });
+  const deleteDialog = page.getByRole('dialog', { name: '¿Eliminar tu cuenta?' });
   await deleteDialog.getByRole('checkbox').check();
   for (const [w, h] of responsiveSizes) {
     await checkViewport(w, h, 'resp-us05-confirmacion', deleteDialog.getByRole('button', { name: 'Eliminar mi cuenta' }));

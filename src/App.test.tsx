@@ -28,7 +28,7 @@ describe('App', () => {
   it('redirige la ruta pública inicial al login', async () => {
     window.history.pushState({}, '', '/');
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Bienvenido de nuevo' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/login');
   });
   it('muestra ayuda pública', async () => {

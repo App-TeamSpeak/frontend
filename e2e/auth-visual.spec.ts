@@ -96,7 +96,7 @@ test.beforeEach(async ({ page }, info) => {
 test('autenticación visual · ingreso y errores de acceso', async ({ page }, info) => {
   const auth = await stubAuth(page);
   await page.goto('/login');
-  await expect(page.getByRole('heading', { name: 'Bienvenido de nuevo' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
   const email = page.getByLabel('Correo electrónico', { exact: true });
   const password = page.getByLabel('Contraseña', { exact: true });
   const submit = page.getByRole('button', { name: 'Ingresar', exact: true });
@@ -130,7 +130,7 @@ test('autenticación visual · ingreso y errores de acceso', async ({ page }, in
   await capture(page, info, 'login-procesando');
   auth.resume();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Tus salas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tus salas de estudio', exact: true })).toBeVisible();
   await capture(page, info, 'login-redireccion');
 });
 
@@ -242,7 +242,7 @@ test('autenticación visual · completar nombre de usuario', async ({ page }, in
   await capture(page, info, 'username-procesando');
   auth.resume();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Tus salas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tus salas de estudio', exact: true })).toBeVisible();
   await capture(page, info, 'username-redireccion');
 });
 
@@ -308,7 +308,7 @@ test('autenticación visual · una sesión existente redirige desde ingreso', as
   await stubAuth(page, { ...identity, username: 'ana_prueba' });
   await page.goto('/login');
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole('heading', { name: 'Tus salas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tus salas de estudio', exact: true })).toBeVisible();
   await capture(page, info, 'login-sesion-redireccion');
 });
 

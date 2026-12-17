@@ -143,7 +143,7 @@ test('pantallas complementarias: redirección inicial, ayuda, accesibilidad, ses
   // 1. Redirección inicial (/) -> /login
   await page.goto('/');
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole('heading', { name: 'Bienvenido de nuevo' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'comp-redireccion-inicial');
 
   // 2. Ayuda (/ayuda) y Cabecera pública
