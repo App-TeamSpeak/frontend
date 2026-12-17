@@ -1037,8 +1037,8 @@ describe('RoomPage', () => {
       listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Salir' }));
-    expect(screen.getByRole('dialog', { name: '¿Salir de «Sala de pruebas»?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Salir y detener A/V' }));
+    expect(screen.getByRole('dialog', { name: '¿Salir de la llamada?' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog', { name: '¿Salir de la llamada?' })).getByRole('button', { name: 'Salir' }));
     expect(await screen.findByText('{"exitedRoom":{"id":"room-1","name":"Sala de pruebas"}}')).toBeInTheDocument();
   });
 

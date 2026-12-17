@@ -38,11 +38,21 @@ describe('RoomAvDialog', () => {
     const onConfirm = vi.fn();
     render(<RoomAvDialog kind="leave" roomName="Sala de estudio" onCancel={onCancel} onConfirm={onConfirm} />);
 
-    expect(screen.getByRole('heading', { name: '¿Salir de «Sala de estudio»?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Permanecer en la sala' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Salir y detener A/V' }));
+    expect(screen.getByRole('heading', { name: '¿Salir de la llamada?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Quedarme' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Quedarme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salir' }));
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
+  it('cancela la salida con Escape sin confirmar', () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    render(<RoomAvDialog kind="leave" roomName="Sala" onCancel={onCancel} onConfirm={onConfirm} />);
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it('permite cancelar con Escape cuando no hay una solicitud activa', () => {

@@ -205,6 +205,19 @@ describe('Creación compartida', () => {
     }
   });
 
+  it.each(['success', 'rejected'])('muestra el resultado real del portapapeles en la sala: %s', async outcome => {
+    const writeText = outcome === 'success' ? vi.fn().mockResolvedValue(undefined) : vi.fn().mockRejectedValue(new Error('permission'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(<CopyRoomId id={room.id} room />);
+      fireEvent.click(screen.getByRole('button', { name: 'Copiar ID' }));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(outcome === 'success' ? 'ID copiado' : 'No pudimos copiar'));
+      expect(writeText).toHaveBeenCalledWith(room.id);
+      if (outcome === 'success') expect(screen.getByRole('status')).toHaveTextContent('Compártelo con tu grupo');
+      else expect(screen.getByRole('status')).not.toHaveTextContent('ID copiado');
+    } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
+  });
+
   it('limpia la insignia visual de copiado después de 2.5 segundos', async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);

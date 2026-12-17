@@ -959,7 +959,7 @@ test('cabecera de sala y acceso inferior al chat mantienen sus controles visible
   await expect(header.getByText(`ID ${room.roomId}`, { exact: true }).last()).toBeVisible();
   await header.getByRole('button', { name: 'Copiar ID' }).click();
   expect(await page.evaluate(() => sessionStorage.getItem('us06-copied-id'))).toBe(room.roomId);
-  await expect(header.getByText('ID copiado.')).toBeVisible();
+  await expect(header.getByText('ID copiado', { exact: true })).toBeVisible();
   const chat = page.getByLabel('Controles multimedia').getByRole('button', { name: 'Chat' });
   await chat.focus();
   const initiallyOpen = await chat.getAttribute('aria-expanded') === 'true';

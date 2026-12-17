@@ -8,6 +8,18 @@
 .room-header .room-card-id { overflow-wrap: anywhere; }
 .room-header .room-card-id + button { width: auto; padding: 0 12px; gap: 6px; display: inline-flex; }
 .room-header .room-card-id + button::after { content: 'Copiar ID'; white-space: nowrap; }
+.room-copy-feedback { position: fixed; z-index: 50; top: 96px; left: 50%; display: flex; width: min(440px, calc(100vw - 32px)); min-height: 76px; align-items: flex-start; gap: 12px; padding: 13px 15px; transform: translateX(-50%); border: 1px solid #334155; border-radius: 12px; background: #172233; color: #f8fafc; font-family: 'Inter Variable', sans-serif; font-size: 14px; }
+.room-copy-feedback-icon { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border-radius: 10px; background: #164238; color: #6ee7b7; }
+.room-copy-feedback strong, .room-copy-feedback strong + span { display: block; }
+.room-copy-feedback strong { font-size: 16px; line-height: 20px; }
+.room-copy-feedback strong + span { margin-top: 4px; color: #cbd5e1; font-weight: 400; }
+.room-leave-dialog[open] { width: min(440px, calc(100% - 40px)); padding: 19px 23px; border-color: #334155; border-radius: 20px; background: #111827; }
+.room-leave-dialog h2 { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; font-size: 24px; font-weight: 700; }
+.room-leave-dialog h2 img { width: 48px; height: 48px; padding: 12px; border: 1px solid #f87171; border-radius: 14px; background: #b91c1c; }
+.room-leave-dialog #room-av-description { margin-top: 8px; font-size: 14px; line-height: 1.25; }
+.room-leave-dialog > div:last-child { display: flex; gap: 12px; margin-top: 14px; }
+.room-leave-dialog > div:last-child button { min-height: 48px; flex: 1; border-radius: 10px; }
+.room-leave-dialog > div:last-child button:last-child { background: #b91c1c; }
 .room-content:not(.room-content--chat-open) > .room-stage:not(:has(.room-presentation-stage)) { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .room-content:not(.room-content--chat-open) .participant-grid-stage { justify-content: flex-start; }
 .room-camera-sizes { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin-bottom: 10px; color: #cbd5e1; font-size: 12px; }
@@ -101,6 +113,13 @@
   .room-presentation-stage:not([data-single]) .room-presentation-main { padding: 2px; }
 }
 @media (max-width: 767px) {
+  .room-copy-feedback { top: 125px; min-height: 84px; }
+  .room-copy-feedback strong { font-size: 15px; }
+  .room-leave-dialog[open] { width: min(350px, calc(100% - 40px)); }
+  .room-leave-dialog h2 { font-size: 22px; }
+  .room-leave-dialog #room-av-description { font-size: 15px; }
+  .room-leave-dialog > div:last-child { flex-direction: column-reverse; }
+  .room-leave-dialog > div:last-child button { flex: auto; width: 100%; }
   .room-content--chat-open { grid-template-rows: minmax(0, 1fr); gap: 0; }
   .room-content--chat-open > .room-stage { position: absolute; width: 1px; height: 1px; visibility: hidden; overflow: hidden; }
   .room-content--chat-open > .room-side-panel { height: min(560px, 100%); min-height: 0; align-self: start; overflow: hidden; padding: 16px; }

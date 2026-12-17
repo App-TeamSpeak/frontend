@@ -34,7 +34,7 @@ export function RoomAvDialog({ kind, roomName, busy, partial, onCancel, onConfir
 
   const leaving = kind === 'leave';
   const guide = kind === 'guide';
-  const title = leaving ? `¿Salir de «${roomName}»?`
+  const title = leaving ? '¿Salir de la llamada?'
     : guide ? 'Habilita cámara y micrófono en tu navegador'
     : 'Permitir acceso a cámara y micrófono';
   const icon = leaving ? 'leave-room' : guide ? 'permission-lock' : 'permission-camera';
@@ -46,17 +46,17 @@ export function RoomAvDialog({ kind, roomName, busy, partial, onCancel, onConfir
       aria-describedby="room-av-description"
       aria-busy={busy || undefined}
       onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}
-      className={`fixed inset-0 m-auto max-h-[calc(100dvh-32px)] w-[min(580px,calc(100%-32px))] overflow-auto rounded-[20px] border bg-surface px-8 py-7 text-text backdrop:bg-[#020617]/[.68] max-md:px-5 max-md:py-6 ${leaving ? 'border-danger-action-hover' : 'border-input-border'}`}
+      className={`${leaving ? 'room-leave-dialog ' : ''}fixed inset-0 m-auto max-h-[calc(100dvh-32px)] w-[min(580px,calc(100%-32px))] overflow-auto rounded-[20px] border bg-surface px-8 py-7 text-text backdrop:bg-[#020617]/[.68] max-md:px-5 max-md:py-6 ${leaving ? 'border-danger-action-hover' : 'border-input-border'}`}
     >
       <h2 id="room-av-title" className="flex items-center gap-3 text-[19px] leading-tight">
         <img className="shrink-0" src={assets + icon + '.svg'} alt="" />{title}
       </h2>
       <p id="room-av-description" className="mt-4 text-sm leading-5 text-muted">
-        {leaving ? 'Al salir de la sala se detendrán tu cámara y tu micrófono de inmediato, y los demás participantes dejarán de verte y escucharte.'
+        {leaving ? 'Se apagarán tu cámara y micrófono y dejarás de compartir pantalla. Puedes volver cuando quieras.'
           : guide ? 'Puedes seguir usando el chat y habilitar los dispositivos desde los permisos de tu navegador.'
           : 'Para transmitir tu audio y video vía WebRTC con baja latencia, autoriza los dispositivos en el aviso de tu navegador.'}
       </p>
-      <div className="mt-4 rounded-xl border border-border bg-[#161f30] p-4 text-[13px] text-text">
+      {!leaving && <div className="mt-4 rounded-xl border border-border bg-[#161f30] p-4 text-[13px] text-text">
         {guide ? (
           <ol className="list-decimal space-y-2 pl-4">
             <li>Haz clic en el icono de candado o permisos junto a la dirección web.</li>
@@ -65,23 +65,20 @@ export function RoomAvDialog({ kind, roomName, busy, partial, onCancel, onConfir
           </ol>
         ) : (
           <ul className="list-disc space-y-2 pl-4">
-            {leaving ? <>
-              <li>Se apagarán la cámara y el micrófono, y se detendrá la pantalla compartida.</li>
-              <li>Volverás al Dashboard de salas y podrás reingresar cuando quieras.</li>
-            </> : <>
+            <>
               <li>Tu video y audio se comparten dentro de «{roomName}».</li>
               <li>Puedes silenciar el micrófono o apagar la cámara en cualquier momento.</li>
               <li>Si niegas el acceso, podrás permanecer en la sala usando el chat.</li>
-            </>}
+            </>
           </ul>
         )}
-      </div>
+      </div>}
       <div className="mt-4 flex flex-wrap justify-end gap-3 max-sm:flex-col">
         <button ref={cancel} type="button" disabled={busy} className={`${button} border-border bg-subtle`} onClick={onCancel}>
-          {leaving ? 'Permanecer en la sala' : guide ? partial ? 'Volver a la sala' : 'Continuar solo con chat' : 'Entrar solo con chat'}
+          {leaving ? 'Quedarme' : guide ? partial ? 'Volver a la sala' : 'Continuar solo con chat' : 'Entrar solo con chat'}
         </button>
         <button type="button" disabled={busy} className={`${button} border-transparent ${leaving ? 'bg-danger-action' : 'bg-primary'}`} onClick={onConfirm}>
-          {busy ? 'Solicitando acceso…' : leaving ? 'Salir y detener A/V' : guide ? 'Reintentar acceso' : 'Permitir cámara y micrófono'}
+          {busy ? 'Solicitando acceso…' : leaving ? 'Salir' : guide ? 'Reintentar acceso' : 'Permitir cámara y micrófono'}
         </button>
       </div>
     </dialog>

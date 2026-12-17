@@ -13,7 +13,7 @@ import type { createRoomOperation } from './roomCreationState';
 
 export { RoomCreationSession } from './RoomCreationSession';
 
-export function CopyRoomId({ id, compact = false, share = false, card = false, onCopied }: { id: string; compact?: boolean; share?: boolean; card?: boolean; onCopied?: () => void }) {
+export function CopyRoomId({ id, compact = false, share = false, card = false, room = false, onCopied }: { id: string; compact?: boolean; share?: boolean; card?: boolean; room?: boolean; onCopied?: () => void }) {
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -56,9 +56,9 @@ export function CopyRoomId({ id, compact = false, share = false, card = false, o
     </button>
     <span
       role="status"
-      className={`empty:absolute ${feedback ? `inline-flex min-h-[22px] items-center rounded-full border px-2 py-0.5 font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold ${feedback.kind === 'success' ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-[#995360] bg-[#3a202b] text-error'}` : ''}`}
+      className={room && feedback ? 'room-copy-feedback' : `empty:absolute ${feedback ? `inline-flex min-h-[22px] items-center rounded-full border px-2 py-0.5 font-['Inter_Variable',sans-serif] text-[11px] leading-[1.2] font-semibold ${feedback.kind === 'success' ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-[#995360] bg-[#3a202b] text-error'}` : ''}`}
     >
-      {feedback?.text ?? ''}
+      {room && copied ? <><span className="room-copy-feedback-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg></span><span><strong>ID copiado</strong><span>Compártelo con tu grupo</span></span></> : feedback?.text ?? ''}
     </span>
   </div>;
 }
