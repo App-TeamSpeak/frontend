@@ -325,7 +325,10 @@ test('interior de sala: sonidos de llamada y preferencia local', async ({ page }
   await expect.poll(() => page.locator('.room-presence-notice').evaluate(element => getComputedStyle(element).animationName)).toBe('none');
   await expect.poll(() => page.locator('.participant-grid-item').first().evaluate(item => getComputedStyle(item).transitionDuration)).toBe('0s');
   await page.getByRole('button', { name: 'Salir', exact: true }).click();
-  await page.getByRole('dialog', { name: '¿Salir de la llamada?' }).getByRole('button', { name: 'Salir' }).click();
+  const leaveDialog = page.getByRole('dialog', { name: '¿Salir de la llamada?' });
+  await expect(leaveDialog).toHaveCSS('opacity', '1');
+  await expect(leaveDialog).toHaveCSS('background-color', 'rgb(17, 24, 39)');
+  await leaveDialog.getByRole('button', { name: 'Salir' }).click();
   await expect(page).toHaveURL(/dashboard/);
   await page.waitForTimeout(350);
   const completedSoundPreview = await page.evaluate(async () => {
