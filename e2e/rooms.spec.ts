@@ -361,11 +361,8 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   await page.locator('.sprint6-room-card').filter({ hasText: room.name }).getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const edit = page.getByRole('dialog', { name: 'Editar sala' });
-  await expect(edit.getByLabel('Nombre de la sala')).toHaveValue(room.name);
-  await page.screenshot({ path: info.outputPath('US06-editar-modal.png'), scale: 'css' });
-  await edit.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
   expect(mutationCount).toBe(0);
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
@@ -478,32 +475,12 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   await page.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const edit = page.getByRole('dialog', { name: 'Editar sala' });
-  const editName = edit.getByLabel('Nombre de la sala');
-  const save = edit.getByRole('button', { name: 'Guardar cambios' });
-  await editName.fill('');
-  await save.click();
-  await expect(edit.getByRole('alert')).toContainText('Revisa el nombre');
-  await capture('editar-sala-validacion');
-  await editName.fill('Cálculo avanzado');
-  await save.click();
-  await expect(edit.getByRole('status')).toContainText('Guardando cambios…');
-  await expect(save).toBeDisabled();
-  await capture('editar-sala-procesando');
-  await expect.poll(() => releases.has('PATCH')).toBe(true);
-  releases.get('PATCH')?.();
-  await expect(edit.getByRole('alert')).toContainText('El servicio no está disponible');
-  await expect(editName).toHaveValue('Cálculo avanzado');
-  await capture('editar-sala-error');
-  await save.click();
-  await expect(edit).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
-  await capture('editar-sala-guardada');
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
   await page.goto('/dashboard');
-  await expect(page.getByRole('heading', { name: 'Cálculo avanzado' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cálculo II' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Más opciones de Cálculo avanzado' }).click();
+  await page.getByRole('button', { name: 'Más opciones de Cálculo II' }).click();
   await page.getByRole('menuitem', { name: 'Eliminar sala' }).click();
   const remove = page.getByRole('dialog', { name: '¿Eliminar esta sala?' });
   const deleteButton = remove.getByRole('button', { name: 'Eliminar sala' });
@@ -519,7 +496,7 @@ test('US-06 muestra el progreso y los errores en el diálogo que inició la oper
   await expect(remove).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'No tienes salas' })).toBeVisible();
   await capture('eliminar-sala-completada');
-  expect(requests).toEqual(['PATCH', 'PATCH', 'DELETE', 'DELETE']);
+  expect(requests).toEqual(['DELETE', 'DELETE']);
 
   await openJoin.click();
   await join.getByLabel('ID de la sala').fill(room.roomId);
@@ -724,23 +701,8 @@ test('Fase 4B conserva la geometría visual de creación, copia de ID y diálogo
   await page.getByRole('link', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/salas/${room.roomId}$`));
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
-  await expect(editDialog).toBeVisible();
-  await editDialog.evaluate(async element => {
-    await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
-  });
-  const editBox = await editDialog.boundingBox();
-  const readonlyId = editDialog.getByLabel('ID de la sala');
-  const readonlyBox = await readonlyId.boundingBox();
-  expect(editBox).not.toBeNull();
-  expect(readonlyBox).not.toBeNull();
-  expect(editBox!.width).toBeLessThanOrEqual(mobile ? 358 : 500);
-  expect(Math.round(readonlyBox!.height)).toBe(48);
-  await editDialog.getByLabel('Nombre de la sala').fill('');
-  await editDialog.getByRole('button', { name: 'Guardar cambios' }).click();
-  await expect(editDialog.getByLabel('Nombre de la sala')).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
-  await editDialog.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
 
   await page.goto('/dashboard');
   await page.getByRole('button', { name: '＋ Unirse a sala' }).click();
@@ -813,24 +775,16 @@ test('Fase 5A conserva la estructura, encabezado y layout responsive de la sala'
   await expect(header.getByLabel('Opciones de sala')).toBeVisible();
 });
 
-test('reutiliza el diálogo consistente de edición de sala dentro de la sala', async ({ page }) => {
+test('el menú de opciones dentro de la sala mantiene las mismas opciones para anfitrión y miembros', async ({ page }) => {
   await stubRooms(page);
   await page.route(`**/api/rooms/${room.roomId}/messages*`, route => route.fulfill({ json: { success: true, data: { messages: [], nextCursor: null } } }));
 
   await page.goto(`/salas/${room.roomId}`);
   await page.getByLabel('Opciones de sala').click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-
-  const dialog = page.getByRole('dialog', { name: 'Editar sala' });
-  await expect(dialog).toBeVisible();
-  const nameInput = dialog.getByLabel('Nombre de la sala');
-  const idInput = dialog.getByLabel('ID de la sala');
-  await expect(idInput).toHaveValue(`${room.roomId}  ·  No editable`);
-  await expect(idInput).toHaveAttribute('readonly', '');
-
-  const inputBox = await nameInput.boundingBox();
-  expect(inputBox).not.toBeNull();
-  expect(Math.round(inputBox!.height)).toBe(52);
+  await expect(page.getByLabel('Sonidos de llamada')).toBeVisible();
+  await expect(page.getByLabel('Efecto espejo de mi cámara')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
 });
 
 test('Fase 5B.1 conserva las tarjetas de participantes, avatares y distribución responsive', async ({ page }, info) => {
@@ -1099,18 +1053,10 @@ test('TS-03 muestra los estados visuales de medios y presentación', async ({ pa
   await roomOptions.click();
   const roomMenu = page.locator('.room-header details[open] > div');
   await expect(roomMenu).toHaveCSS('opacity', '1');
+  await expect(roomMenu.getByRole('button', { name: 'Editar sala' })).toHaveCount(0);
+  await expect(roomMenu.getByRole('button', { name: 'Eliminar sala' })).toHaveCount(0);
   if (evidence) await page.screenshot({ path: `${evidence}/${device}-menu-abierto.png`, fullPage: true, scale: 'css' });
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  const editDialog = page.getByRole('dialog', { name: 'Editar sala' });
-  await expect(editDialog).toBeVisible();
-  await expect(editDialog).toHaveCSS('opacity', '1');
-  if (evidence) await page.screenshot({ path: `${evidence}/${device}-dialogo-editar.png`, fullPage: true, scale: 'css' });
-  await page.keyboard.press('Escape');
-  await expect(editDialog).toBeHidden();
-  if (!(await page.locator('.room-header details').evaluate(element => element.open))) await roomOptions.click();
-  await page.getByRole('button', { name: 'Editar sala' }).click();
-  await page.keyboard.press('Escape');
-  await expect(editDialog).toBeHidden();
+  await roomOptions.click();
   if (!mobile) {
     await page.setViewportSize({ width: 1024, height: 768 });
     await chatToggle.click();

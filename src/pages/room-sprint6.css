@@ -5,6 +5,11 @@
 .room-header > div:first-child h1, .room-header > div:first-child p { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .room-header > div:nth-child(2) { position: static; transform: none; flex-wrap: wrap; gap: 8px; margin-left: auto; white-space: normal; }
 .room-header > div:nth-child(3) { min-width: 0; }
+@media (min-width: 1101px) {
+  .room-header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+  .room-header > div:nth-child(2) { justify-self: center; margin-left: 0; }
+  .room-header > div:nth-child(3) { justify-self: end; margin-left: 0; }
+}
 .room-header .room-card-id { overflow-wrap: anywhere; }
 .room-header .room-card-id + button { width: auto; padding: 0 12px; gap: 6px; display: inline-flex; }
 .room-header .room-card-id + button::after { content: 'Copiar ID'; white-space: nowrap; }

@@ -463,71 +463,39 @@ describe('RoomPage', () => {
     await expect(requestToken()).resolves.toEqual({ token: 'token' });
   });
 
-  it('muestra gestión solo al anfitrión y sincroniza el nombre por realtime', async () => {
+  it('mantiene el menú de sala igual para anfitrión y miembros y sincroniza el nombre por realtime', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
-    expect(await screen.findByRole('button', { name: 'Editar sala' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Eliminar sala' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Opciones de sala')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editar sala' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar sala' })).not.toBeInTheDocument();
     await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:updated', expect.any(Function)));
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     act(() => listeners['room:updated']({ roomId: 'room-1', name: 'Sala sincronizada' }));
     expect(screen.getByRole('heading', { name: 'Sala sincronizada' })).toBeInTheDocument();
   });
 
-  it('permite editar el nombre de la sala y muestra el error de actualización', async () => {
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
-    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
-    mocks.io.mockReturnValue(mocks.socket);
-    mocks.updateRoom.mockRejectedValueOnce(new Error('fallo'));
-    renderRoom();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Editar sala' }));
-    fireEvent.change(screen.getByLabelText('Nombre de la sala'), { target: { value: 'Sala nueva' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos actualizar el nombre de la sala.');
-    expect(mocks.updateRoom).toHaveBeenCalledWith('room-1', { name: 'Sala nueva' });
-
-    mocks.updateRoom.mockResolvedValueOnce({ id: 'room-1', name: 'Sala nueva', ownerId: 'u1' });
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByRole('heading', { name: 'Sala nueva' })).toBeInTheDocument();
-  });
-
-  it('muestra el diálogo consistente de edición con descripción, ID de solo lectura y validación local', async () => {
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
+  it('muestra solo EN VIVO y la cantidad de participantes en el encabezado sin la insignia WebRTC activo', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala activa', ownerId: 'u1' });
     mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Editar sala' }));
-    const dialog = screen.getByRole('dialog', { name: 'Editar sala' });
-    expect(within(dialog).getByText('Actualiza el nombre de tu sala. Los cambios se aplicarán a todos sus participantes.')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('ID de la sala')).toHaveValue('room-1  ·  No editable');
-    expect(within(dialog).getByLabelText('ID de la sala')).toHaveAttribute('readonly');
-    expect(within(dialog).getByText('El ID se mantiene igual aunque cambies el nombre.')).toBeInTheDocument();
-
-    fireEvent.change(within(dialog).getByLabelText('Nombre de la sala'), { target: { value: '   ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar cambios' }));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('Revisa el nombre de la Sala antes de guardar.');
-    expect(mocks.updateRoom).not.toHaveBeenCalled();
-  });
-
-  it('permite cancelar y eliminar la sala desde los controles del anfitrión', async () => {
-    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala original', ownerId: 'u1' });
-    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
-    mocks.io.mockReturnValue(mocks.socket);
-    mocks.deleteRoom.mockResolvedValueOnce(undefined);
-    renderRoom();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Eliminar sala' }));
-    expect(screen.getByRole('heading', { name: '¿Eliminar esta sala?' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
-    expect(screen.queryByRole('heading', { name: '¿Eliminar esta sala?' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Eliminar sala' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Eliminar sala' }));
-    await waitFor(() => expect(mocks.deleteRoom).toHaveBeenCalledWith('room-1'));
+    await screen.findByRole('heading', { name: 'Sala activa' });
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({
+        roomId: 'room-1',
+        participants: ['u1', 'u2'],
+      });
+    });
+    expect(screen.getByText('EN VIVO')).toBeInTheDocument();
+    expect(screen.getByText('2 participantes')).toBeInTheDocument();
+    expect(screen.queryByText('WebRTC activo')).not.toBeInTheDocument();
   });
 
   it('anuncia chat y presencia en regiones vivas separadas', async () => {
