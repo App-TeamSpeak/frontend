@@ -83,6 +83,15 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
   return (
     <div className="room-presentation-stage" role="region" aria-label="Pantallas compartidas" data-single={presentations.length === 1 || undefined}>
       <div className="room-presentation-main">
+        {presentations.length > 1 && <div className="room-presentation-selector" role="group" aria-label="Seleccionar presentación">
+          {presentations.map(presentation => {
+            const key = presentationKey(presentation);
+            return <button key={key} type="button" aria-pressed={focused && key === selectedId} onClick={() => setSelectedId(key)}>
+              <strong>{presentation.participant.active ? 'Tu pantalla' : presentation.participant.name}</strong>
+              <span>{focused && key === selectedId ? 'En vista' : 'Ver presentación'}</span>
+            </button>;
+          })}
+        </div>}
         {presentations.length > 1 && <div className="room-presentation-view-controls" role="group" aria-label="Vista de presentaciones">
           <span className="min-w-0 flex-1 text-xs text-muted">{presentations.length} pantallas compartidas</span>
           <button type="button" aria-pressed={!focused} onClick={() => setSelectedId(null)}>Cuadrícula</button>
@@ -98,7 +107,7 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
         </div>
       </div>
       <div className="room-presentation-cameras" data-camera-size={cameraSize}>
-        {presentations.length === 1 ? <div className="room-presentation-camera-header"><h3>Cámaras · {participants.length}</h3><div role="group" aria-label="Tamaño de cámaras">{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div></div> : <h3 className="mb-2 text-sm text-muted">Participantes en sesión ({participants.length})</h3>}
+        <div className="room-presentation-camera-header"><h3>Cámaras · {participants.length}</h3><div role="group" aria-label="Tamaño de cámaras">{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div></div>
         <PictureInPictureStrip participants={participants} mirrorSelfCamera={mirrorSelfCamera} />
       </div>
     </div>

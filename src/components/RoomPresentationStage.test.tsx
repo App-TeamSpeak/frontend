@@ -43,6 +43,13 @@ describe('RoomPresentationStage', () => {
     const players = screen.getAllByLabelText(/Pantalla de|Cámara de/) as HTMLVideoElement[];
     await waitFor(() => expect(players.every(player => player.srcObject)).toBe(true));
     const streams = players.map(player => player.srcObject);
+    fireEvent.click(screen.getByRole('group', { name: 'Seleccionar presentación' }).querySelectorAll('button')[1]!);
+    expect(screen.getByRole('button', { name: 'Vista enfocada' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Compactas' }));
+    expect(screen.getByRole('button', { name: 'Compactas' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByLabelText(/Pantalla de|Cámara de/)).toEqual(players);
+    expect(players.map(player => player.srcObject)).toEqual(streams);
+    fireEvent.click(screen.getByRole('button', { name: 'Cuadrícula' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ampliar presentación de Persona 2' }));
     expect(screen.getByRole('button', { name: 'Vista enfocada' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Cuadrícula' }));

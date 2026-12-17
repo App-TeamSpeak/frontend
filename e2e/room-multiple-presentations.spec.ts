@@ -17,6 +17,7 @@ async function mountScenario(page: Page) {
       import('/node_modules/.vite/deps/react-dom_client.js'),
       import('/src/components/RoomPresentationStage.tsx'),
       import('/src/components/RoomParticipantGrid.tsx'),
+      import('/src/pages/room-sprint6.css'),
     ]);
     const tracks = Array.from({ length: 12 }, (_, index) => {
       const canvas = document.createElement('canvas');
