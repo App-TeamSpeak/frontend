@@ -316,10 +316,8 @@
     animation: room-panel-reveal 160ms ease-out both;
   }
   .room-media-control, .room-panel-tabs button, .room-panel-close, .room-zoom-controls button {
-    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, transform 100ms ease-out;
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
   }
-  .room-media-control:not(:disabled):active, .room-panel-tabs button:not(:disabled):active,
-  .room-panel-close:active, .room-zoom-controls button:not(:disabled):active { transform: scale(.96); }
   .room-page dialog[open] { animation: room-dialog-reveal 180ms ease-out both; }
 }
 @keyframes room-panel-reveal { from { opacity: 0; } to { opacity: 1; } }
