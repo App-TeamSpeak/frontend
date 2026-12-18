@@ -824,13 +824,19 @@
 }
 .room-share-control > img { filter: brightness(0) invert(1); }
 .room-media-control[data-tone='selected'] { background: #315bcc; border-color: #75bfff; }
-.room-media-control[data-tone='off'] { background: var(--surface); border-color: #fca5a5; border-style: dashed; }
-.room-media-control[data-tone='blocked'] { background: var(--surface); border-color: var(--border-strong); border-style: dashed; }
+/* Muted is an available action, not a disabled control. Keep the original
+   red icons and give them a solid, high-contrast red surface. */
+.room-media-control[data-tone='off'] { background: var(--danger-action-hover); border-color: var(--error); }
+.room-media-control[data-tone='off']:not(:disabled) { cursor: pointer; }
+.room-media-control[data-tone='blocked'] { background: var(--danger-surface); border-color: var(--warning); }
+.room-media-control[data-tone='blocked']:not(:disabled) { cursor: pointer; }
 .room-media-control[data-tone='danger'] { background: #b91c1c; border-color: #f87171; }
 .room-media-control:disabled { opacity: .65; border-style: dashed; }
 .room-media-control:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) {
   .room-media-control:hover:not(:disabled) { border-color: var(--link-strong); }
+  .room-media-control[data-tone='off']:hover:not(:disabled) { background: var(--danger-action); border-color: var(--error); }
+  .room-media-control[data-tone='blocked']:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--warning); }
   .room-media-control[data-tone='danger']:hover { background: #991b1b; }
 }
 .room-chat-unread {
