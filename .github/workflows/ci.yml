@@ -70,6 +70,33 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  room-visual:
+    name: Regresión visual de videollamada
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Probar geometría con proveedor multimedia simulado
+        env:
+          VITE_MEDIA_PROVIDER: legacy
+        run: |
+          npm run test:e2e -- e2e/room-interior.spec.ts -g "regresión visual: controles circulares" --workers=1 --retries=0
+      - name: Publicar evidencias visuales
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-visual-regression
+          path: test-results/
+          if-no-files-found: ignore
+
   sonar:
     name: SonarQube Cloud
     needs: [commitlint, frontend]

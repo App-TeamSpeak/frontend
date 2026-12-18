@@ -19,5 +19,10 @@ export function participantGridLayout(count: number, width: number, height: numb
     );
     if (tile > best.tile) best = { columns, tile };
   }
+  // Short windows use a scrollable grid, never unreadably tiny cameras.
+  if (width > 0 && best.tile < 112) {
+    const columns = Math.max(1, Math.min(total, 3, Math.floor((width + gap) / (112 + gap))));
+    return { columns, tile: Math.floor(Math.min(tileLimits[cameraSize], 112, (width - gap * (columns - 1)) / columns)) };
+  }
   return { ...best, tile: Math.max(0, Math.floor(best.tile)) };
 }

@@ -23,8 +23,8 @@ export function PictureInPictureStrip({ participants, mirrorSelfCamera = false, 
             {participant.cameraTrack && <RoomMediaPlayer track={participant.cameraTrack} muted label={`Cámara de ${participant.name}`} className="absolute inset-0 size-full rounded-[inherit] object-cover" mirrorPreview={participant.active && mirrorSelfCamera} />}
             {participant.sharing && <span className="absolute top-2 left-2 rounded-lg border border-[#226f54] bg-avatar-green px-2.5 py-1 text-[10px] font-semibold text-success shadow-[0_4px_12px_rgb(2_6_23_/_24%)]">Presentando</span>}
             {!participant.cameraTrack && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"><ParticipantAvatar participant={participant} index={index} compact /></div>}
-            <div className="relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5">
-              <p className="min-w-0 truncate text-xs font-semibold">{participant.name}</p>
+            <div className={all ? "participant-card-footer" : "relative mt-auto flex w-full min-w-0 items-end justify-between gap-1.5"}>
+              <p className="participant-name min-w-0 truncate text-xs font-semibold" title={participant.name}>{participant.name}</p>
               <ParticipantIndicators participant={participant} />
             </div>
           </article>

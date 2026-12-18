@@ -161,29 +161,6 @@
     box-shadow: var(--shadow-room-stage);
   }
 
-  .room-media-footer {
-    display: grid;
-    width: 100%;
-    justify-items: center;
-    padding: 0 clamp(0.75rem, 1.6vw, 1.5rem) calc(0.75rem + env(safe-area-inset-bottom));
-  }
-
-  .room-media-toolbar {
-    position: relative;
-    display: flex;
-    width: min(61.625rem, 100%);
-    min-height: 4.25rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    padding: 0.5rem;
-    margin-inline: auto;
-    border: 1px solid rgb(191 219 254 / 22%);
-    border-radius: 1rem;
-    background: rgb(27 38 56 / 82%);
-    box-shadow: var(--shadow-room-toolbar);
-  }
-
   .room-side-panel {
     width: auto;
     height: 100%;
@@ -536,7 +513,6 @@
     .room-stage,
     .participant-card,
     .room-pip-card,
-    .room-media-toolbar > button:not(:disabled),
     .room-header button:not(:disabled),
     .room-header summary,
     .room-side-panel button:not(:disabled),
@@ -625,19 +601,8 @@
       }
     }
 
-    .room-media-toolbar > button[aria-pressed='true']:not(:disabled) {
-      box-shadow: inset 0 1px 0 rgb(248 250 252 / 12%);
-    }
-
-    @media (hover: hover) and (pointer: fine) {
-      .room-media-toolbar > button:not(:disabled):hover {
-        transform: translateY(-1px);
-        box-shadow: 0 4px 12px rgb(2 6 23 / 24%);
-      }
-    }
   }
 
-  .room-media-toolbar > button:not(:disabled):active,
   .room-header button:not(:disabled):active,
   .room-header summary:active,
   .room-side-panel button:not(:disabled):active {
@@ -702,17 +667,6 @@
       border: 0;
       background: transparent;
       padding: 0;
-    }
-
-    .room-media-toolbar {
-      display: grid;
-      width: 100%;
-      min-height: 4.25rem;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 0.5rem;
-      transform: none;
-      border-radius: 0;
-      background: var(--color-surface);
     }
 
     .room-side-panel {
@@ -824,4 +778,62 @@
       line-height: 1.25;
     }
   }
+}
+
+/* One control bar, independent of chat, participants, or screen sharing. */
+.room-media-footer {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  padding: 0 8px max(8px, env(safe-area-inset-bottom));
+}
+.room-media-toolbar {
+  --control-size: clamp(44px, calc((100vw - 80px) / 5), 56px);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--control-size);
+  justify-content: center;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.room-media-control {
+  position: relative;
+  display: grid;
+  width: var(--control-size);
+  height: var(--control-size);
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--control-surface, #263449);
+  color: var(--text);
+}
+.room-media-control > img, .room-media-control > svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.room-share-control > img { filter: brightness(0) invert(1); }
+.room-media-control[data-tone='selected'] { background: #315bcc; border-color: #75bfff; }
+.room-media-control[data-tone='off'] { background: var(--surface); border-color: #fca5a5; border-style: dashed; }
+.room-media-control[data-tone='blocked'] { background: var(--surface); border-color: var(--border-strong); border-style: dashed; }
+.room-media-control[data-tone='danger'] { background: #b91c1c; border-color: #f87171; }
+.room-media-control:disabled { opacity: .65; border-style: dashed; }
+.room-media-control:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) {
+  .room-media-control:hover:not(:disabled) { border-color: var(--link-strong); }
+  .room-media-control[data-tone='danger']:hover { background: #991b1b; }
+}
+.room-chat-unread {
+  position: absolute; inset: -4px -4px auto auto; min-width: 18px; padding: 2px 4px;
+  border-radius: 999px; background: #b91c1c; color: white; font-size: 10px; line-height: 14px;
 }

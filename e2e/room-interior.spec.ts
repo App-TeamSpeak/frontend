@@ -398,7 +398,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
   await captureAllViewports(page, info, mobile, 'interior-confirmado');
   await captureAllViewports(page, info, mobile, 'interior-base');
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => page.locator('.participant-card').first().evaluate(card => getComputedStyle(card).aspectRatio)).toBe('173 / 240');
+  await expect.poll(() => page.locator('.participant-card').first().evaluate(card => getComputedStyle(card).aspectRatio)).toBe('1 / 1');
   await page.screenshot({ path: info.outputPath('interior-cuatro-participantes-390x844.png'), scale: 'css' });
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -1075,5 +1075,132 @@ test('las burbujas conservan simetría, autores y ancho desde dos sesiones', asy
     } finally {
       await page.close();
     }
+  }
+});
+
+test('regresión visual: controles circulares estables y cámaras cuadradas', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(10_000);
+  const permission = page.getByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
+  await page.removeLocatorHandler(permission);
+  await stubRoomMedia(page);
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: baseRoom } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/participants`, route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03'], participantNames: { 'carlos-01': 'Carlos Herrera', 'laura-02': 'Laura Díaz', 'diego-03': 'Diego Rodríguez' } });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+
+  const toolbar = page.getByRole('group', { name: 'Controles multimedia' });
+  const chat = page.getByRole('button', { name: 'Chat', exact: true });
+  const controls = toolbar.locator('button');
+  await expect(permission).toBeVisible();
+  await expect(permission.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeEnabled();
+  await permission.getByRole('button', { name: 'Entrar solo con chat' }).click();
+  await expect(permission).toHaveCount(0);
+  await expect(controls).toHaveCount(5);
+  await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
+  await page.getByRole('button', { name: 'Encender cámara', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Silenciar micrófono', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Apagar cámara', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Compartir pantalla', exact: true })).toBeEnabled();
+
+  const geometry = async () => controls.evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const icon = button.querySelector('img, svg')!.getBoundingClientRect();
+    return { x, y, width, height, iconWidth: icon.width, iconHeight: icon.height, radius: getComputedStyle(button).borderTopLeftRadius };
+  }));
+  const assertControls = async (width: number, height: number, original?: Awaited<ReturnType<typeof geometry>>) => {
+    const actual = await geometry();
+    for (const [index, item] of actual.entries()) {
+      expect(item.width).toBeGreaterThanOrEqual(44);
+      expect(Math.abs(item.width - item.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(item.width - actual[0]!.width)).toBeLessThanOrEqual(1);
+      expect(item.radius).toBe('50%');
+      expect(item.iconWidth).toBe(24);
+      expect(item.iconHeight).toBe(24);
+      expect(item.x).toBeGreaterThanOrEqual(0);
+      expect(item.x + item.width).toBeLessThanOrEqual(width + 1);
+      expect(item.y + item.height).toBeLessThanOrEqual(height + 1);
+      if (index > 0) expect(item.x).toBeGreaterThan(actual[index - 1]!.x + actual[index - 1]!.width);
+      if (original) {
+        expect(Math.abs(item.x - original[index]!.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(item.y - original[index]!.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(item.width - original[index]!.width)).toBeLessThanOrEqual(1);
+        expect(Math.abs(item.height - original[index]!.height)).toBeLessThanOrEqual(1);
+      }
+    }
+    return actual;
+  };
+  const assertSquare = async (selector: string) => {
+    const cards = page.locator(selector);
+    await expect(cards.first()).toBeVisible();
+    await expect.poll(() => cards.evaluateAll(elements => {
+      const sizes = elements.map(el => el.getBoundingClientRect());
+      return sizes.every(size => size.width >= 96 && Math.abs(size.width - size.height) <= 1 && Math.abs(size.width - sizes[0]!.width) <= 1);
+    })).toBe(true);
+  };
+
+  for (const [width, height] of [[320, 640], [375, 667], [390, 844], [768, 1024], [800, 360], [1440, 900], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    if (await chat.getAttribute('aria-expanded') === 'true') await chat.click();
+    const baseline = await assertControls(width, height);
+    await assertSquare('.participant-card');
+    await chat.click();
+    await assertControls(width, height, baseline);
+    await chat.click();
+    await page.getByRole('button', { name: 'Compartir pantalla', exact: true }).click();
+    await expect(page.locator('.room-presentation-frame')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Participantes/ })).toHaveAttribute('aria-selected', 'true');
+    await assertSquare('.room-panel-participants .room-pip-card');
+    const selector = page.getByRole('combobox', { name: 'Tamaño de cámaras' });
+    for (const size of ['compactas', 'grandes', 'medianas']) {
+      await selector.selectOption(size);
+      await assertSquare('.room-panel-participants .room-pip-card');
+      await assertControls(width, height, baseline);
+    }
+    await page.getByRole('tab', { name: /^Chat/ }).click();
+    await assertControls(width, height, baseline);
+    const input = page.getByLabel('Mensaje para la sala');
+    await input.fill('Borrador');
+    await expect(page.getByRole('button', { name: 'Enviar mensaje' })).toBeEnabled();
+    const history = page.getByRole('region', { name: 'Historial de mensajes' });
+    expect(await history.evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(60);
+    const form = input.locator('..');
+    expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.getByRole('tab', { name: /Participantes/ }).click();
+    await page.getByRole('tab', { name: /^Chat/ }).click();
+    await expect(input).toHaveValue('Borrador');
+    await assertControls(width, height, baseline);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if ([375, 1440].includes(width)) {
+      await page.screenshot({ path: info.outputPath(`regresion-chat-${width}.png`), scale: 'css' });
+      const localPlayer = await page.getByLabel('Pantalla de Ana Martínez · Tú', { exact: true }).elementHandle();
+      await page.evaluate(() => {
+        const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+        emit('screen:state', { fromUserId: 'carlos-01', payload: { sharing: true } });
+        emit('screen:state', { fromUserId: 'laura-02', payload: { sharing: true } });
+      });
+      await expect(page.locator('.room-presentation-tile')).toHaveCount(3);
+      await page.getByRole('button', { name: 'Vista enfocada', exact: true }).click();
+      await assertControls(width, height, baseline);
+      expect(await localPlayer!.evaluate(el => el === document.querySelector('[aria-label="Pantalla de Ana Martínez · Tú"]'))).toBe(true);
+      await page.evaluate(() => {
+        const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+        emit('screen:state', { fromUserId: 'carlos-01', payload: { sharing: false } });
+        emit('screen:state', { fromUserId: 'laura-02', payload: { sharing: false } });
+      });
+      await expect(page.locator('.room-presentation-tile')).toHaveCount(1);
+    }
+    await page.getByRole('button', { name: 'Dejar de compartir', exact: true }).click();
+    await expect(page.locator('.room-presentation-frame')).toHaveCount(0);
+    await assertControls(width, height, baseline);
   }
 });
