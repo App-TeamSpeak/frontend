@@ -17,6 +17,10 @@ describe('participantGridLayout', () => {
     expect(participantGridLayout(1, 1000, 800, 'grandes').tile).toBe(500);
   });
 
+  it('uses scrollable readable tiles in a short stage', () => {
+    expect(participantGridLayout(4, 320, 60, 'medianas')).toEqual({ columns: 2, tile: 112 });
+    expect(participantGridLayout(1, 90, 50, 'grandes')).toEqual({ columns: 1, tile: 90 });
+  });
   it('handles an unmeasured stage', () => {
     expect(participantGridLayout(4, 0, -48, 'medianas').tile).toBe(0);
   });

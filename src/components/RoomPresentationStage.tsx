@@ -87,8 +87,11 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = presentations.find(presentation => presentationKey(presentation) === selectedId);
   const focused = presentations.length > 1 && Boolean(selected);
-  const columns = focused ? Math.max(1, Math.min(presentations.length - 1, Math.floor(size.width / 128)))
-    : presentationGridColumns(presentations.length, size.width, size.height);
+  // Reserve enough width for each presentation's controls, including in
+  // focused mode on narrow phones. Extra presentations remain scrollable.
+  const maxColumns = Math.max(1, Math.floor((size.width + 8) / 248));
+  const columns = focused ? Math.min(Math.max(1, presentations.length - 1), maxColumns)
+    : Math.min(maxColumns, presentationGridColumns(presentations.length, size.width, size.height));
   const rows = Math.ceil(presentations.length / columns);
 
   useEffect(() => {
