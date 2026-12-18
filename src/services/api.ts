@@ -92,6 +92,45 @@ async function sessionToken(user: NonNullable<typeof firebaseAuth.currentUser>, 
   }
 }
 
+const transientServiceStatuses = [502, 503, 504];
+function waitForReadRetry(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const cancel = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+async function fetchApiRead(url: string, init: RequestInit, isCurrent: () => boolean): Promise<Response> {
+  const retryDelay = () => 750 + Math.random() * 500;
+  // A network/CORS error without an offline signal is ambiguous. Never label
+  // it as the user's internet, and never retry a mutation here.
+  const canRetry = () => !init.signal?.aborted && navigator.onLine !== false;
+  let delay = retryDelay();
+  try {
+    const response = await fetch(url, init);
+    if (!transientServiceStatuses.includes(response.status) || !canRetry()) return response;
+    const retryAfter = Number(response.headers?.get('Retry-After'));
+    if (retryAfter > 0 && retryAfter <= 3) delay = Math.max(delay, retryAfter * 1000);
+    else if (retryAfter > 3) return response; // Do not retry sooner than the service asks.
+    void response.body?.cancel().catch(() => undefined);
+  } catch (error) {
+    if (!(error instanceof TypeError) || !canRetry()) throw error;
+  }
+  await waitForReadRetry(delay, init.signal);
+  init.signal?.throwIfAborted();
+  if (!isCurrent()) throw authRequired();
+  return fetch(url, init);
+}
+
 async function requestEnvelope<T>(path: string, init: RequestInit = {}, user = firebaseAuth.currentUser, retried = false, expectedStatus?: number | ((status: number, data: unknown) => boolean), refreshSession = true, statusToken?: string, allowSignedOutResponse = false): Promise<{ data: T; pagination?: unknown }> {
   if (!statusToken && (!user || firebaseAuth.currentUser !== user)) throw authRequired();
   init.signal?.throwIfAborted();
@@ -101,7 +140,11 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}, user = f
   if (init.body) headers.set('Content-Type', 'application/json');
   if (!statusToken && firebaseAuth.currentUser !== user) throw authRequired();
   init.signal?.throwIfAborted();
-  const response = await fetch(`${apiUrl}${path}`, { ...init, headers, cache: 'no-store' });
+  const options: RequestInit = { ...init, headers, cache: 'no-store' };
+  const url = `${apiUrl}${path}`;
+  const response = (init.method ?? 'GET') === 'GET' && !statusToken
+    ? await fetchApiRead(url, options, () => firebaseAuth.currentUser === user)
+    : await fetch(url, options);
   let body: unknown = null;
   try { body = await response.json(); } catch {
     if (response.status !== 401) throw new ApiError(response.status, invalidResponse);

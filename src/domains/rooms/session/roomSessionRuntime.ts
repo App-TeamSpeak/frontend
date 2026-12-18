@@ -233,7 +233,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         if (!valid()) return;
         setStatus('error');
         setCanRetry(!(error instanceof ApiError) || !['AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE', 'ROOM_NOT_FOUND', 'ROOM_ACCESS_DENIED'].includes(error.code));
-        setNotice(roomError(error, 'No pudimos cargar la sala. Revisa tu conexión e inténtalo de nuevo.'));
+        setNotice(roomError(error, navigator.onLine === false ? 'Sin conexión a internet. Reintenta cuando regrese la red.' : 'No pudimos cargar la sala. Inténtalo de nuevo en unos momentos.'));
         return;
       }
 
@@ -563,7 +563,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               onRoomState: state => {
                 if (!isCurrentManager()) return;
                 diagnostics?.roomEvent('provider-state', { state });
-                if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
+                if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Recuperando el audio y video…' });
                 else if (state === 'joined') {
                   mediaRecoveryFailures = 0;
                   setMediaProviderReady(true);

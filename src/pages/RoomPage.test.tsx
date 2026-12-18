@@ -660,15 +660,25 @@ describe('RoomPage', () => {
     expect(screen.queryByText(/Usuario uidLong|Nombre antiguo/)).not.toBeInTheDocument();
   });
 
-  it('ofrece reintento manual durante la recuperación automática sin recargar la sala', async () => {
+  it('distingue una caída del servicio de una pérdida real de internet sin recargar la sala', async () => {
     mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
     renderRoom();
     await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect_error', expect.any(Function)));
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     act(() => listeners.connect_error({}));
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
-    expect(mocks.getRoom).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/La conexión se interrumpió/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Servicio temporalmente no disponible' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+    const online = vi.spyOn(navigator, 'onLine', 'get');
+    try {
+      online.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event('offline')));
+      expect(screen.getByRole('heading', { name: 'Reconectando a la llamada' })).toBeVisible();
+      expect(screen.getByText('Sin conexión a internet. La llamada se reanudará automáticamente cuando regrese la red.')).toBeVisible();
+      online.mockReturnValue(true);
+      act(() => window.dispatchEvent(new Event('online')));
+      expect(screen.getByRole('heading', { name: 'Servicio temporalmente no disponible' })).toBeVisible();
+      expect(mocks.getRoom).toHaveBeenCalledTimes(1);
+    } finally { online.mockRestore(); }
   });
 
   it('permite volver a intentar la carga inicial después de un fallo de red', async () => {
@@ -1346,7 +1356,7 @@ describe('RoomPage', () => {
       listeners.disconnect('transport close');
       listeners['room:joined']({ roomId: 'room-1' });
     });
-    expect(screen.getAllByText('Reconectando…')[0]).toBeVisible();
+    expect(screen.getAllByText('Servicio no disponible')[0]).toBeVisible();
     act(() => {
       mocks.socket.connected = true;
       listeners.connect();
@@ -1561,7 +1571,7 @@ describe('RoomPage', () => {
       for (let attempt = 0; attempt < 5; attempt++) {
         act(() => vi.advanceTimersByTime(15000));
         act(() => { mocks.socket.active = false; listeners.connect_error({}); });
-        expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+        expect(screen.getByText('Esperando al servicio en tiempo real…')).toBeVisible();
         expect(screen.queryByRole('button', { name: 'Reintentar conexión' })).not.toBeInTheDocument();
       }
       act(() => vi.advanceTimersByTime(15000));
@@ -1589,7 +1599,7 @@ describe('RoomPage', () => {
       vi.mocked(firebaseAuth.currentUser!.getIdToken).mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'auth/network-request-failed' }));
       await act(async () => { auth(callback); });
       expect(callback).not.toHaveBeenCalled();
-      expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+      expect(screen.getByText('Esperando al servicio en tiempo real…')).toBeVisible();
       act(() => vi.advanceTimersByTime(15000));
       await act(async () => { auth(callback); });
       expect(callback).toHaveBeenCalledWith({ token: 'token' });
@@ -1637,7 +1647,7 @@ describe('RoomPage', () => {
       const staleAck = mocks.socket.emit.mock.calls.filter(([event]) => event === 'room:join').at(-1)![2];
       act(() => vi.advanceTimersByTime(12000));
       act(() => staleAck({ ok: true }));
-      expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+      expect(screen.getByText('Esperando al servicio en tiempo real…')).toBeVisible();
       act(() => vi.advanceTimersByTime(15000));
       act(() => {
         mocks.socket.connected = true;
@@ -2328,15 +2338,15 @@ describe('RoomPage', () => {
       mocks.socket.connected = false;
       listeners.disconnect('transport close');
     });
-    expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+    expect(screen.getByText('Esperando al servicio en tiempo real…')).toBeVisible();
 
     act(() => {
       mocks.socket.active = false;
       listeners.disconnect('io server disconnect');
     });
-    expect(screen.getByText('Restableciendo conexión con la sala…')).toBeVisible();
+    expect(screen.getByText('Esperando al servicio en tiempo real…')).toBeVisible();
     act(() => listeners['error:message']({ code: 'ROOM_ACCESS_DENIED' }));
-    expect(screen.getByText('Sin conexión. No es posible enviar mensajes.')).toBeVisible();
+    expect(screen.getByText('El chat no está disponible. No es posible enviar mensajes.')).toBeVisible();
   });
 
   it('conserva borrador y alerta ante desconexión en vuelo, envíos concurrentes y paginación en el mismo batch', async () => {

@@ -107,8 +107,8 @@ test('ingreso distingue conexión, sincronización, reconexión y error con rein
   await page.screenshot({ path: info.outputPath(`room-connection-joined-${mobile ? 'mobile' : 'desktop'}.png`), fullPage: true });
 
   await page.evaluate(() => (window as unknown as { __entryEmit: (event: string, payload?: unknown) => void }).__entryEmit('disconnect', 'transport close'));
-  await expect(state).toHaveAttribute('data-connection-phase', 'reconnecting');
-  await expect(state.getByRole('heading', { name: 'Reconectando a la llamada' })).toBeVisible();
+  await expect(state).toHaveAttribute('data-connection-phase', 'service-unavailable');
+  await expect(state.getByRole('heading', { name: 'Servicio temporalmente no disponible' })).toBeVisible();
   await page.evaluate(() => (window as unknown as { __entryFailReconnect: () => void }).__entryFailReconnect());
   await expect(state).toHaveAttribute('data-connection-phase', 'error');
   await expect(state.getByRole('alert')).toContainText('No pudimos restablecer la conexión en tiempo real.');

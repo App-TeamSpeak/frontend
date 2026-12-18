@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Socket } from 'socket.io-client';
 import { api, type Room } from '../../../services/api';
 import type { AuthUser } from '../../../services/auth';
@@ -11,6 +11,20 @@ import { useRoomChat } from './useRoomChat';
 import { useRoomMediaControls, type RoomMediaControlSession } from './useRoomMediaControls';
 import { startRoomSession } from '../session/roomSessionRuntime';
 import { RoomLifecycleLease } from '../lifecycle/roomLifecycleLease';
+
+const browserOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+function subscribeNetwork(notify: () => void) {
+  window.addEventListener('online', notify);
+  window.addEventListener('offline', notify);
+  window.addEventListener('pageshow', notify);
+  document.addEventListener('visibilitychange', notify);
+  return () => {
+    window.removeEventListener('online', notify);
+    window.removeEventListener('offline', notify);
+    window.removeEventListener('pageshow', notify);
+    document.removeEventListener('visibilitychange', notify);
+  };
+}
 
 export function useRoomSession({ roomId, account }: { roomId: string; account: AuthUser | null }) {
   const configuredMediaProvider = import.meta.env.VITE_MEDIA_PROVIDER as string | undefined;
@@ -25,6 +39,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const [retry, setRetry] = useState(0);
   const [canRetry, setCanRetry] = useState(false);
   const [realtime, setRealtime] = useState<'connecting' | 'joining' | 'joined' | 'reconnecting' | 'error'>('connecting');
+  const networkOffline = useSyncExternalStore(subscribeNetwork, browserOffline, () => false);
   const [participantsSynced, setParticipantsSynced] = useState(false);
   const [mediaOwner, setMediaOwner] = useState(true);
   const [mediaProviderReady, setMediaProviderReady] = useState(false);
@@ -92,7 +107,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
     roster.applyRemoteTracks, roster.refreshProfiles]);
 
   const connected = realtime === 'joined';
-  const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: 'Reconectando…', error: 'Realtime no disponible' }[realtime];
+  const realtimeLabel = { connecting: 'Conectando…', joining: 'Confirmando ingreso…', joined: 'EN VIVO', reconnecting: networkOffline ? 'Reconectando…' : 'Servicio no disponible', error: 'Realtime no disponible' }[realtime];
   function useChatOnly() {
     mediaControls.cancelPendingCapture();
     setAvChoice('chat');
@@ -123,7 +138,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   return {
     account: user,
     room: { room, status, notice, currentUserId },
-    connection: { realtime, realtimeLabel, connected: realtime === 'joined', canRetry, retryJoin: () => { if (realtime === 'reconnecting') retryTransportRef.current?.(); else setRetry(value => value + 1); } },
+    connection: { realtime, realtimeLabel, networkOffline, connected: realtime === 'joined', canRetry, retryJoin: () => { if (realtime === 'reconnecting') retryTransportRef.current?.(); else setRetry(value => value + 1); } },
     presence: { roster, participants, synced: participantsSynced },
     media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
     chat,

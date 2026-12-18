@@ -36,6 +36,53 @@ describe('API client contract', () => {
     auth.currentUser?.getIdToken.mockClear();
   });
 
+  it('recovers a transient proxy 503 with one jittered read retry', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('Unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.listRooms()).resolves.toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers from an ambiguous browser transport error but does not retry a mutation', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response('Unavailable', { status: 503 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.listRooms()).resolves.toEqual([]);
+    await expect(api.createRoom({ name: 'Sala' })).rejects.toMatchObject({ status: 503 });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('cancels a pending read retry when the caller aborts', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response('Unavailable', { status: 503 }));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const pending = api.listRooms(controller.signal);
+    const result = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    controller.abort();
+    await result;
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('respects a service retry-after beyond the interactive retry window', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response('Unavailable', { status: 503, headers: { 'Retry-After': '10' } }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.listRooms()).rejects.toMatchObject({ status: 503 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry a read when the browser confirms it is offline', async () => {
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+      vi.stubGlobal('fetch', fetch);
+      await expect(api.listRooms()).rejects.toBeInstanceOf(TypeError);
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally { offline.mockRestore(); }
+  });
+
   it('sends bearer headers, JSON bodies and normalizes room/message identifiers', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, status: 201, json: async () => ({ success: true, data: { roomId: 'room-1', name: 'Sala', ownerId: 'u1' } }) });
     vi.stubGlobal('fetch', fetch);

@@ -30,6 +30,10 @@ describe('roomError', () => {
     }
   });
 
+  it.each([502, 503, 504])('identifica el estado %s como problema del servicio, no de la red local', status => {
+    expect(roomError(new ApiError(status, { success: false, code: 'INVALID_RESPONSE', message: 'proxy' }), fallback)).toContain('servicio no está disponible');
+  });
+
   it('devuelve el fallback para errores que no son ApiError', () => {
     for (const error of [new Error('fallo de red'), 'error plano', null, undefined, { code: 'ROOM_NOT_FOUND' }]) {
       expect(roomError(error, fallback)).toBe(fallback);

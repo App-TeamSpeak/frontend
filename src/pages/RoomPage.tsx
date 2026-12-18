@@ -68,7 +68,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const chatToggleRef = useRef<HTMLButtonElement>(null);
   const session = useRoomSession({ roomId, account: user });
   const { room, status, notice, currentUserId } = session.room;
-  const { realtime, realtimeLabel, connected, canRetry, retryJoin } = session.connection;
+  const { realtime, realtimeLabel, connected, networkOffline, canRetry, retryJoin } = session.connection;
   const { roster, participants, synced: participantsSynced } = session.presence;
   const {
     mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks,
@@ -142,9 +142,9 @@ function RoomView({ roomId }: { roomId: string }) {
   const chatStatus = chat.outgoing.sendingCount > 0
     ? { text: 'Enviando mensaje…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
     : realtime === 'reconnecting'
-      ? { text: 'Restableciendo conexión con la sala…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
+      ? { text: networkOffline ? 'Sin conexión a internet. Esperando la red…' : 'Esperando al servicio en tiempo real…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
       : realtime === 'error'
-        ? { text: 'Sin conexión. No es posible enviar mensajes.', className: 'mt-2 text-xs text-error' }
+        ? { text: 'El chat no está disponible. No es posible enviar mensajes.', className: 'mt-2 text-xs text-error' }
         : chat.state.catchupStatus === 'loading'
           ? { text: 'Sincronizando historial de mensajes…', className: 'mt-2 text-xs text-warning', role: 'status' as const }
           : chat.state.catchupStatus === 'error'
@@ -170,7 +170,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const recoveringAv = meteredRetryAvailable || peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
   const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);
   const activeAv = expectedPeerIds.length > 0 && expectedPeerIds.every(id => connectionStates[id] === 'connected' && !degradedPeers.includes(id));
-  const avLabel = !mediaOwner ? 'Audio y vídeo activos en otra pestaña' : recoveringAv ? 'Reconectando A/V…'
+  const avLabel = !mediaOwner ? 'Audio y vídeo activos en otra pestaña' : recoveringAv ? 'Recuperando A/V…'
     : blockedDevices.length === 2 ? 'Solo chat · A/V sin permiso'
     : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
     : activeAv ? 'WebRTC activo'
@@ -205,7 +205,7 @@ function RoomView({ roomId }: { roomId: string }) {
   });
   const panelTabbed = (Boolean(presenter) && !presentationPanelDismissed) || roomPanelOpen || showChat;
   const connectionPhase: RoomConnectionPhase | null = realtime === 'error' ? 'error'
-    : realtime === 'reconnecting' ? 'reconnecting'
+    : realtime === 'reconnecting' ? (networkOffline ? 'reconnecting' : 'service-unavailable')
       : realtime === 'joining' ? 'syncing-participants'
         : connected && !participantsSynced ? 'syncing-participants'
           : (realtime === 'connecting' || (connected && mediaOwner)) && !mediaProviderReady && !mediaNotice ? 'preparing-media'
@@ -218,7 +218,7 @@ function RoomView({ roomId }: { roomId: string }) {
       : connectionPhase === 'connecting' && mediaNotice ? `Audio y video no disponibles. ${mediaNotice.text} La conexión de sala continúa.`
         : undefined;
   const connectionBannerMessage = realtime === 'error' ? (notice || 'No se pudo conectar con la llamada.')
-    : realtime === 'reconnecting' || (realtime === 'connecting' && participantsSynced) ? 'Reconectando a la llamada…'
+    : realtime === 'reconnecting' || (realtime === 'connecting' && participantsSynced) ? (networkOffline ? 'Reconectando a la llamada…' : 'Esperando al servicio en tiempo real…')
       : realtime === 'joining' ? 'Sincronizando participantes…'
         : connected && mediaOwner && !mediaProviderReady ? mediaNotice?.text ?? 'Preparando audio y video…'
           : '';
@@ -253,9 +253,9 @@ function RoomView({ roomId }: { roomId: string }) {
         onCancel={visibleAvDialog === 'leave' || (visibleAvDialog === 'guide' && (mic || camera)) ? session.actions.dismissAvDialog : useChatOnly}
         onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
       />}<div className={`${roomContentClass} ${presenter ? 'room-content--presenting' : ''} ${panelTabbed ? 'room-content--panel-open' : ''}`}><div className={`${roomStageClass} focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-[-3px]`} role="region" aria-labelledby="participants-title" tabIndex={0}><div className="flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter || !participantsSynced ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes{participantsSynced && <span aria-hidden="true"> · {participants.length}</span>}</h2>
-      {showConnectionBanner ? <RoomConnectionBanner message={connectionBannerMessage} error={realtime === 'error'} canRetry={canRetry} onRetry={retryJoin} /> : connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
+      {showConnectionBanner ? <RoomConnectionBanner message={connectionBannerMessage} error={realtime === 'error'} canRetry={canRetry && realtime === 'error'} onRetry={retryJoin} /> : connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
       </div>{roster.announcement && <p className={`room-presence-notice mx-auto mb-3 w-fit max-w-full rounded-xl border px-3 py-2 text-center text-xs ${roster.announcement.kind === 'join' ? 'border-[#226f54] bg-avatar-green text-success' : 'border-border bg-subtle text-muted'}`} data-presence-notice={roster.announcement.kind} aria-hidden="true">{roster.announcement.text}</p>}
-      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{presentationAnnouncement}</p>{showConnectionState && connectionPhase ? <RoomConnectionState phase={connectionPhase} detail={connectionStateDetail} canRetry={canRetry} onRetry={retryJoin} onCancel={() => setAvDialog('leave')} onContinueChat={session.actions.useChatOnly} /> : <>{presenter ? (
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true" aria-label="Anuncios de participantes">{roster.announcement?.text}</p>{connected && <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">Micrófono {mic ? 'activado' : 'silenciado'}. Cámara {camera ? 'encendida' : 'apagada'}.{sharing ? ' Compartiendo pantalla.' : ''}</p>}<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{presentationAnnouncement}</p>{showConnectionState && connectionPhase ? <RoomConnectionState phase={connectionPhase} detail={connectionStateDetail} canRetry={canRetry && realtime === 'error'} onRetry={retryJoin} onCancel={() => setAvDialog('leave')} onContinueChat={session.actions.useChatOnly} /> : <>{presenter ? (
         <RoomPresentationStage externalPanel cameraSize={cameraSize} onCameraSizeChange={setCameraSize} presentations={presenters.map(participant => ({ participant, screenTrack: participant.active ? tracksFor(participant)?.screen : liveTrack(tracksFor(participant)?.screen) }))} participants={thumbnails} mirrorSelfCamera={mirrorSelfCamera} />
       ) : (
         <RoomParticipantGrid key={roomId} cameraSize={cameraSize} onCameraSizeChange={setCameraSize} participants={thumbnails} panelOpen={panelTabbed} mirrorSelfCamera={mirrorSelfCamera} />

@@ -7,6 +7,7 @@ export type RoomConnectionPhase =
   | 'syncing-participants'
   | 'preparing-media'
   | 'reconnecting'
+  | 'service-unavailable'
   | 'error'
   | 'media-unavailable';
 
@@ -45,12 +46,17 @@ const phaseCopy: Record<RoomConnectionPhase, { title: string; detail: string; lo
   },
   reconnecting: {
     title: 'Reconectando a la llamada',
-    detail: 'La conexión se interrumpió. Revisa tu conexión mientras intentamos restablecerla.',
+    detail: 'Sin conexión a internet. La llamada se reanudará automáticamente cuando regrese la red.',
+    loading: true,
+  },
+  'service-unavailable': {
+    title: 'Servicio temporalmente no disponible',
+    detail: 'Intentamos recuperar la sesión automáticamente.',
     loading: true,
   },
   error: {
     title: 'No se pudo conectar con la llamada',
-    detail: 'Revisa tu conexión e inténtalo de nuevo.',
+    detail: 'Inténtalo de nuevo en unos momentos.',
     loading: false,
   },
   'media-unavailable': {

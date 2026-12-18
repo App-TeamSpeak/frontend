@@ -448,7 +448,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__disconnect', { active: true, reason: 'transport close' });
   });
-  await expect(page.getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-reconexion');
 
   // Desconexión recuperable con botón Reintentar conexión
@@ -625,7 +625,7 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
     await expectStableMediaFooter(page, `${count} participantes`);
   }
   await page.evaluate(() => (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer('__disconnect', { active: true, reason: 'transport close' }));
-  await expect(page.locator('.room-header').getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.locator('.room-header').getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
   await expectStableMediaFooter(page, 'reconexión');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;

@@ -70,6 +70,15 @@ describe('US-04', () => {
     expect(await screen.findByRole('link', { name: 'Completar perfil' })).toHaveAttribute('href', '/completar-username');
   });
 
+  it('distinguishes the API outage from the user being offline', async () => {
+    mocks.getProfile.mockRejectedValueOnce(error(503, 'INVALID_RESPONSE'));
+    openProfile();
+    expect(await screen.findByRole('alert')).toHaveTextContent('El servicio no está disponible temporalmente');
+    expect(screen.queryByText(/Sin conexión a internet/)).not.toBeInTheDocument();
+    click('Reintentar');
+    expect(await screen.findByText(profile.email)).toBeVisible();
+  });
+
   it('reports invalid session without hiding it as an incomplete profile', async () => {
     mocks.getProfile.mockRejectedValueOnce(error(401, 'AUTH_INVALID'));
     openProfile();
