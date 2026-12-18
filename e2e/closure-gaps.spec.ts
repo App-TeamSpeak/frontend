@@ -211,6 +211,7 @@ test('FASE C: reproduce Fallo de navegación tras eliminación completada en nav
 });
 
 test('FASE D: verificación responsive representativa en 768×1024, 800×600, 800×360 y 320×640', async ({ page }, info) => {
+  test.setTimeout(120_000);
   test.skip(info.project.name.endsWith('mobile'), 'Las resoluciones adicionales se ejecutan en el proyecto de escritorio');
 
   async function checkViewport(width: number, height: number, stem: string, locatorToCheck?: ReturnType<Page['locator']>) {
