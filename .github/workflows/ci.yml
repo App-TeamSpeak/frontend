@@ -84,7 +84,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- e2e/room-interior.spec.ts -g "regresión visual: controles circulares" --workers=1
+      - run: |
+          npm run test:e2e -- e2e/room-interior.spec.ts -g "regresión visual: controles circulares" --workers=1
       - name: Publicar evidencias visuales
         if: always()
         uses: actions/upload-artifact@v4
