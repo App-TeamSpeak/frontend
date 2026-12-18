@@ -28,9 +28,11 @@ describe('RoomPresentationStage', () => {
     const cameraPlayer = screen.getByLabelText('Cámara de Persona 1') as HTMLVideoElement;
     await waitFor(() => expect(screenPlayer.srcObject && cameraPlayer.srcObject).toBeTruthy());
     const streams = [screenPlayer.srcObject, cameraPlayer.srcObject];
-    fireEvent.change(screen.getByRole('combobox', { name: 'Tamaño de cámaras' }), { target: { value: 'compactas' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Tamaño de cámaras' }), { target: { value: 'grandes' } });
-    expect(screen.getByRole('combobox', { name: 'Tamaño de cámaras' })).toHaveValue('grandes');
+    fireEvent.click(screen.getByRole('button', { name: /^Tamaño de cámaras:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Compactas$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Tamaño de cámaras:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Grandes$/ }));
+    expect(screen.getByRole('button', { name: 'Tamaño de cámaras: Grandes' })).toBeInTheDocument();
     expect(screen.getByLabelText('Pantalla de Persona 1')).toBe(screenPlayer);
     expect(screen.getByLabelText('Cámara de Persona 1')).toBe(cameraPlayer);
     expect([screenPlayer.srcObject, cameraPlayer.srcObject]).toEqual(streams);
@@ -62,8 +64,9 @@ describe('RoomPresentationStage', () => {
     const streams = players.map(player => player.srcObject);
     fireEvent.click(screen.getByRole('group', { name: 'Seleccionar presentación' }).querySelectorAll('button')[1]!);
     expect(screen.getByRole('button', { name: 'Vista enfocada' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Tamaño de cámaras' }), { target: { value: 'compactas' } });
-    expect(screen.getByRole('combobox', { name: 'Tamaño de cámaras' })).toHaveValue('compactas');
+    fireEvent.click(screen.getByRole('button', { name: /^Tamaño de cámaras:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Compactas$/ }));
+    expect(screen.getByRole('button', { name: 'Tamaño de cámaras: Compactas' })).toBeInTheDocument();
     expect(screen.getAllByLabelText(/Pantalla de|Cámara de/)).toEqual(players);
     expect(players.map(player => player.srcObject)).toEqual(streams);
     fireEvent.click(screen.getByRole('button', { name: 'Cuadrícula' }));

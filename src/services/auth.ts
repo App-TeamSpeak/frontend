@@ -22,6 +22,22 @@ const invalidProfileCodes = new Set([
 let session: ProfileSession | undefined;
 let signingOut = false;
 const deletionInFlight = new WeakSet<User>();
+let persistenceReady: Promise<void> | undefined;
+const verificationRequests = new WeakMap<User, Promise<void>>();
+const registrationDeliveries = new WeakMap<User, Promise<'sent' | 'failed'>>();
+
+function sendVerification(user: User) {
+  const existing = verificationRequests.get(user);
+  if (existing) return existing;
+  const request = sendEmailVerification(user).finally(() => verificationRequests.delete(user));
+  verificationRequests.set(user, request);
+  return request;
+}
+
+export function registrationVerification(uid: string) {
+  const user = firebaseAuth.currentUser;
+  return user?.uid === uid ? registrationDeliveries.get(user) : undefined;
+}
 
 function currentSession(user: User): ProfileSession {
   if (signingOut || user !== firebaseAuth.currentUser) throw new AuthError('AUTH_REQUIRED', 'Inicia sesión para continuar.');
@@ -55,7 +71,14 @@ function savePending(value: PendingProfile) { sessionStorage.setItem(pendingKey,
 function readPending(): PendingProfile { try { return JSON.parse(sessionStorage.getItem(pendingKey) ?? '{}') as PendingProfile; } catch { return { nombre: '', apellido: '' }; } }
 function mapAuthError(error: unknown): never { if (error instanceof ApiError) throw error; const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'AUTH_ERROR'; const messages: Record<string, string> = { 'auth/email-already-in-use': 'Este correo ya está registrado. Inicia sesión.', 'auth/invalid-email': 'Introduce un correo electrónico válido.', 'auth/invalid-credential': 'Verifica tu correo y contraseña.', 'auth/weak-password': 'La contraseña debe tener al menos 6 caracteres.', 'auth/operation-not-allowed': 'El registro con correo y contraseña no está habilitado en Firebase.', 'auth/admin-restricted-operation': 'El registro con correo y contraseña está restringido en Firebase.', 'auth/invalid-api-key': 'La configuración pública de Firebase no es válida.', 'auth/internal-error': 'Firebase no pudo completar la operación. Revisa la configuración de Authentication.', 'auth/network-request-failed': 'No pudimos conectar con Firebase. Revisa tu conexión e inténtalo de nuevo.', 'auth/popup-closed-by-user': 'Cerraste la ventana de Google antes de terminar.', 'auth/too-many-requests': 'Hay demasiados intentos. Espera unos minutos e inténtalo de nuevo.', 'auth/requires-recent-login': 'Vuelve a iniciar sesión para confirmar esta acción.' }; throw new AuthError(code, messages[code] ?? 'No pudimos completar la autenticación. Inténtalo de nuevo.'); }
 
-export async function configureAuth() { assertFirebaseConfiguration(); await setPersistence(firebaseAuth, browserLocalPersistence); }
+export async function configureAuth() {
+  assertFirebaseConfiguration();
+  persistenceReady ??= setPersistence(firebaseAuth, browserLocalPersistence).catch(error => {
+    persistenceReady = undefined;
+    throw error;
+  });
+  await persistenceReady;
+}
 export function subscribeToAuth(callback: (user: AuthUser | null) => void, onIdentityChange?: () => void) {
   let active = true;
   let generation = 0;
@@ -82,7 +105,18 @@ export function subscribeToAuth(callback: (user: AuthUser | null) => void, onIde
 }
 export function currentFirebaseUser() { return firebaseAuth.currentUser; }
 export async function refreshCurrentUser() { const user = firebaseAuth.currentUser; if (!user) return null; await user.reload(); await user.getIdToken(true); return user; }
-export async function registerUser(input: { nombre: string; apellido: string; email: string; password: string }) { try { await configureAuth(); const credential = await createUserWithEmailAndPassword(firebaseAuth, input.email.trim(), input.password); savePending({ nombre: input.nombre.trim(), apellido: input.apellido.trim() }); await sendEmailVerification(credential.user); return { user: profileUser(credential.user) }; } catch (error) { return mapAuthError(error); } }
+export async function registerUser(input: { nombre: string; apellido: string; email: string; password: string }) {
+  try {
+    await configureAuth();
+    const { user } = await createUserWithEmailAndPassword(firebaseAuth, input.email.trim(), input.password);
+    savePending({ nombre: input.nombre.trim(), apellido: input.apellido.trim() });
+    // The account exists; track delivery independently so a slow mail service
+    // cannot strand the user on a form that would create the account again.
+    const delivery = sendVerification(user).then(() => 'sent' as const, () => 'failed' as const);
+    registrationDeliveries.set(user, delivery);
+    return { user: profileUser(user) };
+  } catch (error) { return mapAuthError(error); }
+}
 export async function loginUser(input: { email: string; password: string }) {
   try {
     await configureAuth();
@@ -300,7 +334,7 @@ export async function deleteUserAccount(token: string) {
     deletionInFlight.delete(user);
   }
 }
-export async function resendVerification() { try { if (!firebaseAuth.currentUser) throw new AuthError('AUTH_REQUIRED', 'Inicia sesión para continuar.'); await sendEmailVerification(firebaseAuth.currentUser); } catch (error) { return mapAuthError(error); } }
+export async function resendVerification() { try { if (!firebaseAuth.currentUser) throw new AuthError('AUTH_REQUIRED', 'Inicia sesión para continuar.'); await sendVerification(firebaseAuth.currentUser); } catch (error) { return mapAuthError(error); } }
 export async function resetPassword(email: string) { try { assertFirebaseConfiguration(); await sendPasswordResetEmail(firebaseAuth, email.trim()); } catch (error) { return mapAuthError(error); } }
 export async function logoutUser() {
   signingOut = true;

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
@@ -270,6 +270,22 @@ describe('US-05', () => {
       entropy.mockRestore();
       status.mockRestore();
     }
+  });
+
+  it('consulta pronto un recibo pendiente sin repetir el DELETE', async () => {
+    mocks.deleteAccount.mockResolvedValueOnce({ status: 'pending' });
+    const status = vi.spyOn(api, 'getDeletionStatus').mockResolvedValueOnce({ status: 'completed' });
+    try {
+      openProfile();
+      fireEvent.click(await screen.findByRole('button', { name: 'Eliminar cuenta' }));
+      fireEvent.click(screen.getByRole('checkbox'));
+      click('Eliminar mi cuenta');
+      expect(await screen.findByText(/eliminación aún está pendiente/)).toBeVisible();
+      expect(mocks.logout).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible(), { timeout: 1_800 });
+      expect(status).toHaveBeenCalledOnce();
+      expect(mocks.deleteAccount).toHaveBeenCalledOnce();
+    } finally { status.mockRestore(); }
   });
 
   it('navega al login cuando el DELETE confirma completed y Firebase cierra la sesión', async () => {
