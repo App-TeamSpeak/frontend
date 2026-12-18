@@ -53,6 +53,21 @@ function RoomView({ roomId }: { roomId: string }) {
   const { showChat, setShowChat } = session.ui;
   const [cameraSize, setCameraSize] = useState<CameraSize>('medianas');
   const [roomPanelOpen, setRoomPanelOpen] = useState(false);
+  const [presentationPanelDismissed, setPresentationPanelDismissed] = useState(false);
+  const isPresenting = sharing || participants.some(participant => !participant.active && participant.sharing);
+  useEffect(() => {
+    if (!isPresenting) setPresentationPanelDismissed(false);
+  }, [isPresenting]);
+  const selectRoomTab = (chatSelected: boolean) => {
+    setRoomPanelOpen(true);
+    setShowChat(chatSelected);
+  };
+  const closeRoomPanel = () => {
+    setShowChat(false);
+    setRoomPanelOpen(false);
+    setPresentationPanelDismissed(isPresenting);
+    chatToggleRef.current?.focus();
+  };
   const participantsTab = useRef<HTMLButtonElement>(null);
   const chatTab = useRef<HTMLButtonElement>(null);
   const { useChatOnly } = session.actions;
@@ -159,7 +174,7 @@ function RoomView({ roomId }: { roomId: string }) {
     connectionStates,
     speakingParticipants,
   });
-  const panelTabbed = Boolean(presenter) || roomPanelOpen || showChat;
+  const panelTabbed = (Boolean(presenter) && !presentationPanelDismissed) || roomPanelOpen || showChat;
   const connectionPhase: RoomConnectionPhase | null = realtime === 'error' ? 'error'
     : realtime === 'reconnecting' ? 'reconnecting'
       : realtime === 'joining' ? 'syncing-participants'
@@ -225,25 +240,23 @@ function RoomView({ roomId }: { roomId: string }) {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
         const chatSelected = event.key === 'End' || (event.key !== 'Home' && !showChat);
-        setShowChat(chatSelected);
+        selectRoomTab(chatSelected);
         (chatSelected ? chatTab : participantsTab).current?.focus();
       }}>
-        <button ref={participantsTab} type="button" role="tab" id="room-participants-tab" aria-selected={!showChat} aria-controls="room-participants-panel" tabIndex={showChat ? -1 : 0} onClick={() => setShowChat(false)}>Participantes ({participants.length})</button>
-        <button ref={chatTab} type="button" role="tab" id="room-chat-tab" aria-selected={showChat} aria-controls="room-chat-panel" tabIndex={showChat ? 0 : -1} onClick={() => setShowChat(true)}>Chat{!showChat && chat.state.unreadCount > 0 ? ` (${chat.state.unreadCount})` : ''}</button>
+        <button ref={participantsTab} type="button" role="tab" id="room-participants-tab" aria-selected={!showChat} aria-controls="room-participants-panel" tabIndex={showChat ? -1 : 0} onClick={() => selectRoomTab(false)}>Participantes ({participants.length})</button>
+        <button ref={chatTab} type="button" role="tab" id="room-chat-tab" aria-selected={showChat} aria-controls="room-chat-panel" tabIndex={showChat ? 0 : -1} onClick={() => selectRoomTab(true)}>Chat{!showChat && chat.state.unreadCount > 0 ? ` (${chat.state.unreadCount})` : ''}</button>
       </div>
-      <button type="button" className="room-panel-close" hidden={Boolean(presenter) && !showChat} aria-label={showChat ? 'Cerrar chat' : 'Cerrar panel'} title={showChat ? 'Cerrar chat' : 'Cerrar panel'} onClick={() => {
-        setShowChat(false);
-        if (presenter) participantsTab.current?.focus();
-        else { setRoomPanelOpen(false); chatToggleRef.current?.focus(); }
-      }}>
+      <button type="button" className="room-panel-close" aria-label={showChat ? 'Cerrar chat' : 'Cerrar panel'} title={showChat ? 'Cerrar chat' : 'Cerrar panel'} onClick={closeRoomPanel}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button>
       </div>}
       {panelTabbed && <div id="room-participants-panel" role="tabpanel" aria-labelledby="room-participants-tab" hidden={showChat} className="room-panel-participants" data-camera-size={cameraSize} tabIndex={0}>
         {presenter ? <>
           <RoomCameraSize value={cameraSize} onChange={setCameraSize} />
-          <PictureInPictureStrip all participants={thumbnails} mirrorSelfCamera={mirrorSelfCamera} />
-        </> : <section aria-label="Participantes conectados" className="pb-3">
+          <div className="room-panel-scroll" role="region" aria-label="Cámaras de participantes" tabIndex={0}>
+            <PictureInPictureStrip all participants={thumbnails} mirrorSelfCamera={mirrorSelfCamera} />
+          </div>
+        </> : <section aria-label="Participantes conectados" className="room-panel-scroll pb-3" tabIndex={0}>
       <h2 className="mb-2 text-base">{participantsSynced ? `En la sala (${visibleParticipants.length})` : 'Sincronizando participantes…'}</h2>
       <ul className="grid gap-2">
         {visibleParticipants.map((participant, index) => (
@@ -270,6 +283,6 @@ function RoomView({ roomId }: { roomId: string }) {
         unreadCount={chat.state.unreadCount}
         toggleMedia={kind => void toggleMedia(kind)}
         onLeave={() => setAvDialog('leave')}
-        onChat={() => { setRoomPanelOpen(!showChat); setShowChat(!showChat); }}
+        onChat={() => { if (showChat) closeRoomPanel(); else selectRoomTab(true); }}
       /></section>;
 }
