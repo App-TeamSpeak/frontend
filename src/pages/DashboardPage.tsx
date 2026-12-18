@@ -146,7 +146,7 @@ function JoinRoomDialog({ onClose, onJoined }: { onClose: () => void; onJoined: 
   );
 }
 
-function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClose: () => void; onDelete: () => void }) {
+function RoomOptionsMenu({ room, onClose, onEdit, onDelete }: { room: RoomPreview; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
   const modal = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [sharing, setSharing] = useState(false);
@@ -158,7 +158,7 @@ function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClo
     }
   }, []);
   useLayoutEffect(() => { if (sharing) heading.current?.focus(); }, [sharing]);
-  return <dialog ref={modal} className="sprint6-room-options-dialog" id={`room-menu-${room.id}`} aria-labelledby="sprint6-options-title" onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+  return <dialog ref={modal} className="sprint6-room-options-dialog" id={`room-menu-${room.id}`} aria-labelledby="sprint6-options-title" onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target !== event.currentTarget) return; const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose(); }}>
     <h2 id="sprint6-options-title" ref={heading} tabIndex={-1}>{sharing ? 'Comparte tu sala' : 'Opciones de sala'}</h2>
     <p>{sharing ? 'Envía este ID a tu grupo para que se una.' : <>Administra {room.name}.</>}</p>
     {sharing ? <><CopyRoomId id={displayRoomId(room)} share /><Link className="sprint6-share-enter" to={roomPath(room)} state={roomRouteState(room)}>Entrar a la sala</Link><button className="sprint6-share-close" type="button" onClick={onClose}>Volver a mis salas</button></> : <div className="sprint6-room-options-actions" role="menu" onKeyDown={event => {
@@ -169,13 +169,14 @@ function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClo
       event.preventDefault(); items[next]?.focus();
     }}>
       <button type="button" role="menuitem" onClick={() => setSharing(true)}>Compartir sala</button>
-      <button type="button" role="menuitem" onClick={onDelete}>Eliminar sala</button>
+      <button type="button" role="menuitem" onClick={onEdit}>Editar sala</button>
+      <button type="button" role="menuitem" className="sprint6-room-option-danger" onClick={onDelete}>Eliminar sala</button>
       <button type="button" role="menuitem" onClick={onClose}>Cancelar</button>
     </div>}
   </dialog>;
 }
 
-function RoomCard({ room, index, animate, openMenu, onToggleMenu, onDelete, menuButtonRef }: { room: RoomPreview; index: number; animate: boolean; openMenu: boolean; onToggleMenu: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
+function RoomCard({ room, index, animate, openMenu, onToggleMenu, onEdit, onDelete, menuButtonRef }: { room: RoomPreview; index: number; animate: boolean; openMenu: boolean; onToggleMenu: () => void; onEdit: () => void; onDelete: () => void; menuButtonRef: (button: HTMLButtonElement | null) => void }) {
   const activityLabel = formatRoomActivity(room);
   const connectedCount = typeof room.connected === 'number' && Number.isFinite(room.connected)
     ? Math.max(0, Math.trunc(room.connected))
@@ -192,7 +193,7 @@ function RoomCard({ room, index, animate, openMenu, onToggleMenu, onDelete, menu
       <Link className="sprint6-room-enter" to={roomPath(room)} state={roomRouteState(room)}>Entrar</Link>
       <div className="sprint6-room-menu" data-room-menu>
         <button ref={menuButtonRef} className="sprint6-room-options" type="button" aria-label={`Más opciones de ${room.name}`} id={`room-options-${room.id}`} aria-haspopup="dialog" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>Opciones</button>
-        {openMenu && <RoomOptionsMenu room={room} onClose={() => { onToggleMenu(); document.getElementById(`room-options-${room.id}`)?.focus(); }} onDelete={onDelete} />}
+        {openMenu && <RoomOptionsMenu room={room} onClose={() => { onToggleMenu(); document.getElementById(`room-options-${room.id}`)?.focus(); }} onEdit={onEdit} onDelete={onDelete} />}
       </div>
     </div>
   </article>;
@@ -471,7 +472,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
       {loading ? <>
         <div className="mt-3 mb-4 grid gap-2" role="status" aria-live="polite" aria-busy="true"><span className="inline-flex min-h-7 w-[108px] items-center justify-start rounded-[14px] border border-primary-hover bg-[#172554] px-[9px] font-['Inter_Variable',sans-serif] text-xs font-medium text-link max-md:sr-only">CARGANDO</span><p className="mt-2 text-sm leading-5 text-muted">Estamos obteniendo tus salas. Esto puede tardar unos segundos.</p><ProgressIndicator label="Carga de salas" /></div>
         <div className="grid min-w-0 grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">{['#2857c5', '#0f766e', '#7c3aed', '#7c3aed'].map((accent, index) => <RoomCardSkeleton key={`${accent}-${index}`} accent={accent} />)}</div>
-      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} animate={animateInitial} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
+      </> : error ? <RoomLoadError onRetry={() => void loadRooms()} message={loadError || 'No pudimos completar la operación.'} /> : status === 'empty' || roomList.length === 0 ? <EmptyRoomsState onCreate={() => setManagementDialog({ kind: 'create' })} /> : <div className={roomsGridClass} data-room-count={roomList.length}>{roomList.map((room, index) => <RoomCard key={room.id} room={room} index={index} animate={animateInitial} openMenu={openMenu === room.id} onToggleMenu={() => setOpenMenu(current => current === room.id ? null : room.id)} onEdit={() => { setOpenMenu(null); setManagementDialog({ kind: 'edit', room }); }} onDelete={() => { setOpenMenu(null); setManagementDialog({ kind: 'delete', room }); }} menuButtonRef={button => { menuButtonRefs.current[room.id] = button; }} />)}</div>}
     </section>
     <p className="mt-6 max-md:mt-5 flex items-center gap-2 text-xs text-muted"><img src="/assets/figma/status-dot.svg" alt="" /> Comparte el ID solo con las personas invitadas.</p>
     {managementDialog?.kind === 'create' && <RoomCreation dialog onClose={() => setManagementDialog(null)} onCreated={handleCreateRoom} onReviewed={rooms => { sequence.current++; acceptRooms(rooms); setPartial(false); }} />}

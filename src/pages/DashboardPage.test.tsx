@@ -114,6 +114,8 @@ describe('DashboardPage', () => {
     const share = screen.getByRole('menuitem', { name: 'Compartir sala' });
     share.focus();
     fireEvent.keyDown(share, { key: 'ArrowDown' });
+    expect(screen.getByRole('menuitem', { name: 'Editar sala' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Editar sala' }), { key: 'ArrowDown' });
     expect(screen.getByRole('menuitem', { name: 'Eliminar sala' })).toHaveFocus();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cancelar' }));
     expect(trigger).toHaveFocus();
@@ -123,6 +125,17 @@ describe('DashboardPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(deleteRoom).not.toHaveBeenCalled();
+  });
+
+  it('abre la edición desde las opciones de sala y restaura el foco', async () => {
+    listRooms.mockResolvedValue([{ id: 'room-1', name: 'Física', ownerId: 'u1' }]);
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+    const trigger = await screen.findByRole('button', { name: 'Más opciones de Física' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar sala' }));
+    expect(screen.getByRole('dialog', { name: 'Editar sala' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it.each(['success', 'error'])('comparte el ID de la sala seleccionada y anuncia el portapapeles: %s', async outcome => {

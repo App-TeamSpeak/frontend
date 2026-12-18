@@ -19,7 +19,7 @@ describe('bindRoomParticipantEvents', () => {
     const cleanup = bindRoomParticipantEvents(socket, {
       currentUserId: 'local-participant',
       membership: { isCurrent: () => true, isJoined: () => true, isJoining: () => false, ownsMediaSession },
-      presence: { addConfirmed: vi.fn(), removeConfirmed: vi.fn(), confirmedIds: () => [], requestSnapshot },
+      presence: { rememberIdentity: vi.fn(), addConfirmed: vi.fn(), removeConfirmed: vi.fn(), confirmedIds: () => [], requestSnapshot },
       legacyMedia: { current: () => null },
       roster: { add: vi.fn(), remove: vi.fn(), refreshProfiles: vi.fn(), applyMediaState, applyScreenState },
       queuePending: { mediaState: vi.fn(), screenState: vi.fn() },

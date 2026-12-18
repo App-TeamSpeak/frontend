@@ -7,12 +7,14 @@ export type RoomConnectionPhase =
   | 'syncing-participants'
   | 'preparing-media'
   | 'reconnecting'
+  | 'service-unavailable'
   | 'error'
   | 'media-unavailable';
 
 type RoomConnectionStateProps = {
   phase: RoomConnectionPhase;
   detail?: string;
+  preservedCode?: string;
   canRetry?: boolean;
   onRetry?: () => void;
   onCancel?: () => void;
@@ -44,12 +46,17 @@ const phaseCopy: Record<RoomConnectionPhase, { title: string; detail: string; lo
   },
   reconnecting: {
     title: 'Reconectando a la llamada',
-    detail: 'La conexión se interrumpió. Intentando restablecerla.',
+    detail: 'Sin conexión a internet. La llamada se reanudará automáticamente cuando regrese la red.',
+    loading: true,
+  },
+  'service-unavailable': {
+    title: 'Servicio temporalmente no disponible',
+    detail: 'Intentamos recuperar la sesión automáticamente.',
     loading: true,
   },
   error: {
     title: 'No se pudo conectar con la llamada',
-    detail: 'Revisa tu conexión e inténtalo de nuevo.',
+    detail: 'Inténtalo de nuevo en unos momentos.',
     loading: false,
   },
   'media-unavailable': {
@@ -64,6 +71,7 @@ const actionClass = 'inline-flex min-h-11 min-w-[7.5rem] items-center justify-ce
 export function RoomConnectionState({
   phase,
   detail,
+  preservedCode,
   canRetry = false,
   onRetry,
   onCancel,
@@ -93,6 +101,7 @@ export function RoomConnectionState({
         <p className="max-w-[30rem] text-sm leading-relaxed text-muted" role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true">
           {detail ?? copy.detail}
         </p>
+        {error && preservedCode && <p className="w-full max-w-[340px] rounded-[10px] border border-border bg-subtle px-3 py-3 text-sm font-semibold text-muted [overflow-wrap:anywhere]">ID conservado: {preservedCode}</p>}
         {copy.loading && (
           <ProgressIndicator label="Progreso de conexión" />
         )}
@@ -102,7 +111,7 @@ export function RoomConnectionState({
               Abrir chat
             </button>
           )}
-          {error && canRetry && onRetry && (
+          {(error || phase === 'reconnecting') && canRetry && onRetry && (
             <button className={`${actionClass} border-link bg-primary text-text hover:bg-primary-hover`} type="button" onClick={onRetry}>
               Reintentar
             </button>
@@ -135,7 +144,7 @@ export function RoomConnectionBanner({ message, error = false, canRetry = false,
     <div className={`room-connection-banner ${error ? 'room-connection-banner--error' : ''}`}>
       <p className="m-0" role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'}>{message}</p>
       {!error && <ProgressIndicator label="Restablecimiento de conexión audiovisual" size="compact" />}
-      {error && canRetry && onRetry && (
+      {canRetry && onRetry && (
         <button className={actionClass} type="button" onClick={onRetry}>
           Reintentar
         </button>

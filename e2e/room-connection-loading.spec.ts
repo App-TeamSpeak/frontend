@@ -10,7 +10,7 @@ const room = {
   connected: 1,
 };
 
-test('ingreso distingue conexión, sincronización, reconexión y error con reintento', async ({ page }, info) => {
+test('ingreso distingue conexión, sincronización, caída del servicio y pérdida real de red', async ({ page }, info) => {
   const mobile = info.project.name.endsWith('mobile');
   await stubRoomMedia(page);
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
@@ -37,11 +37,11 @@ test('ingreso distingue conexión, sincronización, reconexión y error con rein
     await route.fulfill({ json: { success: true, data: room } });
   });
   await page.route('**/api/rooms/room-entry-01/messages', route => route.fulfill({
-    json: { success: true, data: { messages: [], nextCursor: null } },
+    json: { success: true, data: [], pagination: { nextCursor: null } },
   }));
   await page.route(/socket(?:__|\.)io-client\.js/, route => route.fulfill({
     contentType: 'application/javascript',
-    body: `export function io() { const listeners = new Map(); const ioListeners = new Map(); let joinAck = null; const socket = { connected: false, active: true, io: { on(name, cb) { ioListeners.set(name, cb); }, off(name) { ioListeners.delete(name); } }, on(name, cb) { listeners.set(name, cb); }, off() {}, removeAllListeners() { listeners.clear(); }, connect() { window.__entryEmit = (name, payload) => { if (name === 'connect') socket.connected = true; if (name === 'disconnect') socket.connected = false; listeners.get(name)?.(payload); }; window.__entryAckJoin = value => joinAck?.(value); window.__entryFailReconnect = () => { socket.connected = false; socket.active = false; ioListeners.get('reconnect_failed')?.(); }; }, disconnect() { socket.connected = false; socket.active = false; }, emit(name, _payload, ack) { if (name === 'room:join') joinAck = ack; } }; return socket; }`,
+    body: `export function io() { const listeners = new Map(); const ioListeners = new Map(); let joinAck = null; const socket = { connected: false, active: true, io: { on(name, cb) { ioListeners.set(name, cb); }, off(name) { ioListeners.delete(name); } }, on(name, cb) { listeners.set(name, cb); }, off() {}, removeAllListeners() { listeners.clear(); }, connect() { window.__entryEmit = (name, payload) => { if (name === 'connect') socket.connected = true; if (name === 'disconnect') socket.connected = false; listeners.get(name)?.(payload); }; window.__entryAckJoin = value => joinAck?.(value); window.__entryFailReconnect = () => { socket.connected = false; socket.active = false; listeners.get('connect_error')?.({ data: { code: 'CONNECTION_FAILED' } }); }; }, disconnect() { socket.connected = false; socket.active = false; }, emit(name, _payload, ack) { if (name === 'room:join') joinAck = ack; } }; return socket; }`,
   }));
 
   await page.goto(`/salas/${room.roomId}`, { waitUntil: 'domcontentloaded' });
@@ -102,18 +102,27 @@ test('ingreso distingue conexión, sincronización, reconexión y error con rein
   }, room.roomId);
   await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
   await expect(page.locator('.participant-card')).toHaveCount(1);
-  await expect(page.locator('.room-header')).toContainText('1 participante');
+  if (mobile) await expect(page.getByRole('img', { name: '1 participante' })).toBeVisible();
+  else await expect(page.locator('.room-header')).toContainText('1 participante');
   await expect(page.getByText(/0 participantes/)).toHaveCount(0);
   await page.screenshot({ path: info.outputPath(`room-connection-joined-${mobile ? 'mobile' : 'desktop'}.png`), fullPage: true });
 
   await page.evaluate(() => (window as unknown as { __entryEmit: (event: string, payload?: unknown) => void }).__entryEmit('disconnect', 'transport close'));
+  await expect(state).toHaveAttribute('data-connection-phase', 'service-unavailable');
+  await expect(state.getByRole('heading', { name: 'Servicio temporalmente no disponible' })).toBeVisible();
+  await expect(state.getByRole('button', { name: 'Reintentar' })).toHaveCount(0);
+  await page.context().setOffline(true);
   await expect(state).toHaveAttribute('data-connection-phase', 'reconnecting');
   await expect(state.getByRole('heading', { name: 'Reconectando a la llamada' })).toBeVisible();
-  await page.evaluate(() => (window as unknown as { __entryFailReconnect: () => void }).__entryFailReconnect());
-  await expect(state).toHaveAttribute('data-connection-phase', 'error');
-  await expect(state.getByRole('alert')).toContainText('No pudimos restablecer la conexión en tiempo real.');
-  await expect(state.getByRole('button', { name: 'Reintentar' })).toBeVisible();
-  await page.getByRole('button', { name: 'Reintentar' }).click();
-  await expect(state).toHaveAttribute('data-connection-phase', 'connecting');
-  await expect(state.getByRole('heading', { name: 'Conectando a la llamada' })).toBeVisible();
+  await expect(state.getByText(/Sin conexión a internet/)).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(state).toHaveAttribute('data-connection-phase', 'service-unavailable');
+  await page.evaluate(roomId => {
+    const app = window as unknown as { __entryEmit: (event: string, payload?: unknown) => void; __entryAckJoin: (value: unknown) => void };
+    app.__entryEmit('connect');
+    app.__entryEmit('room:joined', { roomId, participants: ['us06-owner'] });
+    app.__entryAckJoin({ ok: true });
+  }, room.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+  await expect(page.locator('.participant-card')).toHaveCount(1);
 });

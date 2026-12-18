@@ -14,6 +14,10 @@ type Query = { status: 'loading' | 'incomplete' } | { status: 'error'; message: 
   { status: 'ready'; profile: UserProfile };
 
 function errorMessage(error: unknown, action: 'cargar' | 'guardar') {
+  if (error instanceof ApiError && [502, 503, 504].includes(error.status)) return 'El servicio no está disponible temporalmente. Inténtalo de nuevo.';
+  if (error instanceof TypeError) return navigator.onLine === false
+    ? 'Sin conexión a internet. Reintenta cuando regrese la red.'
+    : `No pudimos ${action === 'cargar' ? 'cargar tu perfil' : 'guardar los cambios'}. El servicio no respondió. Inténtalo de nuevo.`;
   const code = error instanceof ApiError || error instanceof AuthError ? error.code : '';
   switch (code) {
     case 'AUTH_REQUIRED':

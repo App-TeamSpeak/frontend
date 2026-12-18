@@ -253,7 +253,7 @@ body:has(.dashboard-page) .site-header a[aria-label="TeamSpeak · Mis salas"] > 
 .sprint6-join-form .sprint6-join-loading strong { color: #f8fafc; font-size: 26px; line-height: normal; }
 .sprint6-join-form .sprint6-join-loading p { margin-top: 10px; color: #cbd5e1; font-size: 15px; }
 @media (max-width: 767px) {
-  .sprint6-join-dialog { width: min(350px, calc(100% - 40px)); min-height: 340px; padding: 22px; }
+  .sprint6-join-dialog { width: min(350px, calc(100% - 40px)); min-height: min(340px, calc(100dvh - 32px)); padding: 22px; }
   .sprint6-join-dialog h2, .room-join-page h1 { font-size: 24px; }
   .sprint6-join-form label { font-size: 14px; }
   .sprint6-join-form input { font-size: 15px; }
@@ -285,23 +285,24 @@ body:has(.dashboard-page) .site-header a[aria-label="TeamSpeak · Mis salas"] > 
 @media (max-width: 767px) { .sprint6-join-error-view h2 { font-size: 21px; } }
 .sprint6-join-form [hidden] { display: none !important; }
 /* Sprint 6 dashboard room-management dialogs. */
-.sprint6-room-options-dialog, .sprint6-delete-dialog { position: fixed; inset: 240px 20px auto; width: min(540px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 32px); margin: 0 auto; padding: 30px; overflow: auto; border: 1px solid #334155; border-radius: 18px; background: #111827; color: #f8fafc; font-family: 'Inter Variable', sans-serif; }
+.sprint6-room-options-dialog, .sprint6-delete-dialog { position: fixed; inset: 0; width: min(540px, calc(100% - 40px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 30px; overflow: auto; overscroll-behavior: contain; border: 1px solid #334155; border-radius: 18px; background: #111827; color: #f8fafc; font-family: 'Inter Variable', sans-serif; }
 .sprint6-room-options-dialog::backdrop, .sprint6-delete-dialog::backdrop { background: rgb(2 6 23 / 68%); }
 .sprint6-room-options-dialog h2, .sprint6-delete-dialog h2 { font-size: 30px; font-weight: 700; line-height: normal; }
 .sprint6-room-options-dialog > p { margin-top: 16px; color: #cbd5e1; font-size: 15px; overflow-wrap: anywhere; }
 .sprint6-room-options-actions, .sprint6-delete-dialog .sprint6-delete-actions { display: grid; gap: 16px; margin-top: 16px; }
 .sprint6-room-options-actions button, .sprint6-delete-dialog .sprint6-delete-actions button { display: flex; width: 100%; min-height: 48px; align-items: center; justify-content: center; border: 1px solid #334155; border-radius: 10px; background: #1e293b; color: #f8fafc; font: 600 15px 'Inter Variable', sans-serif; }
+.sprint6-room-options-actions button:last-child { min-height: 44px; }
 .sprint6-room-options-actions button:first-child { border-color: #315bcc; background: #315bcc; }
-.sprint6-room-options-actions button:nth-child(2), .sprint6-delete-dialog .sprint6-delete-actions button:last-child { border-color: #b91c1c; background: #b91c1c; }
+.sprint6-room-options-actions .sprint6-room-option-danger, .sprint6-delete-dialog .sprint6-delete-actions button:last-child { border-color: #b91c1c; background: #b91c1c; }
 .sprint6-room-options-actions button:hover:not(:disabled), .sprint6-delete-dialog button:hover:not(:disabled) { filter: brightness(1.12); }
-.sprint6-delete-dialog { min-height: 340px; }
+.sprint6-delete-dialog { min-height: min(340px, calc(100dvh - 32px)); }
 .sprint6-delete-dialog .sprint6-delete-description { max-width: none; margin-top: 16px; color: #cbd5e1; font-size: 15px; line-height: normal; }
 .sprint6-delete-dialog .sprint6-delete-warning { display: inline; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; color: #cbd5e1; font-size: 15px; line-height: normal; }
 .sprint6-delete-dialog .sprint6-delete-actions { margin-top: 16px; }
 @media (max-width: 767px) {
-  .sprint6-room-options-dialog, .sprint6-delete-dialog { top: min(240px, max(16px, calc(100dvh - 370px))); width: min(350px, calc(100% - 40px)); padding: 22px; }
+  .sprint6-room-options-dialog, .sprint6-delete-dialog { width: min(350px, calc(100% - 40px)); padding: 22px; }
   .sprint6-room-options-dialog h2, .sprint6-delete-dialog h2 { font-size: 24px; }
 }
-@media (max-height: 600px) { .sprint6-room-options-dialog, .sprint6-delete-dialog { top: 16px; } }
 .sprint6-delete-dialog .sprint6-delete-actions { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
-.sprint6-room-options-dialog { min-height: min(330px, calc(100dvh - 32px)); }
+.sprint6-room-options-dialog { min-height: 0; }
+@media (max-height: 420px) { .sprint6-room-options-dialog, .sprint6-delete-dialog { padding: 16px; } .sprint6-room-options-actions { gap: 8px; } }

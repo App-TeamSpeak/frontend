@@ -19,6 +19,7 @@ export function roomError(error: unknown, fallback: string): string {
     case 'ROOM_ACCESS_DENIED': return 'No tienes acceso a esta sala.';
     case 'AUTH_UNAVAILABLE':
     case 'FIRESTORE_UNAVAILABLE': return 'El servicio no está disponible. Inténtalo de nuevo.';
-    default: return fallback;
+    default: return error instanceof ApiError && [502, 503, 504].includes(error.status)
+      ? 'El servicio no está disponible temporalmente. Inténtalo de nuevo.' : fallback;
   }
 }

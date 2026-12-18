@@ -88,7 +88,7 @@ jobs:
         env:
           VITE_MEDIA_PROVIDER: legacy
         run: |
-          npm run test:e2e -- e2e/room-interior.spec.ts -g "regresión visual: controles circulares" --workers=1 --retries=0
+          npm run test:e2e -- e2e/room-interior.spec.ts e2e/rooms.spec.ts e2e/closure-gaps.spec.ts -g "regresión visual: (controles circulares|opciones de sala)|FASE D: verificación responsive" --workers=1 --retries=0
       - name: Publicar evidencias visuales
         if: always()
         uses: actions/upload-artifact@v4

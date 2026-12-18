@@ -129,7 +129,7 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
                 ) : (
                   <ParticipantAvatar participant={participant} index={current * size + index} />
                 )}
-                {participant.reconnecting && <span className="absolute top-2 left-2 rounded-md bg-surface px-2 py-1 text-xs text-warning" role="status">Reconectando…</span>}
+                {participant.reconnecting && <span className="absolute top-2 left-2 rounded-md bg-surface px-2 py-1 text-xs text-warning" role="status">Recuperando medios…</span>}
                 {!participant.reconnecting && (participant.active || participant.mediaStateKnown) && participant.camera === 'off' && <span className="participant-camera-off absolute text-xs text-[#cbd5e1]">Cámara apagada</span>}
                 <div className="participant-card-footer">
                   <p className="participant-name truncate text-xs font-semibold text-text" title={participant.name}>{participant.name}</p>

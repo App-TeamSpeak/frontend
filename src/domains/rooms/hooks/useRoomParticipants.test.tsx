@@ -1,8 +1,30 @@
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { api } from '../../../services/api';
 import { useRoomParticipants } from './useRoomParticipants';
 
 describe('useRoomParticipants', () => {
+  it('recovers a missing account name after a failed profile request without displaying an ID', async () => {
+    vi.useFakeTimers();
+    const profiles = vi.spyOn(api, 'listRoomParticipants').mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([{ uid: 'long-user-id', name: 'Reinel Vargas', avatarUrl: null }]);
+    const { result, unmount } = renderHook(() => useRoomParticipants('room-1', 'self', 'Yo'));
+    try {
+      act(() => result.current.add('long-user-id', null));
+      expect(result.current.participants[0]?.name).toBe('Participante');
+      await act(async () => { result.current.refreshProfiles(['long-user-id']); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(result.current.participants[0]).toMatchObject({ name: 'Reinel Vargas', initials: 'RV' });
+      act(() => result.current.add('long-user-id', 'Reinel Vargas', '/avatar.png'));
+      expect(result.current.participants[0]?.avatarUrl).toBe('/avatar.png');
+      expect(profiles).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      profiles.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps participant and array references for an identical snapshot', () => {
     let renders = 0;
     const { result } = renderHook(() => {

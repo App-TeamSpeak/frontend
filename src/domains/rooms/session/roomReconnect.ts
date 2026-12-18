@@ -74,6 +74,10 @@ export class RoomReconnect {
     this.wait();
   }
 
+  retryNow() {
+    if (this.phase === 'waiting') this.wake(new Event('manual-retry'));
+  }
+
   private wake = (event: Event) => {
     if (!navigator.onLine || !this.options.valid()) return;
     if (document.visibilityState === 'hidden' && event.type !== 'online') return;

@@ -129,8 +129,8 @@ describe('chatHistory', () => {
       initials: 'AM',
     });
     expect(formatMessageAuthor({ authorId: 'abcdef123' }, 'u1')).toEqual({
-      sender: 'Usuario abcdef',
-      initials: 'UA',
+      sender: 'Participante',
+      initials: 'P',
     });
     expect(formatMessageAuthor({ authorId: null, authorDeleted: true, authorName: 'Ana Martínez' }, 'u1')).toEqual({
       sender: 'Usuario eliminado',

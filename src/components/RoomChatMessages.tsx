@@ -10,7 +10,7 @@ type Props = {
 };
 
 export function RoomChatMessages({ messages, currentUserId, currentUserName, participants }: Props) {
-  const avatars = new Map(participants.map(participant => [participant.id, participant.avatarUrl]));
+  const roster = new Map(participants.map(participant => [participant.id, participant]));
   const ownParticipant = participants.find(participant => participant.id === currentUserId);
   const ownInitials = ownParticipant?.initials ?? currentUserName?.trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
 
@@ -18,13 +18,17 @@ export function RoomChatMessages({ messages, currentUserId, currentUserName, par
     <div className="grid min-w-0 gap-3">
       {messages.map(message => {
         const own = Boolean(currentUserId && message.authorId === currentUserId);
+        const participant = roster.get(message.authorId);
+        const resolvedMessage = !own && message.sender === 'Participante' && participant
+          ? { ...message, sender: participant.name, initials: participant.initials }
+          : message;
         return (
           <ChatMessageBubble
             key={message.id}
-            message={message}
+            message={resolvedMessage}
             isOwnMessage={own}
-            avatarUrl={avatars.get(message.authorId)}
-            avatarInitials={own ? ownInitials || message.initials : message.initials}
+            avatarUrl={participant?.avatarUrl}
+            avatarInitials={own ? ownInitials || resolvedMessage.initials : resolvedMessage.initials}
           />
         );
       })}

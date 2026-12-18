@@ -2,7 +2,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Socket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import { firebaseAuth } from '../../../firebase';
-import { api } from '../../../services/api';
+import { api, ApiError } from '../../../services/api';
 import type { Room } from '../../../services/api';
 import { roomError } from '../../../utils/roomError';
 import type { RoomMedia, PeerDiagnostic, SignalEvent } from '../../../realtime/roomMedia';
@@ -61,6 +61,7 @@ type RoomSessionRuntimeContext = {
     releaseMediaRef: MutableRefObject<(() => void) | null>;
     meteredRetryFinishRef: MutableRefObject<((session: RoomMediaControlSession, retried: boolean) => void) | null>;
     retryCatchupRef: MutableRefObject<(() => void) | null>;
+    retryTransportRef: MutableRefObject<(() => void) | null>;
     retryPreparationRef: MutableRefObject<(() => void) | null>;
     noticeTimeoutRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
     mediaControls: Pick<ReturnType<typeof useRoomMediaControls>, 'cancelPendingCapture'>;
@@ -73,7 +74,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
   const { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
-    socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, retryPreparationRef, noticeTimeoutRef, mediaControls } = context.resources;
+    socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, retryTransportRef, retryPreparationRef, noticeTimeoutRef, mediaControls } = context.resources;
 
     const releaseMedia = () => {
       clearMeteredStateSignals();
@@ -216,6 +217,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       }
     }
 
+    setStatus(current => current === 'error' ? 'loading' : current);
     setRealtime('connecting');
     setCanRetry(false);
     setNotice('');
@@ -230,7 +232,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       } catch (error) {
         if (!valid()) return;
         setStatus('error');
-        setNotice(roomError(error, 'No pudimos cargar la sala.'));
+        setCanRetry(!(error instanceof ApiError) || !['AUTH_REQUIRED', 'AUTH_INVALID', 'EMAIL_NOT_VERIFIED', 'PROFILE_INCOMPLETE', 'ROOM_NOT_FOUND', 'ROOM_ACCESS_DENIED'].includes(error.code));
+        setNotice(roomError(error, navigator.onLine === false ? 'Sin conexión a internet. Reintenta cuando regrese la red.' : 'No pudimos cargar la sala. Inténtalo de nuevo en unos momentos.'));
         return;
       }
 
@@ -265,14 +268,16 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         }
         recovery = new RoomReconnect({
           valid: () => valid() && !authorizationFailed,
-          connect: () => socket.connect(),
+          connect: () => { setCanRetry(false); socket.connect(); },
           abort: abortTransport,
           onWaiting: () => {
             setRealtime('reconnecting');
-            setCanRetry(false);
+            setCanRetry(true);
             setNotice('');
           },
         });
+
+        retryTransportRef.current = () => recovery?.retryNow();
 
         function suspendMembership() {
           authGeneration++;
@@ -558,7 +563,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
               onRoomState: state => {
                 if (!isCurrentManager()) return;
                 diagnostics?.roomEvent('provider-state', { state });
-                if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
+                if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Recuperando el audio y video…' });
                 else if (state === 'joined') {
                   mediaRecoveryFailures = 0;
                   setMediaProviderReady(true);
@@ -616,16 +621,21 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             media?.expectMedia(id, 'screen', state.sharing);
           }
           const ids = Object.keys(latestMediaSessions);
+          const membershipChanged = ids.some(uid => !confirmedParticipants?.includes(uid));
           confirmedParticipants = ids;
           for (const uid of ids) media?.addParticipant(uid);
           roster.reconcile(ids, confirmedParticipantNames, confirmedParticipantAvatars, latestMediaStates, hasPresenceSnapshot);
           hasPresenceSnapshot = true;
+          if (membershipChanged) roster.refreshProfiles(ids);
         };
-        socket.on('room:media-snapshot', (snapshot: { roomId: string; sessions: Record<string, string>; selfSessionId: string; revision: number; media: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> }) => {
+        socket.on('room:media-snapshot', (snapshot: { roomId: string; sessions: Record<string, string>; selfSessionId: string; revision: number; participantNames?: Record<string, string | null>; media: Record<string, { microphone: boolean; camera: boolean; sharing: boolean }> }) => {
           if (!valid() || snapshot.roomId !== roomId || (!joining && !joined)) return;
           if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision <= mediaSnapshotRevision) return;
           mediaSnapshotRevision = snapshot.revision;
           latestMediaSessions = snapshot.sessions;
+          for (const [uid, name] of Object.entries(snapshot.participantNames ?? {})) {
+            if (typeof name === 'string' && name.trim() && Object.prototype.hasOwnProperty.call(snapshot.sessions, uid)) confirmedParticipantNames[uid] = name;
+          }
           latestMediaStates = snapshot.media;
           if (!snapshot.media) return;
           ownMediaSession = snapshot.selfSessionId;
@@ -656,7 +666,9 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
         socket.on('room:joined', ({ roomId: joinedId, participants: ids = [], participantNames = {}, participantAvatars = {} }: { roomId: string; participants?: string[]; participantNames?: Record<string, string | null>; participantAvatars?: Record<string, string | null> }) => {
           if (!valid() || !joining || !socket.connected || joinedId !== roomId) return;
           confirmedParticipants = ids;
-          confirmedParticipantNames = participantNames;
+          for (const [uid, name] of Object.entries(participantNames)) {
+            if (typeof name === 'string' && name.trim() && !confirmedParticipantNames[uid]) confirmedParticipantNames[uid] = name;
+          }
           confirmedParticipantAvatars = participantAvatars;
           confirmJoin();
         });
@@ -713,6 +725,10 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             ownsMediaSession: () => Boolean(ownMediaSession),
           },
           presence: {
+            rememberIdentity: (userId, authorName, avatarUrl) => {
+              if (typeof authorName === 'string' && authorName.trim()) confirmedParticipantNames[userId] = authorName;
+              if (typeof avatarUrl === 'string' && avatarUrl.trim()) confirmedParticipantAvatars[userId] = avatarUrl;
+            },
             addConfirmed: userId => { if (confirmedParticipants && !confirmedParticipants.includes(userId)) confirmedParticipants = [...confirmedParticipants, userId]; },
             removeConfirmed: userId => { if (confirmedParticipants) confirmedParticipants = confirmedParticipants.filter(id => id !== userId); },
             confirmedIds: () => confirmedParticipants ?? [],
@@ -838,6 +854,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       cleanupMediaRecovery?.();
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
+      retryTransportRef.current = null;
       chat.history.cancelCatchup(false);
       if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
       noticeTimeoutRef.current = null;

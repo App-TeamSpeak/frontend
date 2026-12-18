@@ -448,37 +448,17 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__disconnect', { active: true, reason: 'transport close' });
   });
-  await expect(page.getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-reconexion');
 
-  // Desconexión recuperable con botón Reintentar conexión
-  await page.evaluate(() => {
-    const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
-    emit('__reconnect_failed');
-  });
-  await expect(page.getByText('Realtime no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
-  await expect(page.getByText('No pudimos restablecer la conexión en tiempo real.', { exact: true }).filter({ visible: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Chat', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Reintentar conexión' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Cerrar chat' })).toBeVisible();
-  if (!mobile) {
-    const [stageBox, panelBox] = await Promise.all([
-      page.getByRole('region', { name: 'Participantes', exact: true }).boundingBox(),
-      page.getByRole('complementary', { name: 'Chat de sala' }).boundingBox(),
-    ]);
-    expect(stageBox).not.toBeNull();
-    expect(panelBox).not.toBeNull();
-    expect(panelBox!.height).toBeGreaterThan(0);
-    expect(panelBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
-    expect(panelBox!.x).toBeGreaterThanOrEqual(stageBox!.x + stageBox!.width - 1);
-  }
+  // La pérdida de señalización no prueba que la red del usuario esté caída.
+  await page.context().setOffline(true);
+  await expect(page.locator('.room-header').getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
   await captureAllViewports(page, info, mobile, 'interior-desconexion');
+  await page.context().setOffline(false);
+  await expect(page.locator('.room-header').getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
 
-  // Reintentar conexión como Miembro (Participantes) y luego Revocación
-  currentOwner = 'otro-anfitrion';
-  await page.getByRole('button', { name: 'Reintentar conexión' }).click();
-  await expect(page.getByText(`Miembro · ID ${baseRoom.roomId}`, { exact: true })).toBeAttached();
-  await expect(page.getByText(`ID ${baseRoom.roomId}`, { exact: true })).toBeVisible();
+  // Recuperación automática: no se recarga REST ni se cambia el rol del usuario.
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (e: string, p?: unknown) => void }).__roomEmitServer;
     emit('__connect');
@@ -625,7 +605,7 @@ test('la sala mantiene cuadrícula y controles utilizables en tablet y móvil es
     await expectStableMediaFooter(page, `${count} participantes`);
   }
   await page.evaluate(() => (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer('__disconnect', { active: true, reason: 'transport close' }));
-  await expect(page.locator('.room-header').getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.locator('.room-header').getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
   await expectStableMediaFooter(page, 'reconexión');
   await page.evaluate(roomId => {
     const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
@@ -1287,12 +1267,17 @@ test('regresión visual: controles circulares y selector de cámaras dentro del 
   async function verifyPicker(picker: ReturnType<Page['locator']>, label: string) {
     const trigger = picker.getByRole('button', { name: /^Tamaño de cámaras:/ });
     const options = picker.getByRole('group', { name: 'Tamaños de cámara' });
+    const grid = page.locator(label === 'grid' ? '.participant-grid-viewport' : '#room-participants-panel .room-panel-scroll');
+    const before = await grid.boundingBox();
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(options).toBeVisible();
+    const after = await grid.boundingBox();
+    expect(after!.y).toBeCloseTo(before!.y, 0);
+    expect(after!.height).toBeCloseTo(before!.height, 0);
     await options.scrollIntoViewIfNeeded();
     await expect(options).toBeInViewport({ ratio: 0.9 });
-    await expect(options).toHaveCSS('position', 'static');
+    await expect(options).toHaveCSS('position', 'absolute');
     const [menu, parent, header] = await Promise.all([
       options.boundingBox(), picker.boundingBox(), page.locator('.room-header').boundingBox(),
     ]);
@@ -1324,4 +1309,41 @@ test('regresión visual: controles circulares y selector de cámaras dentro del 
   const player = await page.locator('.room-presentation-frame video').elementHandle();
   await verifyPicker(page.locator('#room-participants-panel .room-camera-select'), 'presentation');
   expect(await player!.evaluate(video => video === document.querySelector('.room-presentation-frame video'))).toBe(true);
+});
+
+test('regresión visual: controles circulares durante caída del servicio y pérdida de red', async ({ page }, info) => {
+  const mobile = info.project.name.endsWith('mobile');
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await stubRoomMedia(page);
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: baseRoom } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route => route.fulfill({ json: { success: true, data: [] } }));
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  const header = page.locator('.room-header');
+  await page.evaluate(() => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__disconnect', { active: true, reason: 'transport close' });
+  });
+  await expect(header.getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Servicio temporalmente no disponible' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reintentar', exact: true })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('service-unavailable.png'), scale: 'css' });
+  await page.context().setOffline(true);
+  await expect(header.getByText('Reconectando…', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reconectando a la llamada' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('network-offline.png'), scale: 'css' });
+  await page.context().setOffline(false);
+  await expect(header.getByText('Servicio no disponible', { exact: true }).filter({ visible: true })).toBeVisible();
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01'] });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+  await expect(page.locator('.participant-card')).toHaveCount(2);
+  await expect(page.locator('.room-media-toolbar button')).toHaveCount(5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
