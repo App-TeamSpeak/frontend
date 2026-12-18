@@ -1243,3 +1243,67 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
     await assertControls(width, height, baseline);
   }
 });
+
+test('regresión visual: controles circulares y selector de cámaras dentro del panel', async ({ page }, info) => {
+  await stubRoomMedia(page);
+  const mobile = info.project.name.endsWith('mobile');
+  await page.setViewportSize(mobile ? { width: 320, height: 640 } : { width: 1440, height: 900 });
+  await stubInteriorAuthAndSocket(page);
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route =>
+    route.fulfill({ json: { success: true, data: baseRoom } }),
+  );
+  await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route =>
+    route.fulfill({ json: { success: true, data: historyMessages } }),
+  );
+  await page.goto(`/salas/${baseRoom.roomId}`);
+  await expect(page.getByRole('heading', { name: baseRoom.name })).toBeVisible();
+  await page.waitForFunction(() => typeof (window as unknown as { __roomEmitServer?: unknown }).__roomEmitServer === 'function');
+  await page.evaluate(roomId => {
+    const emit = (window as unknown as { __roomEmitServer: (event: string, payload?: unknown) => void }).__roomEmitServer;
+    emit('__connect');
+    emit('room:joined', { roomId, participants: ['us06-owner', 'carlos-01', 'laura-02', 'diego-03'] });
+    emit('__ack_join', { ok: true });
+  }, baseRoom.roomId);
+  await expect(page.locator('.room-page')).toHaveAttribute('data-room-connected', 'true');
+
+  async function verifyPicker(picker: ReturnType<Page['locator']>, label: string) {
+    const trigger = picker.getByRole('button', { name: /^Tamaño de cámaras:/ });
+    const options = picker.getByRole('group', { name: 'Tamaños de cámara' });
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(options).toBeVisible();
+    await options.scrollIntoViewIfNeeded();
+    await expect(options).toBeInViewport({ ratio: 0.9 });
+    await expect(options).toHaveCSS('position', 'static');
+    const [menu, parent, header] = await Promise.all([
+      options.boundingBox(), picker.boundingBox(), page.locator('.room-header').boundingBox(),
+    ]);
+    expect(menu).not.toBeNull();
+    expect(parent).not.toBeNull();
+    expect(header).not.toBeNull();
+    expect(menu!.x).toBeGreaterThanOrEqual(parent!.x - 1);
+    expect(menu!.x + menu!.width).toBeLessThanOrEqual(parent!.x + parent!.width + 1);
+    expect(menu!.y).toBeGreaterThanOrEqual(header!.y + header!.height - 1);
+    for (const option of await options.getByRole('button').all()) {
+      const box = await option.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.width).toBeGreaterThanOrEqual(24);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await page.screenshot({ path: info.outputPath(`camera-size-${label}.png`), scale: 'css' });
+    await options.getByRole('button', { name: 'Grandes', exact: true }).click();
+    await expect(trigger).toHaveAccessibleName('Tamaño de cámaras: Grandes');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await options.getByRole('button', { name: 'Medianas', exact: true }).click();
+  }
+
+  await verifyPicker(page.locator('.participant-grid-stage .room-camera-select'), 'grid');
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await expect(page.locator('.room-presentation-frame')).toBeVisible();
+  const player = await page.locator('.room-presentation-frame video').elementHandle();
+  await verifyPicker(page.locator('#room-participants-panel .room-camera-select'), 'presentation');
+  expect(await player!.evaluate(video => video === document.querySelector('.room-presentation-frame video'))).toBe(true);
+});
