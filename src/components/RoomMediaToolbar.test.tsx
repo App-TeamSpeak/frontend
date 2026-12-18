@@ -39,6 +39,22 @@ describe('RoomMediaToolbar', () => {
     expect(initial.onChat).toHaveBeenCalledOnce();
   });
 
+  it('keeps both muted red controls enabled and independently actionable', () => {
+    const initial = props();
+    const { rerender } = render(<RoomMediaToolbar {...initial} />);
+    const mic = screen.getByRole('button', { name: 'Activar micrófono' });
+    const camera = screen.getByRole('button', { name: 'Encender cámara' });
+    for (const control of [mic, camera]) {
+      expect(control).toBeEnabled();
+      expect(control).toHaveAttribute('data-tone', 'off');
+      fireEvent.click(control);
+    }
+    expect(initial.toggleMedia.mock.calls).toEqual([['microphone'], ['camera']]);
+    rerender(<RoomMediaToolbar {...initial} mic />);
+    expect(mic).toHaveAttribute('data-tone', 'neutral');
+    expect(camera).toHaveAttribute('data-tone', 'off');
+  });
+
   it('keeps permission labels and allows chat and exit during media failure', () => {
     const initial = props();
     const { rerender } = render(<RoomMediaToolbar {...initial} micBlocked cameraBlocked canCaptureScreen={false} />);
