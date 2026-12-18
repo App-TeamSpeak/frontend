@@ -54,6 +54,36 @@ describe('API client contract', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('bounds a stalled read, retries once, and returns service unavailability if both attempts time out', async () => {
+    const deadlineControllers = [new AbortController(), new AbortController()];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => deadlineControllers.shift()!.signal);
+    const fetch = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+    }));
+    const first = deadlineControllers[0], second = deadlineControllers[1];
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const pending = expect(api.listRooms()).rejects.toMatchObject({ status: 503, code: 'API_TIMEOUT' });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      first.abort(new DOMException('Timed out', 'TimeoutError'));
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), { timeout: 2500 });
+      second.abort(new DOMException('Timed out', 'TimeoutError'));
+      await pending;
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally { timeout.mockRestore(); }
+  });
+
+  it('does not misclassify a timeout while reading the response body as a successful or invalid profile', async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => {
+      controller.abort(new DOMException('Timed out', 'TimeoutError'));
+      throw controller.signal.reason;
+    } }));
+    try { await expect(api.getProfile()).rejects.toMatchObject({ status: 503, code: 'API_TIMEOUT' }); }
+    finally { timeout.mockRestore(); }
+  });
+
   it('cancels a pending read retry when the caller aborts', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response('Unavailable', { status: 503 }));
     vi.stubGlobal('fetch', fetch);
