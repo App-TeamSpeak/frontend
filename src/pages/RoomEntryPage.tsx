@@ -1,3 +1,4 @@
+import { roomPath, roomRouteState } from '../utils/roomId';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
@@ -37,7 +38,7 @@ function JoinRoomPage() {
             Cancelar
           </Link>
         }
-        onJoined={room => navigate(`/salas/${encodeURIComponent(room.id)}`)}
+        onJoined={room => navigate(roomPath(room), { state: roomRouteState(room) })}
       />
     </section>
   );

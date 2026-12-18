@@ -45,10 +45,20 @@ describe('JoinRoomForm', () => {
   it('renderiza los textos, placeholder y ayuda alineados con Figma', () => {
     renderForm();
 
-    expect(screen.getByLabelText('ID de la sala')).toHaveAttribute('placeholder', 'CALC-8F2K');
-    expect(screen.getByText('No necesitas correo, nombre ni contraseña para unirte desde aquí.')).toBeInTheDocument();
+    expect(screen.getByLabelText('ID de la sala')).toHaveAttribute('placeholder', 'CTK-123');
+    expect(screen.getByText('Usa el código ABC-123 o el ID anterior de una sala.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Unirse a la sala' })).toBeInTheDocument();
+  });
+
+  it('normalizes short codes and sends the canonical internal room to the caller', async () => {
+    const room = { id: 'G3Lm0zA9gn5b6LquDxYd', roomCode: 'CTK-123', name: 'Sala', ownerId: 'host' };
+    mocks.joinRoom.mockResolvedValueOnce(room);
+    const { onJoined } = renderForm();
+    fireEvent.change(screen.getByLabelText('ID de la sala'), { target: { value: '  ctk-123  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unirse a la sala' }));
+    await waitFor(() => expect(onJoined).toHaveBeenCalledWith(room));
+    expect(mocks.joinRoom).toHaveBeenCalledWith('CTK-123');
   });
 
   it('valida ID vacío y formato inválido sin llamar a api.joinRoom', () => {

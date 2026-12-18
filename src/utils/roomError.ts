@@ -13,6 +13,8 @@ export function roomError(error: unknown, fallback: string): string {
     case 'ACCOUNT_DELETION_PENDING':
     case 'ACCOUNT_DELETION_BLOCKED':
     case 'ACCOUNT_DELETED': return 'Tu cuenta no tiene acceso a las salas.';
+    case 'ROOM_JOIN_RATE_LIMIT': return 'Demasiados intentos de ingreso. Espera un minuto y vuelve a intentarlo.';
+    case 'ROOM_CODE_UNAVAILABLE': return 'No pudimos asignar un código a la sala. Inténtalo de nuevo.';
     case 'ROOM_NOT_FOUND': return 'La sala no existe.';
     case 'ROOM_ACCESS_DENIED': return 'No tienes acceso a esta sala.';
     case 'AUTH_UNAVAILABLE':

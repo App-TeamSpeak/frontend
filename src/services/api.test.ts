@@ -54,6 +54,15 @@ describe('API client contract', () => {
     expect(fetch.mock.calls[1][0]).toBe('http://localhost:10000/api/rooms/room%2F1/messages');
   });
 
+  it('keeps the internal room ID distinct from the short public code', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({
+      success: true, data: { roomId: 'G3Lm0zA9gn5b6LquDxYd', roomCode: 'CTK-123', name: 'Sala', ownerId: 'u1' },
+    }) });
+    vi.stubGlobal('fetch', fetch);
+    await expect(api.joinRoom('CTK-123')).resolves.toMatchObject({ id: 'G3Lm0zA9gn5b6LquDxYd', roomCode: 'CTK-123' });
+    expect(fetch).toHaveBeenCalledWith('http://localhost:10000/api/rooms/CTK-123/join', expect.objectContaining({ method: 'POST' }));
+  });
+
   it('does not confirm room creation with a non-201 or an absent ID', async () => {
     const fetch = vi.fn().mockResolvedValueOnce({ ok: true, status: 200, json: async () =>
       ({ success: true, data: { roomId: 'room-1', name: 'Sala', ownerId: 'u1' } }) })

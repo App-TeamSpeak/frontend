@@ -50,8 +50,9 @@ describe('DashboardPage', () => {
       expect(card).not.toHaveClass('room-card-enter');
       expect(screen.queryByText(/Estamos obteniendo tus salas/)).not.toBeInTheDocument();
       expect(listRooms).toHaveBeenCalledTimes(2);
-      await act(async () => finish([{ ...room, connected: 2 }]));
+      await act(async () => finish([{ ...room, roomCode: 'CTK-123', connected: 2 }]));
       expect(screen.getByText('2 personas conectadas ahora')).toBeVisible();
+      expect(card).toHaveTextContent('CTK-123');
       expect(screen.getByRole('heading', { name: 'Física' }).closest('article')).toBe(card);
     } finally { now.mockRestore(); }
   });
@@ -67,6 +68,22 @@ describe('DashboardPage', () => {
     view.rerender(<MemoryRouter><RoomCreationSession><DashboardPage /></RoomCreationSession></MemoryRouter>);
     expect(screen.queryByRole('heading', { name: 'Privada' })).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Nueva cuenta' })).toBeVisible();
+  });
+
+  it('muestra y copia el código corto manteniendo el ID interno para la navegación', async () => {
+    const internalId = 'G3Lm0zA9gn5b6LquDxYd';
+    listRooms.mockResolvedValue([{ id: internalId, roomCode: 'CTK-123', name: 'Sala migrada', ownerId: 'u1' }]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+      const card = (await screen.findByRole('heading', { name: 'Sala migrada' })).closest('article')!;
+      expect(card).toHaveTextContent('CTK-123');
+      expect(card).not.toHaveTextContent(internalId);
+      expect(within(card).getByRole('link', { name: 'Entrar' })).toHaveAttribute('href', '/salas/CTK-123');
+      fireEvent.click(within(card).getByRole('button', { name: 'Copiar ID' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('CTK-123'));
+    } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
   });
 
   it('carga el estado vacío desde la API', async () => {

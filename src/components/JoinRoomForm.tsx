@@ -122,7 +122,10 @@ export function JoinRoomForm({
           className="h-[54px] max-md:h-[51px] w-full rounded-[9px] border border-input-border bg-surface px-4 py-3 text-text placeholder:text-muted placeholder:opacity-100 aria-[invalid=true]:border-[1.5px] aria-[invalid=true]:border-error-strong"
           id={inputId}
           ref={inputRef}
-          placeholder="CALC-8F2K"
+          placeholder="CTK-123"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           disabled={busy}
           aria-invalid={Boolean(fieldError)}
           aria-describedby={fieldError ? errorId : undefined}
@@ -136,7 +139,7 @@ export function JoinRoomForm({
           </p>
         )}
         <p className={`room-management-dialog-join-helper ${fieldError ? 'mt-[18px]' : 'mt-1.5'} text-xs leading-4 text-muted max-md:[overflow-wrap:anywhere]`}>
-          No necesitas correo, nombre ni contraseña para unirte desde aquí.
+          Usa el código ABC-123 o el ID anterior de una sala.
         </p>
       </div>
       {busy ? (

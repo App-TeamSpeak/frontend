@@ -1,7 +1,10 @@
+import { displayRoomId, normalizeShortRoomCode } from '../utils/roomId';
 import { RoomOptionsDisclosure } from '../components/RoomOptionsDisclosure';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { api } from '../services/api';
+import { roomError } from '../utils/roomError';
 import { useRoomSession } from '../domains/rooms/hooks/useRoomSession';
 import { RoomChatMessages } from '../components/RoomChatMessages';
 import { PageTitle } from '../components/PageTitle';
@@ -31,7 +34,32 @@ function readMirrorCameraPreference() {
 export function RoomPage() {
   const { id } = useParams();
   const { user } = useAuth();
-  return <RoomView key={JSON.stringify([user?.id, id])} roomId={id ?? ''} />;
+  const { state } = useLocation();
+  const code = normalizeShortRoomCode(id ?? '');
+  // Known rooms carry their stable ID in route state; a fresh short URL
+  // joins with the authorized REST API before connecting Realtime.
+  const knownId = code && state?.roomCode === code && typeof state.roomId === 'string' ? state.roomId : undefined;
+  const key = JSON.stringify([user?.id, id]);
+  if (code && !knownId) return <RoomCodeEntry key={key} code={code} />;
+  return <RoomView key={key} roomId={knownId ?? id ?? ''} />;
+}
+
+function RoomCodeEntry({ code }: { code: string }) {
+  const [result, setResult] = useState<{ roomId?: string; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api.joinRoom(code).then(room => {
+      if (active) setResult({ roomId: room.id });
+    }).catch(error => {
+      if (active) setResult({ error: roomError(error, 'No pudimos abrir la sala. Inténtalo de nuevo.') });
+    });
+    return () => { active = false; };
+  }, [code, attempt]);
+  if (result.roomId) return <RoomView roomId={result.roomId} />;
+  if (result.error) return <RoomConnectionState phase="error" variant="page" detail={result.error}
+    canRetry onRetry={() => { setResult({}); setAttempt(value => value + 1); }} cancelHref="/dashboard" />;
+  return <RoomConnectionState phase="verifying-access" variant="page" cancelHref="/dashboard" />;
 }
 
 function RoomView({ roomId }: { roomId: string }) {
@@ -197,7 +225,7 @@ function RoomView({ roomId }: { roomId: string }) {
   const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
   const chatSecondaryBtn = 'inline-flex min-h-9 items-center justify-center justify-self-start rounded-[10px] border border-border-strong bg-surface px-[14px] py-1.5 text-[13px] font-semibold text-link-strong hover:bg-subtle';
   const chatAlertBanner = 'mt-3 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error';
-  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {room.id}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && !showAvAlertBadge ? 'text-success' : 'text-muted'}`}>{mobileStatusLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && showAvAlertBadge && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2 py-1 text-[11px] text-link max-md:whitespace-normal" aria-live="polite">{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={room.id} compact room />
+  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {displayRoomId(room)}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && !showAvAlertBadge ? 'text-success' : 'text-muted'}`}>{mobileStatusLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && showAvAlertBadge && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2 py-1 text-[11px] text-link max-md:whitespace-normal" aria-live="polite">{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={displayRoomId(room)} compact room />
     <RoomOptionsDisclosure>
       <div className="absolute top-full right-0 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-2 rounded-xl border border-border bg-surface p-3 shadow-[var(--shadow-room-card-raised)]">
         <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm text-text"><input type="checkbox" checked={callSoundPreferences.enabled} onChange={event => { const preferences = saveCallSoundPreferences({ ...callSoundPreferences, enabled: event.target.checked }); setCallSoundPreferences(preferences); if (preferences.enabled) unlockCallSounds(); }} /><span>Sonidos de llamada</span></label>

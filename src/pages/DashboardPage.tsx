@@ -1,3 +1,4 @@
+import { displayRoomId, roomPath, roomRouteState } from '../utils/roomId';
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
@@ -160,7 +161,7 @@ function RoomOptionsMenu({ room, onClose, onDelete }: { room: RoomPreview; onClo
   return <dialog ref={modal} className="sprint6-room-options-dialog" id={`room-menu-${room.id}`} aria-labelledby="sprint6-options-title" onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <h2 id="sprint6-options-title" ref={heading} tabIndex={-1}>{sharing ? 'Comparte tu sala' : 'Opciones de sala'}</h2>
     <p>{sharing ? 'Envía este ID a tu grupo para que se una.' : <>Administra {room.name}.</>}</p>
-    {sharing ? <><CopyRoomId id={room.id} share /><Link className="sprint6-share-enter" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar a la sala</Link><button className="sprint6-share-close" type="button" onClick={onClose}>Volver a mis salas</button></> : <div className="sprint6-room-options-actions" role="menu" onKeyDown={event => {
+    {sharing ? <><CopyRoomId id={displayRoomId(room)} share /><Link className="sprint6-share-enter" to={roomPath(room)} state={roomRouteState(room)}>Entrar a la sala</Link><button className="sprint6-share-close" type="button" onClick={onClose}>Volver a mis salas</button></> : <div className="sprint6-room-options-actions" role="menu" onKeyDown={event => {
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -186,9 +187,9 @@ function RoomCard({ room, index, animate, openMenu, onToggleMenu, onDelete, menu
       {activityLabel && <p>{activityLabel}</p>}
       {connectedCount !== undefined && <p>{connectedCount > 0 ? `${connectedCount} ${connectedCount === 1 ? 'persona conectada ahora' : 'personas conectadas ahora'}` : 'Sin personas conectadas ahora'}</p>}
     </div>
-    <CopyRoomId id={room.id} compact card />
+    <CopyRoomId id={displayRoomId(room)} compact card />
     <div className="sprint6-room-actions">
-      <Link className="sprint6-room-enter" to={`/salas/${encodeURIComponent(room.id)}`}>Entrar</Link>
+      <Link className="sprint6-room-enter" to={roomPath(room)} state={roomRouteState(room)}>Entrar</Link>
       <div className="sprint6-room-menu" data-room-menu>
         <button ref={menuButtonRef} className="sprint6-room-options" type="button" aria-label={`Más opciones de ${room.name}`} id={`room-options-${room.id}`} aria-haspopup="dialog" aria-expanded={openMenu} aria-controls={`room-menu-${room.id}`} onClick={onToggleMenu}>Opciones</button>
         {openMenu && <RoomOptionsMenu room={room} onClose={() => { onToggleMenu(); document.getElementById(`room-options-${room.id}`)?.focus(); }} onDelete={onDelete} />}
@@ -420,7 +421,7 @@ function OwnRoomsDashboard({ uid }: { uid?: string }) {
   function handleJoinRoom(room: Room) {
     if (!active.current) return;
     setManagementDialog(null);
-    navigate(`/salas/${encodeURIComponent(room.id)}`);
+    navigate(roomPath(room), { state: roomRouteState(room) });
   }
 
   async function handleDeleteRoom() {

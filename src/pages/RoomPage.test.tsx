@@ -9,6 +9,7 @@ import * as callSounds from '../domains/rooms/sounds/callSounds';
 const mocks = vi.hoisted(() => ({
   user: { id: 'u1', name: 'Ana Martínez', email: 'ana@test.edu' },
   getRoom: vi.fn(),
+  joinRoom: vi.fn(),
   getMediaProvider: vi.fn(),
   getMeteredMediaToken: vi.fn(),
   listRoomParticipants: vi.fn(),
@@ -72,6 +73,40 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 describe('RoomPage', () => {
+  it.each([true, false])('uses the stable internal ID for a short room URL (navigation state: %s)', async known => {
+    const room = { id: 'room-1', roomCode: 'CTK-123', name: 'Sala migrada', ownerId: 'u1' };
+    mocks.getRoom.mockResolvedValue(room);
+    mocks.joinRoom.mockResolvedValue(room);
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    render(<MemoryRouter initialEntries={[{ pathname: '/salas/CTK-123', state: known ? { roomId: 'room-1', roomCode: 'CTK-123' } : undefined }]}>
+      <Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes>
+    </MemoryRouter>);
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    expect(mocks.getRoom).toHaveBeenCalledWith('room-1');
+    if (known) expect(mocks.joinRoom).not.toHaveBeenCalled();
+    else expect(mocks.joinRoom).toHaveBeenCalledWith('CTK-123');
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => listeners.connect());
+    expect(mocks.socket.emit).toHaveBeenCalledWith('room:join', { roomId: 'room-1' }, expect.any(Function));
+    expect(screen.getAllByText(/CTK-123/).length).toBeGreaterThan(0);
+  });
+
+  it('retries short-link access without opening Realtime for a failed resolution', async () => {
+    const room = { id: 'room-1', roomCode: 'CTK-123', name: 'Sala migrada', ownerId: 'u1' };
+    mocks.joinRoom.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(room);
+    mocks.getRoom.mockResolvedValue(room);
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    render(<MemoryRouter initialEntries={['/salas/ctk-123']}><Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos abrir la sala.');
+    expect(mocks.socket.connect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    expect(mocks.joinRoom).toHaveBeenCalledTimes(2);
+    expect(mocks.joinRoom).toHaveBeenLastCalledWith('CTK-123');
+  });
+
   it('confirma el ingreso y permite chat mientras la configuración multimedia sigue pendiente', async () => {
     vi.stubEnv('VITE_MEDIA_PROVIDER', 'metered-peer');
     let finishProvider!: (value: { provider: string; ready: boolean }) => void;
