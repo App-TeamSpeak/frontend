@@ -5,14 +5,14 @@ import type { RoomParticipantView as Participant } from '../domains/rooms/presen
 
 export type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
-export function PictureInPictureStrip({ participants, mirrorSelfCamera = false }: { participants: Participant[]; mirrorSelfCamera?: boolean }) {
-  const visible = participants.slice(0, 4);
+export function PictureInPictureStrip({ participants, mirrorSelfCamera = false, all = false }: { participants: Participant[]; mirrorSelfCamera?: boolean; all?: boolean }) {
+  const visible = all ? participants : participants.slice(0, 4);
   const hidden = participants.slice(visible.length);
   const [showAll, setShowAll] = useState(false);
 
   return (
     <aside className="relative flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface p-2.5 max-md:h-auto max-md:border-0 max-md:bg-transparent max-md:p-0" aria-label="Participantes de la presentación">
-      <div className={`room-pip-grid ${visible.length === 1 ? 'room-pip-grid--single' : ''}`}>
+      <div className={`room-pip-grid ${all ? 'room-pip-grid--all' : ''} ${visible.length === 1 ? 'room-pip-grid--single' : ''}`}>
         {visible.map((participant, index) => (
           <article
             key={participant.id ?? participant.name}

@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
+import { RoomCameraSize, type CameraSize } from './RoomCameraSize';
+import { participantGridLayout } from './participantGridLayout';
 import type { RoomParticipantView as Participant } from '../domains/rooms/presentation/RoomParticipant';
 
 const cardTones = ['bg-stage-active', 'bg-stage-card', 'bg-[#1d2d42]', 'bg-[#203447]'];
@@ -67,22 +69,29 @@ type Props = {
   participants: Participant[];
   panelOpen: boolean;
   mirrorSelfCamera?: boolean;
+  cameraSize?: CameraSize;
+  onCameraSizeChange?: (size: CameraSize) => void;
 };
 
-export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera = false }: Props) {
-  const [cameraSize, setCameraSize] = useState<'compactas' | 'medianas' | 'grandes'>('medianas');
+export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera = false, cameraSize: controlledSize, onCameraSizeChange }: Props) {
+  const [localSize, setLocalSize] = useState<CameraSize>('medianas');
+  const cameraSize = controlledSize ?? localSize;
+  const setCameraSize = onCameraSizeChange ?? setLocalSize;
   const mobile = useMobileRoom();
   const stageRef = useRef<HTMLDivElement>(null);
   const previousLayout = useRef(new Map<string, DOMRect>());
-  const [stageWidth, setStageWidth] = useState(0);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => setStageWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setStageSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+    });
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
-  const narrowStage = !mobile && stageWidth > 0 && stageWidth < 760;
+  const narrowStage = !mobile && stageSize.width > 0 && stageSize.width < 600;
   const [page, setPage] = useState(0);
   const size = mobile ? 4 : narrowStage ? 2 : 6;
   useEffect(() => setPage(0), [size]);
@@ -125,37 +134,24 @@ export function RoomParticipantGrid({ participants, panelOpen, mirrorSelfCamera 
       }
     };
   }, [layoutSignature]);
-  const count = visible.length;
-  const desktopLayout = narrowStage
-    ? 'md:max-w-[600px]'
-    : count === 1
-    ? 'md:max-w-[834px]'
-    : count === 2
-      ? 'md:max-w-[1284px]'
-      : count <= 4
-        ? 'md:max-w-[1018px]'
-        : 'md:max-w-[1250px]';
+  // Reserve space for the size selector and, when needed, the page controls.
+  const layout = participantGridLayout(visible.length, stageSize.width, stageSize.height - (pages > 1 ? 112 : 56), cameraSize);
+  const gridStyle = layout.tile > 0 ? {
+    '--room-tile': `${layout.tile}px`,
+    '--room-grid-width': `${layout.columns * layout.tile + (layout.columns - 1) * 12}px`,
+  } as CSSProperties : undefined;
   return (
     <div ref={stageRef} className="participant-grid-stage relative flex min-w-0 flex-1 flex-col justify-center" data-camera-size={cameraSize}>
-      <div className="room-camera-sizes" role="group" aria-label="Tamaño de cámaras"><span>Cámaras</span>{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div>
+      <RoomCameraSize value={cameraSize} onChange={setCameraSize} />
       {pages > 1 && (
         <p className="mb-2 self-end rounded-full border border-border bg-surface px-3 text-xs text-muted" aria-live="polite">
           {current + 1} / {pages}{current === 0 ? ` · +${others}` : ''}
         </p>
       )}
-      <ul className={`mx-auto m-0 grid w-full list-none grid-cols-6 gap-4 p-0 max-md:grid-cols-2 max-md:gap-3 ${desktopLayout} ${pages > 1 ? 'md:w-[calc(100%-96px)]' : ''}`} aria-label="Cuadrícula de participantes">
+      <ul className="participant-grid-list m-0 list-none p-0" style={gridStyle} aria-label="Cuadrícula de participantes">
         {visible.map((participant, index) => {
-          const columns = mobile
-            ? 'col-span-3 max-md:col-span-1'
-            : narrowStage
-              ? 'col-span-6'
-            : count === 1
-            ? 'col-span-6'
-            : count === 3 && index === 2
-              ? 'col-span-6 md:col-span-3 md:col-start-2 md:translate-x-[16.666%]'
-              : count > 4 ? 'col-span-3 md:col-span-2' : 'col-span-3';
           return (
-            <li key={participant.id ?? participant.name} data-participant-key={participant.id ?? participant.name} className={`participant-grid-item min-w-0 ${columns}`}>
+            <li key={participant.id ?? participant.name} data-participant-key={participant.id ?? participant.name} className="participant-grid-item min-w-0">
               <article
                 className={`participant-card relative flex aspect-video min-w-0 items-center justify-center overflow-hidden rounded-2xl border h-full max-md:aspect-[3/4] max-md:rounded-xl ${cardTones[(current * size + index) % cardTones.length]} ${participantBorder(participant)} `}
                 aria-label={participant.name}

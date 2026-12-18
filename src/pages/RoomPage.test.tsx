@@ -773,7 +773,7 @@ describe('RoomPage', () => {
     await waitFor(() => expect(screen.getByRole('article', { name: 'Miniatura de Laura Díaz' }).querySelector('img')).toHaveAttribute('src', 'https://cdn.test/laura.png'));
     expect(screen.getByText('Conectando pantalla compartida…')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Compartir pantalla' })).toBeEnabled();
-    expect(screen.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
+    expect(screen.getByRole('complementary', { name: 'Panel de sala' })).toBeVisible();
 
     act(() => listeners['room:participant-left']({ userId: 'u2' }));
     expect(screen.queryByRole('region', { name: 'Presentación de Laura Díaz' })).not.toBeInTheDocument();
@@ -892,6 +892,54 @@ describe('RoomPage', () => {
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
     return { view, listeners };
   }
+
+  it('integra participantes y chat sin presentación y permite cerrar el panel', async () => {
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Luis' } });
+    });
+    const grid = screen.getByRole('list', { name: 'Cuadrícula de participantes' });
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    const chat = screen.getByRole('tab', { name: 'Chat' });
+    const participants = screen.getByRole('tab', { name: /Participantes/ });
+    fireEvent.change(screen.getByLabelText('Mensaje para la sala'), { target: { value: 'Borrador' } });
+    fireEvent.click(participants);
+    expect(screen.getByRole('region', { name: 'Participantes conectados' })).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Cuadrícula de participantes' })).toBe(grid);
+    act(() => listeners['chat:message']({ messageId: 'normal-1', authorId: 'u2', text: 'Mensaje', createdAt: '2026-01-01T12:00:00Z' }));
+    expect(chat).toHaveTextContent('Chat (1)');
+    fireEvent.click(chat);
+    expect(screen.getByLabelText('Mensaje para la sala')).toHaveValue('Borrador');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar chat' }));
+    expect(screen.queryByRole('tablist', { name: 'Panel de sala' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveFocus();
+  });
+
+  it('mantiene mensajes sin leer y el borrador al alternar el panel durante una presentación', async () => {
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'], participantNames: { u2: 'Luis' } });
+      listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } });
+    });
+    const presentation = screen.getByRole('region', { name: 'Presentación de Luis' });
+    const participants = screen.getByRole('tab', { name: /Participantes/ });
+    const chat = screen.getByRole('tab', { name: 'Chat' });
+    act(() => listeners['chat:message']({ messageId: 'new-1', authorId: 'u2', text: 'Hola', createdAt: '2026-01-01T12:00:00Z' }));
+    expect(chat).toHaveTextContent('Chat (1)');
+    fireEvent.click(chat);
+    expect(screen.getByLabelText('Mensaje para la sala')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Mensaje para la sala'), { target: { value: 'Borrador' } });
+    fireEvent.keyDown(chat, { key: 'ArrowLeft' });
+    expect(participants).toHaveFocus();
+    expect(participants).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(chat);
+    expect(screen.getByLabelText('Mensaje para la sala')).toHaveValue('Borrador');
+    expect(screen.getByRole('region', { name: 'Presentación de Luis' })).toBe(presentation);
+  });
 
   it('anuncia el inicio y el fin de compartir pantalla, incluido el fin desde el navegador', async () => {
     const track = Object.assign(new EventTarget() as EventTarget & {
@@ -1182,6 +1230,7 @@ describe('RoomPage', () => {
       .mockResolvedValueOnce({ messages: [message(0), message(1)], nextCursor: 'older-cursor' });
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
     await screen.findByText('Mensaje 0');
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
@@ -1929,6 +1978,7 @@ describe('RoomPage', () => {
     });
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
 
     await screen.findByText('Primero');
     const list = document.querySelector('.room-chat-messages') as HTMLElement;
@@ -2006,6 +2056,7 @@ describe('RoomPage', () => {
     });
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
 
     await screen.findByText('Mensaje antiguo');
     const list = document.querySelector('.room-chat-messages') as HTMLElement;
@@ -2150,6 +2201,7 @@ describe('RoomPage', () => {
       .mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }));
     mocks.io.mockReturnValue(mocks.socket);
     renderRoom();
+    fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
 
     const loadMore = await screen.findByRole('button', { name: 'Ver más antiguos' });
     const list = document.querySelector('.room-chat-messages') as HTMLElement;

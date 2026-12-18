@@ -469,7 +469,7 @@ test('interior de sala: conexión en tiempo real, anfitrión, participantes, con
     expect(stageBox).not.toBeNull();
     expect(panelBox).not.toBeNull();
     expect(panelBox!.height).toBeGreaterThan(0);
-    expect(panelBox!.height).toBeLessThanOrEqual(660);
+    expect(panelBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
     expect(panelBox!.x).toBeGreaterThanOrEqual(stageBox!.x + stageBox!.width - 1);
   }
   await captureAllViewports(page, info, mobile, 'interior-desconexion');
@@ -849,29 +849,32 @@ test('pantalla compartida móvil alterna entre participantes y chat según Sprin
   await page.getByRole('button', { name: 'Compartir pantalla' }).click();
   await expect(page.locator('.room-presentation-frame')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Estás compartiendo tu pantalla' })).toBeVisible();
-  const mobileChatToggle = page.getByRole('button', { name: 'Chat', exact: true });
-  if (await mobileChatToggle.getAttribute('aria-expanded') === 'true') await mobileChatToggle.click();
-  await expect(page.getByRole('heading', { name: 'Cámaras · 7' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ver 3 participantes adicionales' })).toContainText('+3 participantes');
-  const firstCard = page.getByRole('article', { name: 'Miniatura de Ana Martínez · Tú' });
-  const [cardBox, avatarBox] = await Promise.all([firstCard.boundingBox(), firstCard.locator('.participant-avatar').boundingBox()]);
-  expect(cardBox).not.toBeNull();
-  expect(avatarBox).not.toBeNull();
-  expect(Math.abs(avatarBox!.y + avatarBox!.height / 2 - (cardBox!.y + cardBox!.height / 2))).toBeLessThanOrEqual(2);
-  await page.screenshot({ path: '/tmp/teamspeak-screen-share-mobile.png', scale: 'css' });
-
+  const participantsTab = page.getByRole('tab', { name: /Participantes/ });
+  const chatTab = page.getByRole('tab', { name: /Chat/ });
+  await expect(participantsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('article', { name: /Miniatura de Ana Martínez/ })).toBeVisible();
   const sharedVideo = page.locator('.room-presentation-frame video');
   const player = await sharedVideo.elementHandle();
   await sharedVideo.evaluate(video => { Object.assign(window, { __screenBeforeChat: (video as HTMLVideoElement).srcObject }); });
-  await mobileChatToggle.click();
-  await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
-  await expect(page.locator('.room-stage')).toBeHidden();
-  await expect(sharedVideo).toBeAttached();
+  await page.screenshot({ path: info.outputPath('presentacion-participantes-movil.png'), scale: 'css' });
+  await chatTab.click();
+  await expect(chatTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.room-stage')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Panel de sala' })).toBeVisible();
+  await page.getByLabel('Mensaje para la sala').fill('Borrador de prueba');
+  for (let i = 0; i < 3; i++) {
+    await participantsTab.click();
+    await chatTab.click();
+  }
+  await expect(page.getByLabel('Mensaje para la sala')).toHaveValue('Borrador de prueba');
   expect(await player!.evaluate(video => video === document.querySelector('.room-presentation-frame video'))).toBe(true);
   expect(await sharedVideo.evaluate(video => (video as HTMLVideoElement).srcObject === (window as Window & { __screenBeforeChat: MediaStream }).__screenBeforeChat)).toBe(true);
-  await expect(page.getByText('Chat de la sala')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute('aria-expanded', 'true');
-  await page.screenshot({ path: '/tmp/teamspeak-screen-share-chat-mobile.png', scale: 'css' });
+  await page.getByRole('button', { name: 'Ampliar pantalla' }).click();
+  await expect(page.locator('.room-zoom-controls output')).toHaveText('125%');
+  await page.getByRole('button', { name: 'Ajustar' }).click();
+  await expect(page.locator('.room-zoom-controls output')).toHaveText('100%');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: info.outputPath('presentacion-chat-movil.png'), scale: 'css' });
 });
 
 test('US-10 chat en tiempo real: auto-scroll, mensajes nuevos al leer historial, vacío y recuperación tras error', async ({ page }, info) => {

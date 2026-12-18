@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -50,12 +50,12 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('link', { name: 'Accesibilidad' }));
     await screen.findByRole('heading', { name: 'Accesibilidad' });
-    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' });
+    await waitFor(() => expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' }));
 
     scrollToSpy.mockClear();
     fireEvent.click(screen.getByRole('link', { name: 'Ayuda' }));
     await screen.findByRole('heading', { name: 'Ayuda' });
-    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' });
+    await waitFor(() => expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'auto' }));
 
     scrollToSpy.mockClear();
     fireEvent.click(screen.getByRole('link', { name: 'Solución de problemas' }));

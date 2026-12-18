@@ -72,7 +72,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
     onLegacyRetry,
   });
   const { busy: avBusy, blockedDevices } = mediaControls;
-  const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket);
+  const chat = useRoomChat(roomId, currentUserId, { notice, realtime }, getSocket, showChat);
   useEffect(() => startRoomSession({
     roomId, currentUserId, retry, mediaProvider, mediaProviderValid, chat, roster,
     state: { setRoom, setStatus, setNotice, setCanRetry, setRealtime, setParticipantsSynced, setMediaOwner, setMediaProviderReady,

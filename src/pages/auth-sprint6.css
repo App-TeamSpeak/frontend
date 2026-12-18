@@ -95,3 +95,16 @@ body:has(.s6-auth) .site-footer > div { max-width: 1440px; padding: 18px 90px 24
   .s6-auth .auth-card { margin-top: 14px; }
   .s6-auth.auth-register .auth-card { margin-top: 27px; }
 }
+
+/* Keep sign-in actions reachable on short screens and mobile keyboards. */
+@media (max-width: 1100px) and (max-height: 850px) {
+  .s6-auth:not(.auth-register) .s6-illustration { display: none; }
+  .s6-auth .s6-intro { padding-top: 8px; }
+  .s6-auth:not(.auth-register) .s6-mobile-heading { font-size: clamp(24px, 5vw, 31px); }
+  .s6-auth .auth-card, .s6-auth.auth-register .auth-card { min-height: 0; margin-top: 14px; }
+}
+@media (min-width: 1101px) and (max-height: 800px) {
+  .s6-intro { padding-top: 28px; }
+  .s6-illustration { margin-top: 20px; max-width: min(100%, 52vh); }
+  .s6-auth .auth-card, .s6-auth.auth-register .auth-card { margin-top: 20px; min-height: 0; padding: 26px; }
+}

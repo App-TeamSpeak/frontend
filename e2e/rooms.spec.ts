@@ -1123,9 +1123,12 @@ test('abrir y cerrar el chat conserva el vídeo y devuelve el foco', async ({ pa
   await player.evaluate(element => Object.assign(window, { __chatOriginalVideo: element, __chatOriginalStream: (element as HTMLVideoElement).srcObject }));
   await toggle.click();
   await expect(page.getByRole('complementary', { name: 'Chat de sala' })).toBeVisible();
-  await page.getByRole('button', { name: 'Cerrar chat' }).focus();
-  await page.keyboard.press('Tab');
-  await expect(page.locator('.room-chat-participants summary')).toBeFocused();
+  const chatTab = page.getByRole('tab', { name: /Chat/ });
+  await chatTab.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: /Participantes/ })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(chatTab).toBeFocused();
   await page.getByRole('button', { name: 'Cerrar chat' }).click();
   await expect(toggle).toBeFocused();
   await expect(player).toBeVisible();
