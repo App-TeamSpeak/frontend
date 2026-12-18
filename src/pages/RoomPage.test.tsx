@@ -83,7 +83,7 @@ describe('RoomPage', () => {
       <Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes>
     </MemoryRouter>);
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
-    expect(mocks.getRoom).toHaveBeenCalledWith('room-1');
+    expect(mocks.getRoom).toHaveBeenCalledWith('room-1', expect.any(AbortSignal));
     if (known) expect(mocks.joinRoom).not.toHaveBeenCalled();
     else expect(mocks.joinRoom).toHaveBeenCalledWith('CTK-123');
     const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));

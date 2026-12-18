@@ -93,6 +93,20 @@ async function sessionToken(user: NonNullable<typeof firebaseAuth.currentUser>, 
 }
 
 const transientServiceStatuses = [502, 503, 504];
+const readTimeout = () => new ApiError(503, {
+  success: false, code: 'API_TIMEOUT', message: 'El servicio está tardando en responder. Inténtalo de nuevo en unos momentos.',
+});
+async function fetchReadAttempt(url: string, init: RequestInit) {
+  const timeout = AbortSignal.timeout(15_000);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  try {
+    return { response: await fetch(url, { ...init, signal }), signal };
+  } catch (error) {
+    init.signal?.throwIfAborted();
+    if (timeout.aborted) throw readTimeout();
+    throw error;
+  }
+}
 function waitForReadRetry(ms: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
@@ -109,26 +123,27 @@ function waitForReadRetry(ms: number, signal?: AbortSignal | null): Promise<void
   });
 }
 
-async function fetchApiRead(url: string, init: RequestInit, isCurrent: () => boolean): Promise<Response> {
+async function fetchApiRead(url: string, init: RequestInit, isCurrent: () => boolean) {
   const retryDelay = () => 750 + Math.random() * 500;
   // A network/CORS error without an offline signal is ambiguous. Never label
   // it as the user's internet, and never retry a mutation here.
   const canRetry = () => !init.signal?.aborted && navigator.onLine !== false;
   let delay = retryDelay();
   try {
-    const response = await fetch(url, init);
-    if (!transientServiceStatuses.includes(response.status) || !canRetry()) return response;
+    const result = await fetchReadAttempt(url, init);
+    const { response } = result;
+    if (!transientServiceStatuses.includes(response.status) || !canRetry()) return result;
     const retryAfter = Number(response.headers?.get('Retry-After'));
     if (retryAfter > 0 && retryAfter <= 3) delay = Math.max(delay, retryAfter * 1000);
-    else if (retryAfter > 3) return response; // Do not retry sooner than the service asks.
+    else if (retryAfter > 3) return result; // Do not retry sooner than the service asks.
     void response.body?.cancel().catch(() => undefined);
   } catch (error) {
-    if (!(error instanceof TypeError) || !canRetry()) throw error;
+    if (!(error instanceof TypeError || (error instanceof ApiError && error.code === 'API_TIMEOUT')) || !canRetry()) throw error;
   }
   await waitForReadRetry(delay, init.signal);
   init.signal?.throwIfAborted();
   if (!isCurrent()) throw authRequired();
-  return fetch(url, init);
+  return fetchReadAttempt(url, init);
 }
 
 async function requestEnvelope<T>(path: string, init: RequestInit = {}, user = firebaseAuth.currentUser, retried = false, expectedStatus?: number | ((status: number, data: unknown) => boolean), refreshSession = true, statusToken?: string, allowSignedOutResponse = false): Promise<{ data: T; pagination?: unknown }> {
@@ -142,11 +157,13 @@ async function requestEnvelope<T>(path: string, init: RequestInit = {}, user = f
   init.signal?.throwIfAborted();
   const options: RequestInit = { ...init, headers, cache: 'no-store' };
   const url = `${apiUrl}${path}`;
-  const response = (init.method ?? 'GET') === 'GET' && !statusToken
+  const { response, signal: readSignal } = (init.method ?? 'GET') === 'GET' && !statusToken
     ? await fetchApiRead(url, options, () => firebaseAuth.currentUser === user)
-    : await fetch(url, options);
+    : { response: await fetch(url, options), signal: undefined };
   let body: unknown = null;
   try { body = await response.json(); } catch {
+    init.signal?.throwIfAborted();
+    if (readSignal?.aborted) throw readTimeout();
     if (response.status !== 401) throw new ApiError(response.status, invalidResponse);
   }
   init.signal?.throwIfAborted();
@@ -223,7 +240,7 @@ export const api = {
     request<{ status: DeletionStatus }>('/api/users/me/deletion-status', { signal }, undefined, false,
       (status, data) => status === 200 && isRecord(data) && (data.status === 'none' || data.status === 'pending' ||
         data.status === 'blocked' || data.status === 'completed'), false, statusToken),
-  listRooms: (signal?: AbortSignal) => request<RoomPayload[]>('/api/rooms', { signal }).then(rooms => rooms.map(normalizeRoom)), createRoom: (input: { name: string }, signal?: AbortSignal) => request<RoomPayload>('/api/rooms', { method: 'POST', body: JSON.stringify(input), signal }, undefined, false, 201).then(normalizeRoom), getRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`).then(normalizeRoom), listRoomParticipants: (id: string, signal?: AbortSignal) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}/participants`, signal ? { signal } : undefined).then(parseRoomParticipants), updateRoom: (id: string, input: { name: string }) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then(normalizeRoom), deleteRoom: (id: string) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }), joinRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}/join`, { method: 'POST' }).then(normalizeRoom), listMessages: (id: string, options?: ListMessagesOptions) => {
+  listRooms: (signal?: AbortSignal) => request<RoomPayload[]>('/api/rooms', { signal }).then(rooms => rooms.map(normalizeRoom)), createRoom: (input: { name: string }, signal?: AbortSignal) => request<RoomPayload>('/api/rooms', { method: 'POST', body: JSON.stringify(input), signal }, undefined, false, 201).then(normalizeRoom), getRoom: (id: string, signal?: AbortSignal) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`, { signal }).then(normalizeRoom), listRoomParticipants: (id: string, signal?: AbortSignal) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}/participants`, signal ? { signal } : undefined).then(parseRoomParticipants), updateRoom: (id: string, input: { name: string }) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }).then(normalizeRoom), deleteRoom: (id: string) => request<unknown>(`/api/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }), joinRoom: (id: string) => request<RoomPayload>(`/api/rooms/${encodeURIComponent(id)}/join`, { method: 'POST' }).then(normalizeRoom), listMessages: (id: string, options?: ListMessagesOptions) => {
     const params = new URLSearchParams();
     if (options?.limit !== undefined) params.set('limit', String(options.limit));
     if (options?.cursor !== undefined) params.set('cursor', options.cursor);

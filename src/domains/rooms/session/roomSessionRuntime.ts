@@ -222,10 +222,11 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     setCanRetry(false);
     setNotice('');
 
+    const roomReadController = new AbortController();
     async function load() {
       setMediaProviderReady(false);
       try {
-        const details = await api.getRoom(roomId);
+        const details = await api.getRoom(roomId, roomReadController.signal);
         if (!valid()) return;
         setRoom(details);
         setStatus('ready');
@@ -848,6 +849,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     void load();
     return () => {
       lifecycle.close();
+      roomReadController.abort();
       if (releaseMediaRef.current === releaseMedia) releaseMediaRef.current = null;
       if (meteredRetryFinishRef.current === finishMeteredRetry) meteredRetryFinishRef.current = null;
       recovery?.close();
