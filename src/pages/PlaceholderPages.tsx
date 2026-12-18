@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageTitle } from '../components/PageTitle';
 import { ProgressIndicator } from '../components/ProgressIndicator';
 import { useAuth } from '../auth/AuthContext';
-import { AuthError, completeProfile, refreshCurrentUser, resendVerification, resetPassword } from '../services/auth';
+import { AuthError, completeProfile, refreshCurrentUser, registrationVerification, resendVerification, resetPassword } from '../services/auth';
 import { ApiError } from '../services/api';
 import { AuthFrame, authFieldClass, authFieldsClass, authInputClass, authLabelClass, authSubmitClass } from './AuthPages';
 type AuthNotice = { tone: 'info' | 'success' | 'error'; message: string };
@@ -16,7 +16,19 @@ export function EmailVerificationPage() {
   const { user, setUser } = useAuth();
   const [notice, setNotice] = useState<AuthNotice | null>(null);
   const [loading, setLoading] = useState(false);
+  const [delivery, setDelivery] = useState<'unknown' | 'sending' | 'sent' | 'failed'>('unknown');
+  const [resending, setResending] = useState(false);
+  const resendInFlight = useRef(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const request = user?.id ? registrationVerification(user.id) : undefined;
+    setDelivery(request ? 'sending' : 'unknown');
+    if (!request) return;
+    let active = true;
+    void request.then(result => { if (active) setDelivery(result); });
+    return () => { active = false; };
+  }, [user?.id]);
 
   async function check() {
     setLoading(true);
@@ -36,23 +48,35 @@ export function EmailVerificationPage() {
   }
 
   async function resend() {
+    if (resendInFlight.current || delivery === 'sending') return;
+    resendInFlight.current = true;
+    setResending(true);
+    setNotice(null);
     try {
       await resendVerification();
+      setDelivery('unknown');
       setNotice({ tone: 'success', message: 'Enviamos un nuevo correo de verificación.' });
     } catch (error) {
+      setDelivery('unknown');
       setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'No pudimos enviar el correo.' });
+    } finally {
+      resendInFlight.current = false;
+      setResending(false);
     }
   }
 
   return <AuthFrame title="Verifica tu correo"
-    description={loading ? 'Estamos comprobando la verificación.' : `Enviamos un enlace de verificación a ${user?.email ?? 'tu correo'}.`}>
+    description={loading ? 'Estamos comprobando la verificación.' : `Confirma el enlace de verificación de ${user?.email ?? 'tu correo'}.`}>
+    {!notice && delivery === 'sending' && <p role="status" className="mt-4 text-sm text-muted">Tu cuenta fue creada. Estamos enviando el enlace…</p>}
+    {!notice && delivery === 'sent' && <AuthFeedback notice={{ tone: 'success', message: 'Correo de verificación enviado. Revisa tu bandeja de entrada.' }} />}
+    {!notice && delivery === 'failed' && <AuthFeedback notice={{ tone: 'error', message: 'Tu cuenta fue creada, pero no pudimos enviar el correo. Intenta reenviarlo.' }} />}
     <AuthFeedback notice={notice} />
     <div className="mt-[14px] grid gap-[14px] [&>*]:m-0">
       <button className={authSubmitClass} type="button" onClick={() => void check()} disabled={loading}>
         {loading ? 'Comprobando…' : 'Ya verifiqué mi correo'}
       </button>
       {loading && <ProgressIndicator label="Verificación de cuenta" />}
-      <button className="auth-submit mt-[14px] inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:bg-border disabled:text-muted disabled:opacity-100!" type="button" onClick={() => void resend()}>Reenviar correo</button>
+      <button className="auth-submit mt-[14px] inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[10px] border border-input-border bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none hover:not-disabled:bg-subtle active:not-disabled:translate-y-px motion-reduce:active:not-disabled:translate-y-0 disabled:cursor-default disabled:bg-border disabled:text-muted disabled:opacity-100!" type="button" disabled={delivery === 'sending' || resending} onClick={() => void resend()}>{resending ? 'Enviando…' : 'Reenviar correo'}</button>
     </div>
   </AuthFrame>;
 }

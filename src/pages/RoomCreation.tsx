@@ -35,7 +35,7 @@ export function CopyRoomId({ id, compact = false, share = false, card = false, r
 
   const copied = feedback?.kind === 'success';
   return <div className={`${share ? 'sprint6-copy-share ' : card ? 'sprint6-copy-card ' : ''}${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
-    <span className={`room-card-id text-xs leading-4 text-muted ${normalizeShortRoomCode(id) ? 'whitespace-nowrap' : ''}`}>{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
+    <span title={room ? id : undefined} className={`room-card-id text-xs leading-4 text-muted ${normalizeShortRoomCode(id) ? 'whitespace-nowrap' : ''}`}>{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
     <button
       className={`inline-grid h-11 w-11 shrink-0 place-items-center rounded-[9px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:scale-[0.98] motion-reduce:active:not-disabled:scale-100 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
       type="button"

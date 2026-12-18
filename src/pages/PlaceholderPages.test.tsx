@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   setUser: vi.fn(),
   refreshCurrentUser: vi.fn(),
   resendVerification: vi.fn(),
+  registrationVerification: vi.fn(),
   resetPassword: vi.fn(),
 }));
 const user = { id: 'u1', name: 'Ana', apellido: 'Martínez', username: 'ana_user', email: 'ana@test.edu', avatarUrl: null, emailVerified: false };
@@ -16,6 +17,7 @@ vi.mock('../services/auth', () => ({
   AuthError: class AuthError extends Error {},
   refreshCurrentUser: mocks.refreshCurrentUser,
   resendVerification: mocks.resendVerification,
+  registrationVerification: mocks.registrationVerification,
   resetPassword: mocks.resetPassword,
   completeProfile: vi.fn(),
 }));
@@ -24,7 +26,7 @@ vi.mock('../services/api', () => ({ ApiError: class ApiError extends Error {}, a
 function LocationProbe() { return <span data-testid="location">{useLocation().pathname}</span>; }
 function renderPage(element: ReactNode) { return render(<MemoryRouter><LocationProbe />{element}</MemoryRouter>); }
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); mocks.registrationVerification.mockReset(); });
 
 describe('PlaceholderPages', () => {
   it('renders the complete help center and public informational pages', () => {
@@ -61,6 +63,28 @@ describe('PlaceholderPages', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('todavía no está verificado');
     fireEvent.click(screen.getByRole('button', { name: 'Reenviar correo' }));
     expect(await screen.findByRole('status')).toHaveTextContent('nuevo correo');
+  });
+
+  it('shows the verification screen during mail delivery and allows recovery if delivery fails', async () => {
+    let finish!: (status: 'sent' | 'failed') => void;
+    mocks.registrationVerification.mockReturnValue(new Promise<'sent' | 'failed'>(resolve => { finish = resolve; }));
+    mocks.resendVerification.mockResolvedValue(undefined);
+    renderPage(<EmailVerificationPage />);
+    expect(screen.getByRole('heading', { name: 'Verifica tu correo' })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Estamos enviando el enlace');
+    expect(screen.getByRole('button', { name: 'Reenviar correo' })).toBeDisabled();
+    finish('failed');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('no pudimos enviar el correo'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reenviar correo' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('nuevo correo'));
+    expect(mocks.resendVerification).toHaveBeenCalledOnce();
+  });
+
+  it('confirms successful initial mail delivery', async () => {
+    mocks.registrationVerification.mockResolvedValue('sent');
+    renderPage(<EmailVerificationPage />);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Correo de verificación enviado'));
+    expect(screen.getByRole('button', { name: 'Reenviar correo' })).toBeEnabled();
   });
 
   it('aligns verification actions with the authentication card', () => {

@@ -24,7 +24,7 @@ const DeletionCompleted = createContext(false);
 export function useAccountDeletionCompleted() { return useContext(DeletionCompleted); }
 
 const MAX_AUTOMATIC_CHECKS = 3;
-const CHECK_INTERVAL_MS = 3_000;
+const CHECK_INTERVALS_MS = [700, 1_800, 4_000] as const;
 
 function errorCode(error: unknown) {
   return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
@@ -294,7 +294,7 @@ export function AccountDeletionProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener('online', resume);
     const timer = checks.current < MAX_AUTOMATIC_CHECKS
-      ? window.setTimeout(() => { void checkStatus(); }, CHECK_INTERVAL_MS) : undefined;
+      ? window.setTimeout(() => { void checkStatus(); }, CHECK_INTERVALS_MS[checks.current]) : undefined;
     return () => {
       window.removeEventListener('online', resume);
       window.clearTimeout(timer);
@@ -366,7 +366,7 @@ export function AccountDeletionProvider({ children }: { children: ReactNode }) {
       </>}
       {busy && phase !== 'completed' && <div className={`${statusInfo} ${sendingStatusSpacing}`} role="status">
         <strong>{phase === 'sending' ? 'Eliminando cuenta…' : canCheck ? 'Consultando estado…' : 'Comprobando identidad…'}</strong>
-        {phase === 'sending' && <p>Esperando la respuesta del servidor.</p>}
+        {phase === 'sending' && <p>Estamos eliminando tus datos de forma segura.</p>}
         <ProgressIndicator label="Operación de cuenta" />
       </div>}
       {phase === 'pending' && <div className={statusInfo} role="status">

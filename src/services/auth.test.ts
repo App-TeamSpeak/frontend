@@ -59,6 +59,7 @@ import {
   refreshCurrentUser,
   refreshProfile,
   registerUser,
+  registrationVerification,
   resendVerification,
   resetPassword,
   subscribeToAuth,
@@ -93,7 +94,8 @@ beforeEach(() => {
 
 describe('auth service', () => {
   it('configures local persistence and exposes the Firebase user', async () => {
-    await configureAuth();
+    await Promise.all([configureAuth(), configureAuth()]);
+    expect(mocks.setPersistence).toHaveBeenCalledOnce();
     expect(mocks.assertFirebaseConfiguration).toHaveBeenCalled();
     expect(mocks.setPersistence).toHaveBeenCalledWith(mocks.auth, 'local');
     expect(currentFirebaseUser()).toBeNull();
@@ -107,6 +109,35 @@ describe('auth service', () => {
     expect(mocks.createUserWithEmailAndPassword).toHaveBeenCalledWith(mocks.auth, 'ana@test.edu', 'secret1');
     expect(mocks.sendEmailVerification).toHaveBeenCalledWith(user);
     expect(JSON.parse(sessionStorage.getItem('teamspeak.pending-profile')!)).toEqual({ nombre: 'Ana', apellido: 'Martínez' });
+  });
+
+  it('returns the created account before email delivery and deduplicates a resend in flight', async () => {
+    const user = firebaseUser({ emailVerified: false });
+    mocks.auth.currentUser = user;
+    mocks.createUserWithEmailAndPassword.mockResolvedValue({ user });
+    let deliver!: () => void;
+    mocks.sendEmailVerification.mockReturnValueOnce(new Promise<void>(resolve => { deliver = resolve; }));
+    const result = await registerUser({ nombre: 'Ana', apellido: 'M', email: user.email, password: 'secret1' });
+    expect(result.user.emailVerified).toBe(false);
+    const delivery = registrationVerification(user.uid);
+    expect(delivery).toBeDefined();
+    const resend = resendVerification();
+    expect(mocks.sendEmailVerification).toHaveBeenCalledOnce();
+    deliver();
+    await expect(delivery).resolves.toBe('sent');
+    await expect(resend).resolves.toBeUndefined();
+    expect(registrationVerification('other')).toBeUndefined();
+  });
+
+  it('does not report a created account as failed when the verification mail fails', async () => {
+    const user = firebaseUser({ emailVerified: false });
+    mocks.auth.currentUser = user;
+    mocks.createUserWithEmailAndPassword.mockResolvedValue({ user });
+    mocks.sendEmailVerification.mockRejectedValueOnce({ code: 'auth/network-request-failed' });
+    await expect(registerUser({ nombre: 'Ana', apellido: 'M', email: user.email, password: 'secret1' })).resolves.toMatchObject({ user: { id: user.uid } });
+    await expect(registrationVerification(user.uid)).resolves.toBe('failed');
+    await expect(resendVerification()).resolves.toBeUndefined();
+    expect(mocks.sendEmailVerification).toHaveBeenCalledTimes(2);
   });
 
   it('maps Firebase registration errors to a user-facing AuthError', async () => {

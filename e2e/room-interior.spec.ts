@@ -1085,7 +1085,7 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
   await page.removeLocatorHandler(permission);
   await stubRoomMedia(page);
   await stubInteriorAuthAndSocket(page);
-  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: baseRoom } }));
+  await page.route(`**/api/rooms/${baseRoom.roomId}`, route => route.fulfill({ json: { success: true, data: { ...baseRoom, roomCode: 'ZRF-096' } } }));
   await page.route(`**/api/rooms/${baseRoom.roomId}/messages`, route => route.fulfill({ json: { success: true, data: [] } }));
   await page.route(`**/api/rooms/${baseRoom.roomId}/participants`, route => route.fulfill({ json: { success: true, data: [] } }));
   await page.goto(`/salas/${baseRoom.roomId}`);
@@ -1159,6 +1159,23 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
     await page.setViewportSize({ width, height });
     if (await chat.getAttribute('aria-expanded') === 'true') await chat.click();
     const baseline = await assertControls(width, height);
+    if (width < 768) {
+      const header = page.locator('.room-header');
+      const title = header.getByRole('heading', { name: baseRoom.name });
+      const copy = header.getByRole('button', { name: 'Copiar ID' });
+      const options = header.getByLabel('Opciones de sala');
+      const count = header.getByRole('img', { name: '4 participantes' });
+      await expect(count).toBeVisible();
+      await expect(header.getByText('ID ZRF-096', { exact: true })).toBeVisible();
+      const [h, t, c, o] = await Promise.all([header.boundingBox(), title.boundingBox(), copy.boundingBox(), options.boundingBox()]);
+      expect(h!.height).toBeLessThanOrEqual(80);
+      expect(c!.width).toBeGreaterThanOrEqual(44);
+      expect(o!.width).toBeGreaterThanOrEqual(44);
+      expect(t!.x + t!.width).toBeLessThanOrEqual(c!.x);
+      expect(Math.abs((c!.y + c!.height / 2) - (o!.y + o!.height / 2))).toBeLessThanOrEqual(1);
+      expect(o!.x + o!.width).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`room-header-${width}.png`), scale: 'css' });
+    }
     await assertSquare('.participant-card');
     await chat.click();
     await assertControls(width, height, baseline);
@@ -1183,9 +1200,10 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
         return bounds.width >= 44 && bounds.height >= 44;
       }))).toBe(true);
     }
-    const selector = page.getByRole('combobox', { name: 'Tamaño de cámaras' });
+    const selector = page.getByRole('button', { name: /^Tamaño de cámaras:/ });
     for (const size of ['compactas', 'grandes', 'medianas']) {
-      await selector.selectOption(size);
+      await selector.click();
+      await page.getByRole('group', { name: 'Tamaños de cámara' }).getByRole('button', { name: new RegExp(`^${size}$`, 'i') }).click();
       await assertSquare('.room-panel-participants .room-pip-card');
       await assertControls(width, height, baseline);
       if (size === 'grandes') {

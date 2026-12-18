@@ -1172,7 +1172,7 @@ describe('RoomPage', () => {
       expect(getUserMedia).toHaveBeenCalledTimes(2);
       expect(screen.getByText(/Cámara y micrófono sin permiso/)).toBeInTheDocument();
       expect(screen.getByText(/Solo visible para ti · Cámara y micrófono sin permiso del navegador/)).toBeInTheDocument();
-      expect(screen.getByText('Solo chat · A/V sin permiso')).toBeInTheDocument();
+      expect(screen.getAllByText('Solo chat · A/V sin permiso')).toHaveLength(2);
       fireEvent.click(screen.getByRole('button', { name: 'Continuar solo con chat' }));
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       fireEvent.click(within(document.querySelector('.room-stage')!).getByRole('button', { name: 'Cómo habilitar' }));
