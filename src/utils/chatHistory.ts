@@ -15,7 +15,7 @@ export function formatMessageAuthor(
     return { sender: 'Tú', initials: 'T' };
   }
   const resolvedName = typeof source.authorName === 'string' ? source.authorName.trim() : '';
-  const sender = resolvedName || `Usuario ${source.authorId.slice(0, 6)}`;
+  const sender = resolvedName || 'Participante';
   return { sender, initials: authorInitials(sender) };
 }
 

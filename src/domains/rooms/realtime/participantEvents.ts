@@ -21,6 +21,7 @@ type ParticipantEventContext = {
   };
   presence: {
     addConfirmed(userId: string): void;
+    rememberIdentity(userId: string, authorName?: string | null, avatarUrl?: string | null): void;
     removeConfirmed(userId: string): void;
     confirmedIds(): string[];
     requestSnapshot(): void;
@@ -38,7 +39,9 @@ type ParticipantEventContext = {
 export function bindRoomParticipantEvents(socket: Socket, context: ParticipantEventContext) {
   const { currentUserId, membership, presence, legacyMedia, roster, queuePending } = context;
   const onParticipantJoined = ({ userId, authorName, avatarUrl }: { userId: string; authorName?: string | null; avatarUrl?: string | null }) => {
-    if (!membership.isCurrent() || !membership.isJoined()) return;
+    if (!membership.isCurrent() || (!membership.isJoined() && !membership.isJoining())) return;
+    presence.rememberIdentity(userId, authorName, avatarUrl);
+    if (!membership.isJoined()) return;
     if (membership.ownsMediaSession()) { presence.requestSnapshot(); return; }
     presence.addConfirmed(userId);
     legacyMedia.current()?.addParticipant(userId);

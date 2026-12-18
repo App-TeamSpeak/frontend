@@ -1287,12 +1287,17 @@ test('regresión visual: controles circulares y selector de cámaras dentro del 
   async function verifyPicker(picker: ReturnType<Page['locator']>, label: string) {
     const trigger = picker.getByRole('button', { name: /^Tamaño de cámaras:/ });
     const options = picker.getByRole('group', { name: 'Tamaños de cámara' });
+    const grid = page.locator(label === 'grid' ? '.participant-grid-viewport' : '#room-participants-panel .room-panel-scroll');
+    const before = await grid.boundingBox();
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(options).toBeVisible();
+    const after = await grid.boundingBox();
+    expect(after!.y).toBeCloseTo(before!.y, 0);
+    expect(after!.height).toBeCloseTo(before!.height, 0);
     await options.scrollIntoViewIfNeeded();
     await expect(options).toBeInViewport({ ratio: 0.9 });
-    await expect(options).toHaveCSS('position', 'static');
+    await expect(options).toHaveCSS('position', 'absolute');
     const [menu, parent, header] = await Promise.all([
       options.boundingBox(), picker.boundingBox(), page.locator('.room-header').boundingBox(),
     ]);

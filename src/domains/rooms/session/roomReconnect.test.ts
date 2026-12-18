@@ -105,6 +105,23 @@ describe('RoomReconnect', () => {
     expect(connect).toHaveBeenCalledTimes(2);
   });
 
+  it('allows manual retry without restarting an active handshake or bypassing offline protection', () => {
+    recovery.start();
+    recovery.retry();
+    online = false;
+    recovery.retryNow();
+    expect(connect).toHaveBeenCalledOnce();
+    online = true;
+    vi.advanceTimersByTime(500);
+    recovery.retryNow();
+    recovery.retryNow();
+    vi.advanceTimersByTime(500);
+    expect(connect).toHaveBeenCalledTimes(2);
+    recovery.retryNow();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(abort).not.toHaveBeenCalled();
+  });
+
   it('does not start a retry for an invalidated room session', () => {
     recovery.start();
     recovery.retry();

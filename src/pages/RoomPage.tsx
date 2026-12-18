@@ -57,7 +57,7 @@ function RoomCodeEntry({ code }: { code: string }) {
     return () => { active = false; };
   }, [code, attempt]);
   if (result.roomId) return <RoomView roomId={result.roomId} />;
-  if (result.error) return <RoomConnectionState phase="error" variant="page" detail={result.error}
+  if (result.error) return <RoomConnectionState phase="error" variant="page" detail={result.error} preservedCode={code}
     canRetry onRetry={() => { setResult({}); setAttempt(value => value + 1); }} cancelHref="/dashboard" />;
   return <RoomConnectionState phase="verifying-access" variant="page" cancelHref="/dashboard" />;
 }
@@ -162,10 +162,10 @@ function RoomView({ roomId }: { roomId: string }) {
   }, [participants, localTracks.microphone, remoteTracks]);
   const speakingParticipants = useSpeakingParticipants(microphoneTracks);
   const screenCenter = 'grid min-h-dvh place-items-center bg-[radial-gradient(circle_at_50%_20%,rgb(30_41_59_/_35%),transparent_42%),var(--canvas)] px-6 py-8';
-  const screenCard = 'w-[min(440px,100%)] rounded-[20px] border border-border bg-surface px-9 pt-9 pb-8 text-center shadow-[0_20px_50px_rgb(2_6_23_/_24%)]';
+  const screenCard = 'w-[min(440px,100%)] rounded-[20px] border border-border bg-surface px-9 pt-9 pb-8 max-sm:px-5 max-sm:py-6 text-center shadow-[0_20px_50px_rgb(2_6_23_/_24%)]';
   const backButtonClass = "mt-6 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-border-strong bg-surface px-5 py-3 font-['Inter_Variable',sans-serif] text-sm font-semibold text-link-strong hover:bg-subtle";
   if (status === 'loading') return <RoomConnectionState phase="verifying-access" variant="page" cancelHref="/dashboard" />;
-  if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p><Link className={backButtonClass} to="/dashboard">Volver a mis salas</Link></div></section>;
+  if (status === 'error' || !room) return <section className={screenCenter} role="alert"><div className={`${screenCard} [&_h1]:text-[26px] [&_h1]:leading-[1.2] [&_p]:mx-auto [&_p]:mt-3 [&_p]:max-w-[340px] [&_p]:text-[15px] [&_p]:leading-[22px] [&_p]:text-muted`}><PageTitle title="No pudimos abrir la sala" /><p>{notice}</p>{canRetry && <button type="button" className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center rounded-[10px] border border-link bg-primary px-4 py-3 text-sm font-semibold text-text hover:bg-primary-hover" onClick={retryJoin}>Reintentar</button>}<Link className={`${backButtonClass} ${canRetry ? '!mt-3' : ''}`} to="/dashboard">Volver a mis salas</Link></div></section>;
   const peerStates = Object.values(connectionStates);
   const recoveringAv = meteredRetryAvailable || peerStates.some(state => state === 'disconnected' || state === 'failed') || degradedPeers.length > 0;
   const expectedPeerIds = participants.filter(participant => participant.id && !participant.active).map(participant => participant.id!);

@@ -52,6 +52,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const meteredRetryFinishRef = useRef<((session: RoomMediaControlSession, retried: boolean) => void) | null>(null);
   const retryPreparationRef = useRef<(() => void) | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
+  const retryTransportRef = useRef<(() => void) | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
   const getSocket = useCallback(() => socketRef.current, []);
@@ -83,7 +84,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
     resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
       releaseMediaRef, meteredRetryFinishRef,
-      socketRef, retryCatchupRef, retryPreparationRef, noticeTimeoutRef, mediaControls },
+      socketRef, retryCatchupRef, retryTransportRef, retryPreparationRef, noticeTimeoutRef, mediaControls },
   }), [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory,
     chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup,
     roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile, mediaControls.cancelPendingCapture,
@@ -122,7 +123,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   return {
     account: user,
     room: { room, status, notice, currentUserId },
-    connection: { realtime, realtimeLabel, connected: realtime === 'joined', canRetry, retryJoin: () => setRetry(value => value + 1) },
+    connection: { realtime, realtimeLabel, connected: realtime === 'joined', canRetry, retryJoin: () => { if (realtime === 'reconnecting') retryTransportRef.current?.(); else setRetry(value => value + 1); } },
     presence: { roster, participants, synced: participantsSynced },
     media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
     chat,

@@ -380,6 +380,40 @@ test('US-06 conserva accesibles los diálogos de administración y las rutas dir
   await page.screenshot({ path: info.outputPath('US06-unirse-ruta-directa.png'), scale: 'css' });
 });
 
+test('regresión visual: opciones de sala centradas y utilizables en cualquier pantalla', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  await stubRooms(page);
+  const longRoom = { ...room, name: 'Cálculo II · Grupo A · Proyecto integrado con nombre largo' };
+  await page.route('**/api/rooms', route => route.fulfill({ json: { success: true, data: [longRoom] } }));
+  await page.goto('/dashboard');
+  const menu = page.getByRole('button', { name: /Más opciones de Cálculo II/ });
+  for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 768, height: 1024 },
+    { width: 844, height: 390 }, { width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(viewport);
+    await menu.click();
+    const modal = page.getByRole('dialog', { name: 'Opciones de sala' });
+    await expect(modal).toBeVisible();
+    const items = modal.getByRole('menuitem');
+    expect(await items.allTextContents()).toEqual(['Compartir sala', 'Editar sala', 'Eliminar sala', 'Cancelar']);
+    await expect(items.nth(1)).toHaveCSS('background-color', 'rgb(30, 41, 59)');
+    await expect(items.nth(2)).toHaveCSS('background-color', 'rgb(185, 28, 28)');
+    const box = await modal.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.y).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 1);
+    expect(Math.abs(box!.x + box!.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if ([320, 844, 1440].includes(viewport.width)) await page.screenshot({ path: info.outputPath(`room-options-${viewport.width}.png`), scale: 'css' });
+    await items.nth(1).click();
+    const edit = page.getByRole('dialog', { name: 'Editar sala' });
+    await expect(edit).toBeVisible();
+    await edit.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(menu).toBeFocused();
+  }
+});
+
 test('US-06 muestra el progreso y los errores en el diálogo que inició la operación', async ({ page }, info) => {
   const mobile = info.project.name.endsWith('mobile');
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });

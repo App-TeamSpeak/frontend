@@ -101,6 +101,7 @@ describe('RoomPage', () => {
     render(<MemoryRouter initialEntries={['/salas/ctk-123']}><Routes><Route path="/salas/:id" element={<RoomPage />} /></Routes></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos abrir la sala.');
     expect(mocks.socket.connect).not.toHaveBeenCalled();
+    expect(screen.getByText(/ID conservado: CTK-123/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
     expect(mocks.joinRoom).toHaveBeenCalledTimes(2);
@@ -634,6 +635,48 @@ describe('RoomPage', () => {
     });
     expect(screen.getByRole('status', { name: 'Anuncios de participantes' })).toHaveTextContent('Luis Gómez se unió');
     expect(screen.getByRole('status', { name: 'Anuncios del chat' })).toHaveTextContent('Nuevo mensaje de Luis Gómez');
+  });
+
+  it('restaura nombres verificados de entradas simultáneas y no los sustituye por IDs ni snapshots antiguos', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listRoomParticipants.mockResolvedValue([]);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('room:media-snapshot', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    const sessions = { u1: 'u1:1', uidLongA: 'u2:1', uidLongB: 'u3:1' };
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 1, selfSessionId: 'u1:1', sessions: { u1: 'u1:1' }, media: {} });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1', sessions, media: {} });
+      listeners['room:participant-joined']({ userId: 'uidLongA', authorName: 'Juan Carlos' });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 3, selfSessionId: 'u1:1', sessions, media: {}, participantNames: { uidLongB: 'Reinel Vargas' } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 2, selfSessionId: 'u1:1', sessions, media: {}, participantNames: { uidLongB: 'Nombre antiguo' } });
+      listeners['room:media-snapshot']({ roomId: 'room-1', revision: 4, selfSessionId: 'u1:1', sessions, media: {}, participantNames: { uidLongA: null } });
+    });
+    expect(screen.getByRole('article', { name: 'Juan Carlos' })).toBeVisible();
+    expect(screen.getByRole('article', { name: 'Reinel Vargas' })).toBeVisible();
+    expect(screen.queryByText(/Usuario uidLong|Nombre antiguo/)).not.toBeInTheDocument();
+  });
+
+  it('ofrece reintento manual durante la recuperación automática sin recargar la sala', async () => {
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.on).toHaveBeenCalledWith('connect_error', expect.any(Function)));
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => listeners.connect_error({}));
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(mocks.getRoom).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/La conexión se interrumpió/)).toBeVisible();
+  });
+
+  it('permite volver a intentar la carga inicial después de un fallo de red', async () => {
+    mocks.getRoom.mockRejectedValueOnce(new Error('network')).mockResolvedValue({ id: 'room-1', name: 'Sala recuperada', ownerId: 'u1' });
+    renderRoom();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('heading', { name: 'Sala recuperada' })).toBeVisible();
+    expect(mocks.getRoom).toHaveBeenCalledTimes(2);
   });
 
   it('reconcilia snapshots multimedia por revisión y desactiva medios en una pestaña secundaria', async () => {
@@ -2069,7 +2112,7 @@ describe('RoomPage', () => {
     expect(cardFor('Ana Martínez · Tú')).toEqual({ name: 'Ana Martínez · Tú', initials: 'AM' });
     expect(cardFor('Carlos Ruiz')).toEqual({ name: 'Carlos Ruiz', initials: 'CR' });
     expect(cardFor('Luis Gómez')).toEqual({ name: 'Luis Gómez', initials: 'LG' });
-    expect(cardFor('Usuario u4abcd')).toEqual({ name: 'Usuario u4abcd', initials: 'US' });
+    expect(cardFor('Participante')).toEqual({ name: 'Participante', initials: 'US' });
     await waitFor(() => expect(screen.getByRole('article', { name: 'Carlos Ruiz' }).querySelector('.participant-avatar img')).toHaveAttribute('src', 'https://cdn.example.test/carlos.png'));
     expect(screen.getByRole('article', { name: 'Luis Gómez' }).querySelector('.participant-avatar img')).toHaveAttribute('src', 'https://cdn.example.test/luis.png');
   });
