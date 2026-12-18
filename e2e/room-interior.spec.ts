@@ -1080,6 +1080,7 @@ test('las burbujas conservan simetría, autores y ancho desde dos sesiones', asy
 
 test('regresión visual: controles circulares estables y cámaras cuadradas', async ({ page }, info) => {
   test.setTimeout(120_000);
+  page.setDefaultTimeout(10_000);
   const permission = page.getByRole('dialog', { name: 'Permitir acceso a cámara y micrófono' });
   await page.removeLocatorHandler(permission);
   await stubRoomMedia(page);
@@ -1100,10 +1101,11 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
   const toolbar = page.getByRole('group', { name: 'Controles multimedia' });
   const chat = page.getByRole('button', { name: 'Chat', exact: true });
   const controls = toolbar.locator('button');
-  await expect(controls).toHaveCount(5);
   await expect(permission).toBeVisible();
+  await expect(permission.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeEnabled();
   await permission.getByRole('button', { name: 'Entrar solo con chat' }).click();
   await expect(permission).toHaveCount(0);
+  await expect(controls).toHaveCount(5);
   await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
   await page.getByRole('button', { name: 'Encender cámara', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Silenciar micrófono', exact: true })).toBeEnabled();
