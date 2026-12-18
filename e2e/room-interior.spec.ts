@@ -1160,11 +1160,38 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
     await expect(page.locator('.room-presentation-frame')).toBeVisible();
     await expect(page.getByRole('tab', { name: /Participantes/ })).toHaveAttribute('aria-selected', 'true');
     await assertSquare('.room-panel-participants .room-pip-card');
+    const panel = page.locator('.room-side-panel--open');
+    const scroll = page.getByRole('region', { name: 'Cámaras de participantes' });
+    const close = page.getByRole('button', { name: 'Cerrar panel' });
+    await expect(close).toBeVisible();
+    if (width < 768 && height > 560) {
+      expect((await panel.boundingBox())!.height).toBeGreaterThanOrEqual(327);
+      expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+      await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await scroll.evaluate(el => { el.scrollTop = 0; });
+      const zoomButtons = page.locator('.room-zoom-controls button');
+      expect(await zoomButtons.evaluateAll(buttons => buttons.every(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.width >= 44 && bounds.height >= 44;
+      }))).toBe(true);
+    }
     const selector = page.getByRole('combobox', { name: 'Tamaño de cámaras' });
     for (const size of ['compactas', 'grandes', 'medianas']) {
       await selector.selectOption(size);
       await assertSquare('.room-panel-participants .room-pip-card');
       await assertControls(width, height, baseline);
+      if (size === 'grandes') {
+        expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+        await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+        await scroll.evaluate(el => { el.scrollTop = 0; });
+        await expect(close).toBeVisible();
+      }
+    }
+    if ([375, 1440].includes(width)) {
+      await panel.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`regresion-participantes-${width}.png`), scale: 'css' });
     }
     await page.getByRole('tab', { name: /^Chat/ }).click();
     await assertControls(width, height, baseline);
@@ -1176,7 +1203,12 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
     const form = input.locator('..');
     expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await page.getByRole('tab', { name: /Participantes/ }).click();
-    await page.getByRole('tab', { name: /^Chat/ }).click();
+    await close.click();
+    await expect(panel).toHaveCount(0);
+    await expect(chat).toBeFocused();
+    await expect(page.locator('.room-presentation-frame')).toBeVisible();
+    await assertControls(width, height, baseline);
+    await chat.click();
     await expect(input).toHaveValue('Borrador');
     await assertControls(width, height, baseline);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

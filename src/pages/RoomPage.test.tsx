@@ -917,6 +917,20 @@ describe('RoomPage', () => {
     expect(screen.getByRole('button', { name: 'Chat' })).toHaveFocus();
   });
 
+  it('mantiene abierto Participantes desde el ingreso solo con chat', async () => {
+    const { listeners } = await setupRealtime();
+    act(() => {
+      listeners.connect();
+      acknowledgeJoin();
+      listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Entrar solo con chat' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Participantes/ }));
+    expect(screen.getByRole('tab', { name: /Participantes/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Participantes conectados' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Cerrar panel' })).toBeVisible();
+  });
+
   it('mantiene mensajes sin leer y el borrador al alternar el panel durante una presentación', async () => {
     const { listeners } = await setupRealtime();
     act(() => {
@@ -939,6 +953,20 @@ describe('RoomPage', () => {
     fireEvent.click(chat);
     expect(screen.getByLabelText('Mensaje para la sala')).toHaveValue('Borrador');
     expect(screen.getByRole('region', { name: 'Presentación de Luis' })).toBe(presentation);
+    fireEvent.click(participants);
+    const closePanel = screen.getByRole('button', { name: 'Cerrar panel' });
+    fireEvent.click(closePanel);
+    expect(screen.queryByRole('tablist', { name: 'Panel de sala' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Presentación de Luis' })).toBe(presentation);
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    expect(screen.getByLabelText('Mensaje para la sala')).toHaveValue('Borrador');
+    fireEvent.click(screen.getByRole('tab', { name: /Participantes/ }));
+    expect(screen.getByRole('region', { name: 'Cámaras de participantes' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar panel' }));
+    act(() => listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: false } }));
+    act(() => listeners['screen:state']({ fromUserId: 'u2', payload: { sharing: true } }));
+    expect(screen.getByRole('button', { name: 'Cerrar panel' })).toBeVisible();
   });
 
   it('anuncia el inicio y el fin de compartir pantalla, incluido el fin desde el navegador', async () => {
