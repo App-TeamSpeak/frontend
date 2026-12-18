@@ -46,7 +46,7 @@ export function RoomAvDialog({ kind, roomName, busy, confirmDisabled, partial, o
       aria-labelledby="room-av-title"
       aria-describedby="room-av-description"
       aria-busy={busy || undefined}
-      onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}
+      onCancel={event => { event.preventDefault(); onCancel(); }}
       className={`${leaving ? 'room-leave-dialog ' : ''}fixed inset-0 m-auto max-h-[calc(100dvh-32px)] w-[min(580px,calc(100%-32px))] overflow-auto rounded-[20px] border bg-surface px-8 py-7 text-text backdrop:bg-[#020617]/[.68] max-md:px-5 max-md:py-6 ${leaving ? 'border-danger-action-hover' : 'border-input-border'}`}
     >
       <h2 id="room-av-title" className="flex items-center gap-3 text-[19px] leading-tight">
@@ -55,29 +55,29 @@ export function RoomAvDialog({ kind, roomName, busy, confirmDisabled, partial, o
       <p id="room-av-description" className="mt-4 text-sm leading-5 text-muted">
         {leaving ? 'Se apagarán tu cámara y micrófono y dejarás de compartir pantalla. Puedes volver cuando quieras.'
           : guide ? 'Puedes seguir usando el chat y habilitar los dispositivos desde los permisos de tu navegador.'
-          : 'Para transmitir tu audio y video vía WebRTC con baja latencia, autoriza los dispositivos en el aviso de tu navegador.'}
+          : 'Autoriza los dispositivos en el aviso del navegador. Entrarás con la cámara y el micrófono apagados; tú decides cuándo activarlos.'}
       </p>
       {!leaving && <div className="mt-4 rounded-xl border border-border bg-[#161f30] p-4 text-[13px] text-text">
         {guide ? (
           <ol className="list-decimal space-y-2 pl-4">
             <li>Haz clic en el icono de candado o permisos junto a la dirección web.</li>
             <li>Cambia «Cámara» y «Micrófono» de Bloqueado a Permitir.</li>
-            <li>Pulsa «Reintentar acceso» para activar los dispositivos.</li>
+            <li>Pulsa «Reintentar acceso» para comprobar los permisos sin transmitir.</li>
           </ol>
         ) : (
           <ul className="list-disc space-y-2 pl-4">
             <>
-              <li>Tu video y audio se comparten dentro de «{roomName}».</li>
-              <li>Puedes silenciar el micrófono o apagar la cámara en cualquier momento.</li>
+              <li>Al activarlos desde los controles, tu audio y video se compartirán dentro de «{roomName}».</li>
+              <li>Permitir el acceso no enciende la cámara ni el micrófono.</li>
               <li>Si niegas el acceso, podrás permanecer en la sala usando el chat.</li>
             </>
           </ul>
         )}
       </div>}
-      {!leaving && confirmDisabled && <p className="mt-4 text-sm text-muted" role="status">Preparando audio y video. Puedes continuar solo con chat.</p>}
+      {!leaving && confirmDisabled && <p className="mt-4 text-sm text-muted" role="status">Preparando audio y video. Puedes seguir en la sala sin transmitir.</p>}
       <div className="mt-4 flex flex-wrap justify-end gap-3 max-sm:flex-col">
-        <button ref={cancel} type="button" disabled={busy} className={`${button} border-border bg-subtle`} onClick={onCancel}>
-          {leaving ? 'Quedarme' : guide ? partial ? 'Volver a la sala' : 'Continuar solo con chat' : 'Entrar solo con chat'}
+        <button ref={cancel} type="button" className={`${button} border-border bg-subtle`} onClick={onCancel}>
+          {leaving ? 'Quedarme' : busy ? 'Continuar sin activar' : guide ? partial ? 'Volver a la sala' : 'Continuar solo con chat' : 'Entrar solo con chat'}
         </button>
         <button type="button" disabled={busy || (!leaving && confirmDisabled)} className={`${button} border-transparent ${leaving ? 'bg-danger-action' : 'bg-primary'}`} onClick={onConfirm}>
           {busy ? 'Solicitando acceso…' : leaving ? 'Salir' : guide ? 'Reintentar acceso' : 'Permitir cámara y micrófono'}

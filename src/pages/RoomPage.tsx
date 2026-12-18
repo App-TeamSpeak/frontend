@@ -129,6 +129,7 @@ function RoomView({ roomId }: { roomId: string }) {
   useEffect(() => {
     if (previousSharing.current === session.media.sharing) return;
     previousSharing.current = session.media.sharing;
+    playCallSound(session.media.sharing ? 'share-started' : 'share-stopped');
     setPresentationAnnouncement(session.media.sharing
       ? 'Empezaste a compartir tu pantalla.'
       : 'Dejaste de compartir tu pantalla.');
@@ -173,10 +174,10 @@ function RoomView({ roomId }: { roomId: string }) {
     : blockedDevices.length === 2 ? 'Solo chat · A/V sin permiso'
     : avChoice === 'chat' && !mic && !camera && !sharing ? 'Solo chat'
     : activeAv ? 'WebRTC activo'
-    : 'Preparando A/V…';
+    : mediaProviderReady ? 'A/V disponible' : 'Preparando A/V…';
   const showAvAlertBadge = !mediaOwner || recoveringAv || blockedDevices.length === 2;
   const mobileStatusLabel = connected
-    ? (avLabel === 'WebRTC activo' || avLabel === 'Preparando A/V…' ? realtimeLabel : avLabel)
+    ? (avLabel === 'WebRTC activo' || avLabel === 'A/V disponible' || avLabel === 'Preparando A/V…' ? realtimeLabel : avLabel)
     : realtimeLabel;
   const cameraBlocked = blockedDevices.includes('camera');
   const micBlocked = blockedDevices.includes('microphone');
@@ -185,7 +186,7 @@ function RoomView({ roomId }: { roomId: string }) {
     : cameraBlocked
       ? `Cámara sin permiso del navegador.${mic ? ' Sigues transmitiendo audio.' : ''}`
       : `Micrófono sin permiso del navegador.${camera ? ' Sigues transmitiendo video.' : ''}`;
-  const visibleAvDialog = avDialog ?? (connected && mediaOwner && avChoice === null ? 'permission' : null);
+  const visibleAvDialog = avDialog === 'leave' ? avDialog : connected && mediaOwner ? (avDialog ?? (avChoice === null ? 'permission' : null)) : null;
   const liveBadgeTone = realtime === 'error'
     ? 'border border-[rgb(252_165_165_/_35%)] bg-danger-surface text-error'
     : realtime === 'connecting' || realtime === 'joining' || realtime === 'reconnecting'
@@ -225,7 +226,11 @@ function RoomView({ roomId }: { roomId: string }) {
   const tracksFor = (participant: Participant) => participant.active ? localTracks : remoteTracks[participant.id ?? ''];
   const chatSecondaryBtn = 'inline-flex min-h-9 items-center justify-center justify-self-start rounded-[10px] border border-border-strong bg-surface px-[14px] py-1.5 text-[13px] font-semibold text-link-strong hover:bg-subtle';
   const chatAlertBanner = 'mt-3 rounded-[10px] border border-[#995360] bg-[#3a202b] px-[14px] py-2.5 text-[13px] text-error';
-  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {displayRoomId(room)}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && !showAvAlertBadge ? 'text-success' : 'text-muted'}`}>{mobileStatusLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && showAvAlertBadge && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2 py-1 text-[11px] text-link max-md:whitespace-normal" aria-live="polite">{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={displayRoomId(room)} compact room />
+  return <section className="room-page min-h-dvh text-text max-md:overflow-x-hidden" data-room-connected={connected || undefined} data-room-has-joined={hasConfirmedJoin || undefined} onPointerDownCapture={unlockCallSounds} onKeyDownCapture={unlockCallSounds} onClickCapture={event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest('button:not(:disabled), summary');
+    if (button && !button.matches('.room-share-control, [type="submit"]')) playCallSound('control');
+  }}><header className={`room-header relative flex min-h-[72px] items-center gap-6 bg-surface pr-[34px] pl-7 max-[1100px]:flex-wrap max-[1100px]:px-6 max-[1100px]:py-[14px] max-md:gap-3 max-md:px-4 max-md:py-[14px] ${realtime === 'error' && notice ? 'flex-wrap gap-y-2' : ''}`}><div className="flex min-w-0 items-center gap-[18px] max-md:flex-1"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-primary font-['Inter_Variable',sans-serif] text-lg leading-none font-semibold text-text" aria-hidden="true">S</span><div className="min-w-0"><h1 className="overflow-hidden font-['Inter_Variable',sans-serif] text-[17px] leading-[1.1] font-semibold text-ellipsis whitespace-nowrap text-text max-md:text-base">{room.name}</h1><p className="mt-1 truncate text-xs text-muted max-md:hidden">{room.ownerId === currentUserId ? 'Anfitrión' : 'Miembro'} · ID {displayRoomId(room)}</p><p className={`mt-1 truncate text-xs md:hidden ${connected && !showAvAlertBadge ? 'text-success' : 'text-muted'}`}>{mobileStatusLabel}{participantsSynced ? ` · ${participants.length} ${participants.length === 1 ? 'participante' : 'participantes'}` : ''}</p></div></div><div className={`absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-5 text-[13px] whitespace-nowrap text-muted max-[1100px]:static max-[1100px]:order-3 max-[1100px]:ml-0 max-[1100px]:mr-0 max-[1100px]:w-full max-[1100px]:translate-x-0 max-[1100px]:translate-y-0 max-md:hidden`}><span className={`inline-flex min-h-6 items-center justify-center rounded-xl px-3 font-['Inter_Variable',sans-serif] text-[11px] leading-none font-medium whitespace-nowrap ${liveBadgeTone}`} role="status">{connected && <span aria-hidden="true" className="size-2 rounded-full bg-success" />}{realtimeLabel}</span>{connected && showAvAlertBadge && <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-subtle px-2 py-1 text-[11px] text-link max-md:whitespace-normal" aria-live="polite">{avLabel}</span>}{participantsSynced && <span>{participants.length} {participants.length === 1 ? 'participante' : 'participantes'}</span>}</div><div className="ml-auto flex items-center gap-3 max-[1100px]:ml-auto max-md:flex-wrap max-md:justify-end">    <CopyRoomId id={displayRoomId(room)} compact room />
     <RoomOptionsDisclosure>
       <div className="absolute top-full right-0 mt-2 grid w-[min(19rem,calc(100vw-2rem))] gap-2 rounded-xl border border-border bg-surface p-3 shadow-[var(--shadow-room-card-raised)]">
         <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm text-text"><input type="checkbox" checked={callSoundPreferences.enabled} onChange={event => { const preferences = saveCallSoundPreferences({ ...callSoundPreferences, enabled: event.target.checked }); setCallSoundPreferences(preferences); if (preferences.enabled) unlockCallSounds(); }} /><span>Sonidos de llamada</span></label>
@@ -238,9 +243,9 @@ function RoomView({ roomId }: { roomId: string }) {
         kind={visibleAvDialog}
         roomName={room.name}
         busy={avBusy && visibleAvDialog !== 'leave'}
-        confirmDisabled={!mediaProviderReady && visibleAvDialog !== 'leave'}
+        confirmDisabled={!connected && visibleAvDialog !== 'leave'}
         partial={mic || camera}
-        onCancel={visibleAvDialog === 'leave' || (visibleAvDialog === 'guide' && (mic || camera)) ? () => setAvDialog(null) : useChatOnly}
+        onCancel={visibleAvDialog === 'leave' || (visibleAvDialog === 'guide' && (mic || camera)) ? session.actions.dismissAvDialog : useChatOnly}
         onConfirm={visibleAvDialog === 'leave' ? leaveRoom : () => void requestDevices()}
       />}<div className={`${roomContentClass} ${presenter ? 'room-content--presenting' : ''} ${panelTabbed ? 'room-content--panel-open' : ''}`}><div className={`${roomStageClass} focus-visible:outline-[3px] focus-visible:outline-focus-ring focus-visible:outline-offset-[-3px]`} role="region" aria-labelledby="participants-title" tabIndex={0}><div className="flex items-center justify-between gap-6 max-md:mx-0 max-md:flex-col max-md:items-start max-md:gap-2"><h2 className={presenter || !participantsSynced ? 'sr-only' : "font-['Inter_Variable',sans-serif] text-[13px] leading-[1.2] font-semibold text-[#cbd5e1] max-md:sr-only"} id="participants-title">Participantes{participantsSynced && <span aria-hidden="true"> · {participants.length}</span>}</h2>
       {showConnectionBanner ? <RoomConnectionBanner message={connectionBannerMessage} error={realtime === 'error'} canRetry={canRetry} onRetry={retryJoin} /> : connected && !presenter && !roster.announcement && <span className="hidden text-xs text-disabled-text md:inline">Indicadores A/V</span>}
@@ -262,7 +267,7 @@ function RoomView({ roomId }: { roomId: string }) {
       </div>}
       {recoveringAv && <div className="mx-auto my-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-link bg-subtle px-3 py-2 text-xs text-link" role="status" aria-live="polite"><span>Reconectando transmisión WebRTC… El chat sigue disponible.</span><button type="button" className="min-h-8 rounded-lg border border-border px-3 font-semibold hover:bg-surface" onClick={retryMediaConnections}>Reintentar</button></div>}
 
-      {mediaNotice && !showConnectionState && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice.text}</p>}
+      {mediaNotice && !showConnectionState && <p role="alert" className="relative z-1 mt-3 rounded-xl border border-error bg-surface px-3 py-2 text-sm text-error">{mediaNotice.text}{mediaNotice.retryPreparation && connected && mediaOwner && !mediaProviderReady && <button type="button" className="ml-2 min-h-11 rounded-lg border border-border px-3 text-link" onClick={retryMediaConnections}>Reintentar audio y video</button>}</p>}
       <p className="sr-only" role="status">{Object.entries(reception).flatMap(([id, media]) => Object.entries(media).map(([kind, state]) => `${id} ${kind}: ${state}`)).join('. ')}</p>
       {!canCaptureScreen && <p className="mb-2 text-xs text-muted" id="screen-capture-unsupported">Tu navegador no admite compartir pantalla. Puedes seguir usando el chat, el micrófono y la cámara.</p>}</div><aside className={`room-side-panel flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[18px] border border-border bg-surface pb-2 ${panelTabbed ? 'room-side-panel--open' : ''}`} id="room-side-panel" aria-label={presenter ? "Panel de sala" : "Chat de sala"} inert={!panelTabbed}>{panelTabbed && <div className="room-panel-header"><div className="room-panel-tabs" role="tablist" aria-label="Panel de sala" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;

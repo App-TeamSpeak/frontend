@@ -96,6 +96,15 @@ describe('RoomReconnect', () => {
     expect(abort).toHaveBeenCalledOnce();
   });
 
+  it('wakes an overdue connection when background timers have not fired', () => {
+    recovery.start();
+    vi.setSystemTime(Date.now() + 120_000);
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('pageshow'));
+    expect(abort).toHaveBeenCalledOnce();
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+
   it('does not start a retry for an invalidated room session', () => {
     recovery.start();
     recovery.retry();

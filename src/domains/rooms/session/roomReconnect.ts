@@ -75,8 +75,13 @@ export class RoomReconnect {
   }
 
   private wake = (event: Event) => {
-    if (this.phase !== 'waiting' || !navigator.onLine || !this.options.valid()) return;
+    if (!navigator.onLine || !this.options.valid()) return;
     if (document.visibilityState === 'hidden' && event.type !== 'online') return;
+    if (this.phase === 'connecting' && Date.now() - this.lastAttempt >= 25_000) {
+      this.options.abort();
+      this.retry();
+    }
+    if (this.phase !== 'waiting') return;
     this.clearTimer();
     const delay = Math.max(0, 1000 - (Date.now() - this.lastAttempt));
     if (delay) this.timer = setTimeout(this.attempt, delay);

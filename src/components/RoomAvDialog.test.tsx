@@ -19,17 +19,17 @@ describe('RoomAvDialog', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('explica cómo corregir permisos y bloquea acciones mientras solicita acceso', () => {
+  it('explica cómo corregir permisos y permite cancelar mientras solicita acceso', () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
     render(<RoomAvDialog kind="guide" roomName="Sala" partial busy onCancel={onCancel} onConfirm={onConfirm} />);
 
     expect(screen.getByRole('dialog')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByText(/icono de candado/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Volver a la sala' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continuar sin activar' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Solicitando acceso…' })).toBeDisabled();
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
-    expect(onCancel).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledOnce();
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
