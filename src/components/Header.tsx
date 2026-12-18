@@ -5,7 +5,7 @@ import { ProgressIndicator } from './ProgressIndicator';
 export function Header() {
   const { pathname } = useLocation();
   const isDashboardPage = pathname === '/dashboard';
-  const sprint6Panel = isDashboardPage || pathname === '/perfil';
+  const sprint6Panel = isDashboardPage || pathname === '/perfil' || pathname === '/ayuda' || pathname === '/accesibilidad';
   const isRoomPage = /^\/salas\/(?!crear$|unirse$)[^/]+$/.test(pathname);
   const auth = useOptionalAuth();
   const isAuthPage = pathname === '/login' || pathname === '/registro' || pathname === '/completar-username' || pathname === '/verificar-correo' || pathname === '/recuperar-contrasena' || pathname === '/sesion-cerrada';

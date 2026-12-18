@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { PictureInPictureStrip } from './RoomPresentation';
+import { RoomCameraSize, type CameraSize } from './RoomCameraSize';
 import { RoomMediaPlayer } from './RoomMediaPlayer';
 import type { RoomParticipantView } from '../domains/rooms/presentation/RoomParticipant';
 import { presentationGridColumns } from '../domains/rooms/presentation/presentationLayout';
@@ -13,6 +14,9 @@ type Props = {
   presentations: Presentation[];
   participants: RoomParticipantView[];
   mirrorSelfCamera?: boolean;
+  externalPanel?: boolean;
+  cameraSize?: CameraSize;
+  onCameraSizeChange?: (size: CameraSize) => void;
 };
 
 function presentationKey(presentation: Presentation) {
@@ -47,9 +51,10 @@ function PresentationTile({ presentation, multiple, focused, span, onSelect }: {
   const { participant, screenTrack } = presentation;
   const { ref, size } = useElementSize();
   const [aspectRatio, setAspectRatio] = useState(16 / 9);
+  const [zoom, setZoom] = useState(100);
   const reportDimensions = useCallback(({ width, height }: { width: number; height: number }) => setAspectRatio(width / height), []);
   const frameHeight = Math.max(0, Math.min(size.height - 2, (size.width - 2) / aspectRatio));
-  const frameStyle = frameHeight > 0 ? { width: frameHeight * aspectRatio + 2, height: frameHeight + 2 } : undefined;
+  const frameStyle = frameHeight > 0 ? { width: (frameHeight * aspectRatio + 2) * zoom / 100, height: (frameHeight + 2) * zoom / 100 } : undefined;
   const title = participant.active ? 'Estás compartiendo tu pantalla' : `Presentación de ${participant.name}`;
   return <section className="room-presentation-tile" aria-labelledby={titleId} data-focused={focused || undefined} style={span ? { gridColumn: '1 / -1' } : undefined}>
     <header className="room-presentation-tile-heading">
@@ -58,17 +63,27 @@ function PresentationTile({ presentation, multiple, focused, span, onSelect }: {
         <span aria-hidden="true">{focused ? '↙' : '↗'}</span>
       </button>}
     </header>
-    <div ref={ref} className="room-presentation-viewport">
+    <div className="room-presentation-viewer">
+      <div className="room-zoom-controls" role="group" aria-label={`Zoom de ${title}`}>
+        <button type="button" aria-label="Ampliar pantalla" disabled={zoom >= 200} onClick={() => setZoom(value => Math.min(200, value + 25))}>+</button>
+        <output aria-live="polite">{zoom}%</output>
+        <button type="button" aria-label="Reducir pantalla" disabled={zoom <= 75} onClick={() => setZoom(value => Math.max(75, value - 25))}>−</button>
+        <button type="button" onClick={() => setZoom(100)}>Ajustar</button>
+      </div>
+    <div ref={ref} className="room-presentation-viewport" tabIndex={zoom > 100 ? 0 : undefined} aria-label="Visor de pantalla compartida">
       <div className="room-presentation-frame" style={frameStyle}>
         {screenTrack ? <RoomMediaPlayer track={screenTrack} muted label={`Pantalla de ${participant.name}`} onVideoDimensionsChange={reportDimensions} className="absolute inset-0 size-full rounded-[inherit] object-contain" /> : <p role="status" className="px-2 text-center text-xs text-muted">Conectando pantalla compartida…</p>}
       </div>
     </div>
+    </div>
   </section>;
 }
 
-export function RoomPresentationStage({ presentations, participants, mirrorSelfCamera = false }: Props) {
+export function RoomPresentationStage({ presentations, participants, mirrorSelfCamera = false, externalPanel = false, cameraSize: controlledSize, onCameraSizeChange }: Props) {
   const { ref: gridRef, size } = useElementSize();
-  const [cameraSize, setCameraSize] = useState<'compactas' | 'medianas' | 'grandes'>('medianas');
+  const [localSize, setLocalSize] = useState<CameraSize>('medianas');
+  const cameraSize = controlledSize ?? localSize;
+  const setCameraSize = onCameraSizeChange ?? setLocalSize;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = presentations.find(presentation => presentationKey(presentation) === selectedId);
   const focused = presentations.length > 1 && Boolean(selected);
@@ -106,10 +121,10 @@ export function RoomPresentationStage({ presentations, participants, mirrorSelfC
           })}
         </div>
       </div>
-      <div className="room-presentation-cameras" data-camera-size={cameraSize}>
-        <div className="room-presentation-camera-header"><h3>Cámaras · {participants.length}</h3><div role="group" aria-label="Tamaño de cámaras">{(['compactas', 'medianas', 'grandes'] as const).map(option => <button type="button" key={option} aria-pressed={cameraSize === option} onClick={() => setCameraSize(option)}>{option[0].toUpperCase() + option.slice(1)}</button>)}</div></div>
+      {!externalPanel && <div className="room-presentation-cameras" data-camera-size={cameraSize}>
+        <RoomCameraSize value={cameraSize} onChange={setCameraSize} />
         <PictureInPictureStrip participants={participants} mirrorSelfCamera={mirrorSelfCamera} />
-      </div>
+      </div>}
     </div>
   );
 }

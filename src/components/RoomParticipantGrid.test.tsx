@@ -44,11 +44,12 @@ describe('RoomParticipantGrid', () => {
   it('cambia el tamaño sin reemplazar la tarjeta del participante', () => {
     const { unmount } = render(<RoomParticipantGrid participants={[{ ...participant, active: true, mediaStateKnown: true }]} panelOpen={false} />);
     const card = screen.getByRole('article', { name: 'Ana' });
-    fireEvent.click(screen.getByRole('button', { name: 'Compactas' }));
-    expect(screen.getByRole('button', { name: 'Compactas' })).toHaveAttribute('aria-pressed', 'true');
+    const size = screen.getByRole('combobox', { name: 'Tamaño de cámaras' });
+    fireEvent.change(size, { target: { value: 'compactas' } });
+    expect(size).toHaveValue('compactas');
     expect(screen.getByRole('article', { name: 'Ana' })).toBe(card);
-    fireEvent.click(screen.getByRole('button', { name: 'Grandes' }));
-    expect(screen.getByRole('button', { name: 'Grandes' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(size, { target: { value: 'grandes' } });
+    expect(size).toHaveValue('grandes');
     expect(screen.getByRole('article', { name: 'Ana' })).toBe(card);
     unmount();
   });

@@ -3,7 +3,7 @@ export function Footer() {
   const { pathname } = useLocation();
   const authPilot = pathname === '/login' || pathname === '/registro';
   const dashboard = pathname === '/dashboard';
-  const sprint6Footer = authPilot || dashboard || pathname === '/perfil';
+  const sprint6Footer = authPilot || dashboard || ['/perfil', '/ayuda', '/accesibilidad'].includes(pathname);
   return <footer className="site-footer border-t border-border text-sm text-muted">
     {sprint6Footer && <div className="s6-footer-desktop">
       <div className="s6-footer-main">
@@ -21,12 +21,12 @@ export function Footer() {
       </div>
       <p className="s6-footer-copyright">© 2026 TeamSpeak</p>
     </div>}
-    <div className={`${sprint6Footer ? 's6-footer-default ' : ''}mx-auto flex max-w-[1296px] flex-wrap justify-between gap-6 px-6 py-5`}>
+    {!sprint6Footer && <div className="mx-auto flex max-w-[1296px] flex-wrap justify-between gap-6 px-6 py-5">
       <p>TeamSpeak · Estudia mejor, en compañía.</p>
       <nav className="flex flex-wrap gap-6" aria-label="Enlaces de apoyo">
         <Link className="inline-flex min-h-[44px] items-center" to="/accesibilidad">Accesibilidad</Link>
         <Link className="inline-flex min-h-[44px] items-center" to="/ayuda">Ayuda</Link>
       </nav>
-    </div>
+    </div>}
   </footer>;
 }

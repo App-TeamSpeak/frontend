@@ -36,7 +36,9 @@ function fromMessage(message: Message, currentUserId?: string): RoomMessage {
   };
 }
 
-export function useRoomChat(roomId: string, currentUserId: string | undefined, footer: { notice: string; realtime: string }, getSocket: () => Socket | null) {
+export function useRoomChat(roomId: string, currentUserId: string | undefined, footer: { notice: string; realtime: string }, getSocket: () => Socket | null, visible = true) {
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
@@ -164,7 +166,7 @@ export function useRoomChat(roomId: string, currentUserId: string | undefined, f
         }
         const mapped = pages.reverse().flat().map(message => fromMessage(message, currentUserId));
         const newCount = new Set(mapped.filter(message => !seenMessageIds.current.has(message.id)).map(message => message.id)).size;
-        if (newCount > 0 && userScrolledUp.current) {
+        if (newCount > 0 && (!visibleRef.current || document.visibilityState === 'hidden' || userScrolledUp.current)) {
           setUnreadCount(count => count + newCount);
         } else if (newCount > 0 && (!olderPending.current || !messagesListRef.current || isNearBottom(messagesListRef.current))) {
           pendingScrollAction.current = { type: 'to-bottom' };
@@ -199,7 +201,7 @@ export function useRoomChat(roomId: string, currentUserId: string | undefined, f
     const atBottom = !userScrolledUp.current;
     const forceBottomForOwnSend = ownSendPendingCount.current > 0 && value.authorId === currentUserId;
     if (forceBottomForOwnSend) ownSendPendingCount.current = Math.max(0, ownSendPendingCount.current - 1);
-    const shouldScroll = forceBottomForOwnSend || (atBottom && (!olderPending.current || actuallyNearBottom));
+    const shouldScroll = forceBottomForOwnSend || (visibleRef.current && document.visibilityState !== 'hidden' && atBottom && (!olderPending.current || actuallyNearBottom));
     if (shouldScroll) {
       pendingScrollAction.current = { type: 'to-bottom' };
       userScrolledUp.current = false;
@@ -247,7 +249,21 @@ export function useRoomChat(roomId: string, currentUserId: string | undefined, f
     }
   }, [messages, nextCursor, loadingOlder, historyError, chatError, footer.notice, footer.realtime]);
 
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const revealLatest = () => {
+      if (document.visibilityState === 'hidden' || userScrolledUp.current) return;
+      const container = messagesListRef.current;
+      if (container) container.scrollTop = container.scrollHeight;
+      setUnreadCount(0);
+    };
+    revealLatest();
+    document.addEventListener('visibilitychange', revealLatest);
+    return () => document.removeEventListener('visibilitychange', revealLatest);
+  }, [visible]);
+
   const handleMessagesScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    if (!visibleRef.current) return;
     const atBottom = isNearBottom(event.currentTarget);
     userScrolledUp.current = !atBottom;
     if (atBottom) setUnreadCount(0);

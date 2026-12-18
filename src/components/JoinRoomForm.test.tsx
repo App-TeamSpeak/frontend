@@ -135,7 +135,7 @@ describe('JoinRoomForm', () => {
     fireEvent.click(submit);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('La sala no existe.');
-    expect(screen.getByRole('button', { name: 'Reintentar' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reintentar' })).toHaveFocus());
     fireEvent.click(screen.getByRole('button', { name: 'Cambiar ID' }));
     expect(input).toBeEnabled();
     expect(input).toHaveFocus();
