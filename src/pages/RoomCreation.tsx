@@ -1,3 +1,4 @@
+import { displayRoomId, normalizeShortRoomCode, roomPath, roomRouteState } from '../utils/roomId';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
 import { useOptionalAuth } from '../auth/AuthContext';
@@ -34,7 +35,7 @@ export function CopyRoomId({ id, compact = false, share = false, card = false, r
 
   const copied = feedback?.kind === 'success';
   return <div className={`${share ? 'sprint6-copy-share ' : card ? 'sprint6-copy-card ' : ''}${compact ? 'my-0' : 'my-3'} flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 [overflow-wrap:anywhere]`}>
-    <span className="room-card-id text-xs leading-4 text-muted">{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
+    <span className={`room-card-id text-xs leading-4 text-muted ${normalizeShortRoomCode(id) ? 'whitespace-nowrap' : ''}`}>{share || card ? <><span>ID DE SALA</span><strong>{id}</strong></> : <>ID {id}</>}</span>
     <button
       className={`inline-grid h-11 w-11 shrink-0 place-items-center rounded-[9px] border p-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-[120ms] ease-out motion-reduce:transition-none active:not-disabled:scale-[0.98] motion-reduce:active:not-disabled:scale-100 ${copied ? 'border-[#286a56] bg-[#103c30] text-success' : 'border-border bg-subtle text-muted [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:border-link [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:bg-stage-active [@media(hover:hover)_and_(pointer:fine)]:hover:not-disabled:text-link-strong'}`}
       type="button"
@@ -202,9 +203,9 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
 
   const content = created && dialog ? <>
     <h2 id="create-room-title" ref={outcomeHeading} tabIndex={-1} aria-label="Sala creada correctamente">{shareCopied ? 'ID copiado' : 'Comparte tu sala'}</h2>
-    <p className="sprint6-share-description">{shareCopied ? <>Comparte {created.id} con tu grupo.</> : 'Envía este ID a tu grupo para que se una.'}</p>
-    {shareCopied ? <p className="sprint6-copy-success" role="status">✓ &nbsp;ID copiado al portapapeles</p> : <CopyRoomId id={created.id} share onCopied={() => setShareCopied(true)} />}
-    <Link onClick={() => operation.set({ phase: 'idle' })} className="sprint6-share-enter" to={`/salas/${encodeURIComponent(created.id)}`}>Entrar a la sala</Link>
+    <p className="sprint6-share-description">{shareCopied ? <>Comparte {displayRoomId(created)} con tu grupo.</> : 'Envía este ID a tu grupo para que se una.'}</p>
+    {shareCopied ? <p className="sprint6-copy-success" role="status">✓ &nbsp;ID copiado al portapapeles</p> : <CopyRoomId id={displayRoomId(created)} share onCopied={() => setShareCopied(true)} />}
+    <Link onClick={() => operation.set({ phase: 'idle' })} className="sprint6-share-enter" to={roomPath(created)} state={roomRouteState(created)}>Entrar a la sala</Link>
     <button type="button" className="sprint6-share-close" onClick={close} aria-label="Ir a mis salas">Volver a mis salas</button>
   </> : created ? <>
     <h2 id="create-room-title" ref={outcomeHeading} tabIndex={-1} aria-label="Sala creada correctamente">
@@ -220,8 +221,8 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
       <button type="button" className={`${btnBase} min-w-[min(168px,100%)] border-link bg-primary px-5 py-3 text-text hover:not-disabled:bg-primary-hover max-md:w-full`} onClick={close}>Ir a mis salas</button>
     </div>
     <div className="mt-[14px] flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border pt-2">
-      <CopyRoomId id={created.id} compact />
-      <Link onClick={() => operation.set({ phase: 'idle' })} className={`${btnBase} border-border-strong bg-surface px-5 py-3 text-link-strong hover:bg-subtle`} to={`/salas/${encodeURIComponent(created.id)}`}>Entrar</Link>
+      <CopyRoomId id={displayRoomId(created)} compact />
+      <Link onClick={() => operation.set({ phase: 'idle' })} className={`${btnBase} border-border-strong bg-surface px-5 py-3 text-link-strong hover:bg-subtle`} to={roomPath(created)} state={roomRouteState(created)}>Entrar</Link>
     </div>
   </> : <>
     <h2 id="create-room-title">Crear sala</h2>
@@ -248,7 +249,7 @@ export function RoomCreation({ onCreated, onClose, onReviewed, dialog = false, p
       {reviewing && <div role="status"><p>Actualizando tus salas…</p><ProgressIndicator label="Actualización de salas" size="compact" /></div>}
       {uncertain && reviewed && <section className="my-4 max-h-[180px] overflow-auto rounded-xl border border-border bg-surface-soft px-4 py-[11px] [overflow-wrap:anywhere]" aria-label="Salas actualizadas">
         <p>Comprueba las salas y sus identificadores antes de decidir si vuelves a enviar.</p>
-        {reviewed.length ? <ul>{reviewed.map(room => <li key={room.id}>{room.name} · ID {room.id}</li>)}</ul> : <p>La lista está vacía.</p>}
+        {reviewed.length ? <ul>{reviewed.map(room => <li key={room.id}>{room.name} · ID {displayRoomId(room)}</li>)}</ul> : <p>La lista está vacía.</p>}
       </section>}
       <div className="mt-5 flex justify-end gap-3 max-md:flex-wrap max-md:gap-[13px]">
         <button className={secondaryAction} type="button" onClick={close} disabled={saving || reviewing}>Cancelar</button>

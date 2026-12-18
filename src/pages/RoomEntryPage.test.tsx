@@ -59,8 +59,8 @@ describe('RoomEntryPage', () => {
     const submit = screen.getByRole('button', { name: 'Unirse a la sala' });
 
     expect(screen.getByRole('heading', { name: 'Unirse a sala' })).toBeInTheDocument();
-    expect(input).toHaveAttribute('placeholder', 'CALC-8F2K');
-    expect(screen.getByText('No necesitas correo, nombre ni contraseña para unirte desde aquí.')).toBeInTheDocument();
+    expect(input).toHaveAttribute('placeholder', 'CTK-123');
+    expect(screen.getByText('Usa el código ABC-123 o el ID anterior de una sala.')).toBeInTheDocument();
 
     fireEvent.click(submit);
     expect(screen.getByRole('alert')).toHaveTextContent('Ingresa el código de la Sala para continuar');

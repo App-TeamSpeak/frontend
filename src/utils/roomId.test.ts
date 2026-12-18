@@ -59,3 +59,10 @@ describe('validateRoomId', () => {
     });
   });
 });
+
+describe('short room codes', () => {
+  it('normalizes short codes without altering case-sensitive legacy IDs', () => {
+    expect(validateRoomId('  cTk-007  ')).toEqual({ ok: true, roomId: 'CTK-007' });
+    expect(validateRoomId('  G3Lm0zA9gn5b6LquDxYd  ')).toEqual({ ok: true, roomId: 'G3Lm0zA9gn5b6LquDxYd' });
+  });
+});

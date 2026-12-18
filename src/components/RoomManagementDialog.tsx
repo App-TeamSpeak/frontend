@@ -1,3 +1,4 @@
+import { displayRoomId } from '../utils/roomId';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Room } from '../services/api';
 import { roomError } from '../utils/roomError';
@@ -104,7 +105,7 @@ export function RoomManagementDialog({ dialog, onClose, onSave, onDelete, sprint
         {invalid && <p id="manage-room-error" className="mt-1.5 mb-[25px] text-[13px] leading-[19px] text-error [overflow-wrap:anywhere]" role="alert">
           Revisa el nombre de la Sala antes de guardar.
         </p>}
-        <div className="mb-0"><label className="mb-2 block text-sm leading-[18px] font-medium" htmlFor="edit-room-id">ID de la sala</label><input className="h-12 w-full rounded-[9px] border border-border bg-stage-active px-4 py-3 text-sm text-muted focus:outline-none focus:shadow-none" id="edit-room-id" value={`${dialog.room.id}  ·  No editable`} readOnly aria-readonly="true" /></div><p className="mt-2 text-xs leading-4 text-disabled-text">El ID se mantiene igual aunque cambies el nombre.</p>
+        <div className="mb-0"><label className="mb-2 block text-sm leading-[18px] font-medium" htmlFor="edit-room-id">ID de la sala</label><input className="h-12 w-full rounded-[9px] border border-border bg-stage-active px-4 py-3 text-sm text-muted focus:outline-none focus:shadow-none" id="edit-room-id" value={`${displayRoomId(dialog.room)}  ·  No editable`} readOnly aria-readonly="true" /></div><p className="mt-2 text-xs leading-4 text-disabled-text">El ID se mantiene igual aunque cambies el nombre.</p>
         {notice}
         <div className="mt-5 flex justify-end gap-3 max-md:flex-row max-md:gap-[13px]">
           <button className={`${dialogBtnBase} w-[120px] border-border-strong bg-surface text-link-strong hover:not-disabled:bg-subtle`} type="button" disabled={busy} onClick={close}>Cancelar</button>

@@ -1,5 +1,6 @@
 import { signOut } from 'firebase/auth';
 import { firebaseAuth } from '../firebase';
+import { normalizeShortRoomCode } from '../utils/roomId';
 import type { RoomMessageData } from '../domains/rooms/model/chatMessage';
 
 export type Sprint0Document = Record<string, unknown>;
@@ -18,7 +19,7 @@ export type DeletionReceipt = { status: 'pending' | 'completed'; statusToken?: s
 export type EmailChangeEligibility = {
   eligible: true; currentEmail: string; targetEmail: string; nextStep: 'verify_before_update_email';
 };
-export type Room = { id: string; name: string; ownerId: string; createdAt?: string; lastActivityAt?: string; participants?: number; connected?: number };
+export type Room = { id: string; roomCode?: string; name: string; ownerId: string; createdAt?: string; lastActivityAt?: string; participants?: number; connected?: number };
 export type Message = RoomMessageData & { id: string; roomId: string };
 export type MessageHistoryPage = { messages: Message[]; nextCursor: string | null };
 export type RoomParticipantProfile = { uid: string; name: string; avatarUrl: string | null };
@@ -28,7 +29,7 @@ export type MediaProviderConfig = { provider: 'legacy' | 'metered-peer'; ready: 
 type RoomPayload = Omit<Room, 'id'> & { id?: string; roomId?: string };
 type MessagePayload = Omit<Message, 'id' | 'authorId'> & { id?: string; messageId?: string; authorId?: string | null; senderId?: string | null };
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
-function normalizeRoom(room: RoomPayload): Room { const id = room?.roomId || room?.id; if (typeof id !== 'string' || !id.trim() || typeof room.name !== 'string' || typeof room.ownerId !== 'string') throw new ApiError(502, invalidResponse); return { ...room, id }; }
+function normalizeRoom(room: RoomPayload): Room { const id = room?.roomId || room?.id; if (typeof id !== 'string' || !id.trim() || typeof room.name !== 'string' || typeof room.ownerId !== 'string') throw new ApiError(502, invalidResponse); const { roomCode: rawCode, ...rest } = room; const roomCode = typeof rawCode === 'string' ? normalizeShortRoomCode(rawCode) : undefined; return { ...rest, id, ...(roomCode ? { roomCode } : {}) }; }
 function normalizeMessage(message: unknown, strict = false): Message {
   if (!isRecord(message)) throw new ApiError(502, invalidResponse);
   const id = typeof message.id === 'string' ? message.id : typeof message.messageId === 'string' ? message.messageId : '';

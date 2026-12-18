@@ -21,7 +21,7 @@ export const RoomListCacheContext = createContext<RoomListCache | null>(null);
 export function sameRooms(a: Room[], b: Room[]): boolean {
   return a.length === b.length && a.every((room, index) => {
     const next = b[index];
-    return room.id === next.id && room.name === next.name && room.ownerId === next.ownerId
+    return room.id === next.id && room.roomCode === next.roomCode && room.name === next.name && room.ownerId === next.ownerId
       && room.createdAt === next.createdAt && room.lastActivityAt === next.lastActivityAt
       && room.participants === next.participants && room.connected === next.connected;
   });
