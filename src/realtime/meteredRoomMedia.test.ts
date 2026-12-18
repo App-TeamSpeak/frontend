@@ -402,6 +402,26 @@ describe('MeteredRoomMedia session stability', () => {
     await session.close();
   });
 
+  it('recovers from a stalled token without creating a stale peer or publishing media', async () => {
+    vi.useFakeTimers();
+    const onError = vi.fn();
+    let finishToken!: (value: { token: string; channel: string; expiresInSeconds: number }) => void;
+    const token = vi.fn().mockReturnValueOnce(new Promise(resolve => { finishToken = resolve; }))
+      .mockResolvedValue({ token: 'new', channel: 'room', expiresInSeconds: 300 });
+    const onLocal = vi.fn();
+    const session = manager(token, onLocal, onError);
+    try {
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(session.canRetry).toBe(true);
+      expect(onError).toHaveBeenCalledWith(true, false);
+      await expect(session.retry()).resolves.toBe(true);
+      finishToken({ token: 'stale', channel: 'room', expiresInSeconds: 300 });
+      await Promise.resolve();
+      expect(sdkState.instances).toHaveLength(1);
+      expect(onLocal).not.toHaveBeenCalled();
+    } finally { await session.close(); vi.useRealTimers(); }
+  });
+
   it('retries an initial token failure with a fresh MeteredPeer session', async () => {
     const onError = vi.fn();
     const token = vi.fn()

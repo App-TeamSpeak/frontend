@@ -22,6 +22,11 @@ export async function stubRoomMedia(page: Page, audible = false, denied: Array<'
       return stream;
     }
 
+    const queryPermission = navigator.permissions.query.bind(navigator.permissions);
+    Object.defineProperty(navigator.permissions, 'query', { configurable: true, value: async (descriptor: PermissionDescriptor) => {
+      if (descriptor.name !== 'camera' && descriptor.name !== 'microphone') return queryPermission(descriptor);
+      return { state: denied.includes(descriptor.name) ? 'denied' : 'prompt' };
+    } });
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
       getDisplayMedia: async () => canvasStream(),
       getUserMedia: async ({ audio }: MediaStreamConstraints) => {

@@ -126,7 +126,7 @@ describe('RoomPage', () => {
         sessions: { u1: 'u1:1' }, media: { u1: { microphone: false, camera: false, sharing: false } } });
     });
     expect(screen.getByText('EN VIVO')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeEnabled();
     expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Entrar solo con chat' }));
     await act(async () => finishProvider({ provider: 'metered-peer', ready: true }));
@@ -198,6 +198,19 @@ describe('RoomPage', () => {
     });
     expect(sound).toHaveBeenCalledTimes(1);
     sound.mockRestore();
+  });
+
+  it('sonoriza solo mensajes nuevos aceptados, sin repetir el historial o duplicados', async () => {
+    const sound = vi.spyOn(callSounds, 'playCallSound');
+    const { listeners } = await setupRealtime();
+    try {
+      act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1', 'u2'] }); acknowledgeJoin(); });
+      const message = { roomId: 'room-1', messageId: 'sound-1', authorId: 'u2', text: 'Hola', createdAt: '2026-01-01T12:00:00Z' };
+      act(() => { listeners['chat:message'](message); listeners['chat:message'](message); });
+      expect(sound.mock.calls.filter(([kind]) => kind === 'message-received')).toHaveLength(1);
+      act(() => listeners['chat:message']({ ...message, messageId: 'sound-2', authorId: 'u1' }));
+      expect(sound.mock.calls.filter(([kind]) => kind === 'message-sent')).toHaveLength(1);
+    } finally { sound.mockRestore(); }
   });
 
   it('silencia el snapshot de presencia inicial y sonoriza diffs confirmados de Metered', async () => {
@@ -303,6 +316,10 @@ describe('RoomPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Permitir cámara y micrófono' }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
     const stateCalls = () => mocks.socket.emit.mock.calls.filter(([event]) => event === 'media:state' || event === 'screen:state');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(stateCalls()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Activar micrófono' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Encender cámara' }));
     await waitFor(() => expect(stateCalls()).toHaveLength(1));
     expect(stateCalls()[0][0]).toBe('media:state');
     act(() => stateCalls()[0][2]({ ok: false, error: { code: 'AUTHORIZATION_BUSY' } }));
@@ -482,6 +499,24 @@ describe('RoomPage', () => {
     expect(await screen.findByText(/No se pudo verificar el proveedor multimedia del backend/)).toBeInTheDocument();
     expect(mocks.getMeteredMediaToken).not.toHaveBeenCalled();
     expect(mocks.meteredPeers).toHaveLength(0);
+  });
+
+  it('recupera el proveedor al regresar a la pestaña después de un error transitorio', async () => {
+    mocks.getMediaProvider.mockRejectedValueOnce(new Error('DNS temporal')).mockResolvedValue({ provider: 'legacy', ready: true });
+    mocks.getRoom.mockResolvedValue({ id: 'room-1', name: 'Sala', ownerId: 'u1' });
+    mocks.listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    mocks.io.mockReturnValue(mocks.socket);
+    renderRoom();
+    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledOnce());
+    const listeners = Object.fromEntries(mocks.socket.on.mock.calls.map(([name, callback]) => [name, callback]));
+    act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+    await screen.findByText(/No se pudo verificar el proveedor multimedia del backend/);
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar solo con chat' }));
+    await act(async () => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('pageshow')); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Encender cámara' })).toBeEnabled();
+    expect(mocks.getMediaProvider).toHaveBeenCalledTimes(2);
+    expect(mocks.socket.connect).toHaveBeenCalledOnce();
   });
 
   it('actualiza medios remotos y cierra la sesión al recibir revocación de Metered', async () => {
@@ -1070,7 +1105,7 @@ describe('RoomPage', () => {
     }
   });
 
-  it('permite al invitado reintentar una cámara ocupada sin detener el micrófono ni etiquetarla sin permiso', async () => {
+  it('permite reintentar una cámara ocupada dejando ambos dispositivos inicialmente apagados', async () => {
     const { listeners } = await setupRealtime('host');
     const microphone = Object.assign(new EventTarget(), { kind: 'audio', readyState: 'live', stop: vi.fn() });
     const camera = Object.assign(new EventTarget(), { kind: 'video', readyState: 'live', stop: vi.fn() });
@@ -1090,11 +1125,12 @@ describe('RoomPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Otra aplicación o navegador puede estar usando la misma cámara');
     expect(screen.queryByText(/sin permiso del navegador/)).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Silenciar micrófono' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Activar micrófono' })).toBeEnabled();
+    expect(microphone.stop).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Encender cámara' }));
     expect(await screen.findByRole('button', { name: 'Apagar cámara' })).not.toHaveAttribute('aria-pressed');
     expect(getUserMedia).toHaveBeenCalledTimes(3);
-    expect(microphone.stop).not.toHaveBeenCalled();
+    expect(microphone.stop).toHaveBeenCalledOnce();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -1219,7 +1255,6 @@ describe('RoomPage', () => {
   it.each([
     ['ROOM_NOT_FOUND', 'La sala no existe.', false],
     ['ROOM_ACCESS_DENIED', 'No tienes acceso a esta sala.', false],
-    ['AUTHORIZATION_UNAVAILABLE', 'No pudimos verificar el acceso a la sala. Inténtalo de nuevo.', true],
   ])('distingue %s devuelto después del detalle REST', async (code, message, retry) => {
     const { listeners } = await setupRealtime();
     act(() => listeners.connect());
@@ -1448,16 +1483,22 @@ describe('RoomPage', () => {
     expect(screen.queryByText('Mensaje 99')).not.toBeInTheDocument();
   });
 
-  it('muestra error de handshake no recuperable y ofrece un nuevo intento', async () => {
+  it.each(['network', 'AUTHORIZATION_UNAVAILABLE', 'AUTHORIZATION_BUSY'])('recupera el ingreso inicial tras %s sin recargar la sala', async failure => {
     const { listeners } = await setupRealtime();
-    act(() => {
-      mocks.socket.active = false;
-      listeners.connect_error({});
-    });
-    expect(screen.getByText('No pudimos conectar con el servicio en tiempo real.')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar conexión' }));
-    await waitFor(() => expect(mocks.socket.connect).toHaveBeenCalledTimes(2));
-    expect(mocks.socket.removeAllListeners).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        mocks.socket.active = false;
+        if (failure === 'network') listeners.connect_error({});
+        else { listeners.connect(); listeners['error:message']({ code: failure }); }
+      });
+      expect(screen.queryByText('Realtime no disponible')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(mocks.socket.connect).toHaveBeenCalledTimes(2);
+      expect(mocks.socket.removeAllListeners).not.toHaveBeenCalled();
+      act(() => { listeners.connect(); listeners['room:joined']({ roomId: 'room-1', participants: ['u1'] }); acknowledgeJoin(); });
+      expect(screen.getByText('EN VIVO')).toBeVisible();
+    } finally { vi.useRealTimers(); }
   });
 
   it('trata un handshake AUTH_INVALID como terminal y sin reintento', async () => {
@@ -1572,7 +1613,9 @@ describe('RoomPage', () => {
       act(() => listeners.connect());
       act(() => vi.advanceTimersByTime(12000));
       act(() => listeners['room:joined']({ roomId: 'room-1' }));
-      expect(screen.getByText('No pudimos confirmar el ingreso en tiempo real.')).toBeVisible();
+      expect(screen.queryByText('Realtime no disponible')).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1500));
+      expect(mocks.socket.connect).toHaveBeenCalledTimes(2);
       expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument();
     } finally { vi.useRealTimers(); }
   });

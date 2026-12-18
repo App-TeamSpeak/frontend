@@ -1,4 +1,4 @@
-export type CallSound = 'joined' | 'participant-joined' | 'participant-left' | 'left';
+export type CallSound = 'joined' | 'participant-joined' | 'participant-left' | 'left' | 'message-received' | 'message-sent' | 'control' | 'share-started' | 'share-stopped';
 
 export type CallSoundPreferences = {
   enabled: boolean;
@@ -69,11 +69,16 @@ export function unlockCallSounds() {
   }
 }
 
-const tones: Record<CallSound, [number, number]> = {
+const tones: Record<CallSound, number[]> = {
   joined: [554, 740],
   'participant-joined': [494, 659],
   'participant-left': [587, 440],
   left: [523, 392],
+  'message-received': [740, 880],
+  'message-sent': [660],
+  control: [520],
+  'share-started': [440, 660],
+  'share-stopped': [660, 440],
 };
 
 function playWithContext(context: AudioContext, sound: CallSound, volumeSetting: number) {
@@ -83,13 +88,15 @@ function playWithContext(context: AudioContext, sound: CallSound, volumeSetting:
   lastPlayed.set(sound, nowMs);
 
   const now = context.currentTime;
-  const volume = (volumeSetting / 100) * 0.085;
+  const isSubtle = sound === 'control' || sound.startsWith('message-');
+  const volume = (volumeSetting / 100) * (isSubtle ? 0.04 : 0.085);
   const frequencies = tones[sound];
   frequencies.forEach((frequency, index) => {
+    if (activeVoices >= 4) return;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     const start = now + index * 0.105;
-    const end = start + 0.16;
+    const end = start + (sound === 'control' ? 0.065 : 0.16);
     oscillator.type = 'sine';
     oscillator.frequency.setValueAtTime(frequency, start);
     gain.gain.setValueAtTime(0.0001, start);
@@ -123,6 +130,8 @@ export function playCallSound(sound: CallSound) {
   if (!preferences.enabled || preferences.volume === 0) return;
   const context = audioContext;
   if (!context || context.state !== 'running') {
+    // Never replay an old click/message or screen notification after a later gesture.
+    if (sound === 'control' || sound.startsWith('message-') || sound.startsWith('share-')) return;
     if (!pendingSounds.some(item => item.sound === sound) && pendingSounds.length < 4) {
       pendingSounds.push({ sound, queuedAt: Date.now() });
     }

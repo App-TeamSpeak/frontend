@@ -1103,9 +1103,11 @@ test('regresión visual: controles circulares estables y cámaras cuadradas', as
   const controls = toolbar.locator('button');
   await expect(permission).toBeVisible();
   await expect(permission.getByRole('button', { name: 'Permitir cámara y micrófono' })).toBeEnabled();
-  await permission.getByRole('button', { name: 'Entrar solo con chat' }).click();
+  await permission.getByRole('button', { name: 'Permitir cámara y micrófono' }).click();
   await expect(permission).toHaveCount(0);
   await expect(controls).toHaveCount(5);
+  await expect(page.getByRole('button', { name: 'Activar micrófono', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Encender cámara', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Activar micrófono', exact: true }).click();
   await page.getByRole('button', { name: 'Encender cámara', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Silenciar micrófono', exact: true })).toBeEnabled();

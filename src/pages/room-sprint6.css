@@ -307,3 +307,18 @@
   .room-panel-participants[data-camera-size='medianas'] .room-pip-grid--all:not(.room-pip-grid--single) { --camera-tile: 128px; }
 }
 .participant-grid-stage > nav, .participant-grid-stage > p { flex-shrink: 0; }
+
+/* Short, compositor-friendly transitions. Keep grid geometry untouched while
+   cameras or presentations mount and never animate a user's focus outline. */
+@media (prefers-reduced-motion: no-preference) {
+  .room-content > .room-side-panel--open { animation: room-panel-reveal 180ms ease-out both; }
+  .room-panel-participants:not([hidden]), .room-panel-chat:not([hidden]) {
+    animation: room-panel-reveal 160ms ease-out both;
+  }
+  .room-media-control, .room-panel-tabs button, .room-panel-close, .room-zoom-controls button {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+  }
+  .room-page dialog[open] { animation: room-dialog-reveal 180ms ease-out both; }
+}
+@keyframes room-panel-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes room-dialog-reveal { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }

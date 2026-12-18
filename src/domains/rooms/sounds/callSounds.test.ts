@@ -61,6 +61,26 @@ describe('call sound effects', () => {
     expect(oscillators).toHaveLength(2);
   });
 
+  it('does not replay stale interaction, chat or screen sounds when audio unlocks', async () => {
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    Object.defineProperty(window, 'AudioContext', { configurable: true, value: MockAudioContext });
+    playCallSound('control');
+    playCallSound('message-received');
+    playCallSound('share-started');
+    unlockCallSounds();
+    await Promise.resolve();
+    expect(oscillators).toHaveLength(0);
+    playCallSound('message-received');
+    playCallSound('message-received');
+    expect(oscillators).toHaveLength(2);
+    playCallSound('control');
+    playCallSound('share-started');
+    expect(oscillators).toHaveLength(4);
+    saveCallSoundPreferences({ enabled: false, volume: 45 });
+    playCallSound('share-stopped');
+    expect(oscillators).toHaveLength(4);
+  });
+
   it('defers a confirmed effect until a gesture unlocks audio and drops it if disabled first', async () => {
     vi.stubGlobal('AudioContext', MockAudioContext);
     Object.defineProperty(window, 'AudioContext', { configurable: true, value: MockAudioContext });

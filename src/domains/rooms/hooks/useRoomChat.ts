@@ -1,3 +1,4 @@
+import { playCallSound } from '../sounds/callSounds';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type UIEvent } from 'react';
 import type { Socket } from 'socket.io-client';
 import { firebaseAuth } from '../../../firebase';
@@ -196,6 +197,7 @@ export function useRoomChat(roomId: string, currentUserId: string | undefined, f
   const handleLiveMessage = useCallback((value: LiveRoomMessage) => {
     if (!value.messageId || (value.roomId && value.roomId !== roomId) || seenMessageIds.current.has(value.messageId)) return null;
     seenMessageIds.current.add(value.messageId);
+    playCallSound(value.authorId === currentUserId ? 'message-sent' : 'message-received');
     const container = messagesListRef.current;
     const actuallyNearBottom = !container || isNearBottom(container);
     const atBottom = !userScrolledUp.current;

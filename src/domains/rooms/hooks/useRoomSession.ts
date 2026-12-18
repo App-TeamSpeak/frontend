@@ -38,7 +38,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const [meteredRetryAvailable, setMeteredRetryAvailable] = useState(false);
   const connectionStatesRef = useRef<Record<string, RTCPeerConnectionState>>({});
   const [degradedPeers, setDegradedPeers] = useState<string[]>([]);
-  const [mediaNotice, setMediaNotice] = useState<{ kind: 'capture' | 'connection'; text: string } | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<{ kind: 'capture' | 'connection'; text: string; retryPreparation?: boolean } | null>(null);
   const roomMediaRef = useRef<RoomMedia | null>(null);
   const meteredMediaRef = useRef<MeteredRoomMedia | null>(null);
   const meteredSessionIdRef = useRef<string | null>(null);
@@ -50,6 +50,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
   const socketRef = useRef<Socket | null>(null);
   const releaseMediaRef = useRef<(() => void) | null>(null);
   const meteredRetryFinishRef = useRef<((session: RoomMediaControlSession, retried: boolean) => void) | null>(null);
+  const retryPreparationRef = useRef<(() => void) | null>(null);
   const retryCatchupRef = useRef<(() => void) | null>(null);
   const noticeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentUserId = user?.id;
@@ -64,6 +65,8 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
     provider: mediaProvider,
     isConnected: () => realtime === 'joined',
     currentSession: getCurrentMediaSession,
+    isDeviceActive: kind => kind === 'microphone' ? mic : camera,
+    retryPreparation: () => retryPreparationRef.current?.(),
     setNotice: setMediaNotice,
     setDialog: setAvDialog,
     setChoice: setAvChoice,
@@ -80,7 +83,7 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
       setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog },
     resources: { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
       releaseMediaRef, meteredRetryFinishRef,
-      socketRef, retryCatchupRef, noticeTimeoutRef, mediaControls },
+      socketRef, retryCatchupRef, retryPreparationRef, noticeTimeoutRef, mediaControls },
   }), [currentUserId, chat.history.cancelCatchup, chat.incoming, chat.history.loadInitialHistory,
     chat.outgoing.resetPendingSends, chat.outgoing.shouldSuppressSocketError, chat.history.startCatchup,
     roomId, user?.name, retry, roster.add, roster.clear, roster.reconcile, mediaControls.cancelPendingCapture,
@@ -124,6 +127,6 @@ export function useRoomSession({ roomId, account }: { roomId: string; account: A
     media: { mediaOwner, mediaProviderReady, reception, mic, camera, sharing, localTracks, remoteTracks, connectionStates, meteredRetryAvailable, degradedPeers, mediaNotice, avChoice, setAvChoice, avDialog, setAvDialog, busy: avBusy, blockedDevices, requestDevices, retryMediaConnections, toggleMedia },
     chat,
     ui: { showChat, setShowChat, managementDialog, setManagementDialog },
-    actions: { useChatOnly, leaveRoom, saveRoomName, deleteCurrentRoom, retryCatchup: () => retryCatchupRef.current?.() },
+    actions: { useChatOnly, dismissAvDialog: () => { mediaControls.cancelPendingCapture(); setAvDialog(null); }, leaveRoom, saveRoomName, deleteCurrentRoom, retryCatchup: () => retryCatchupRef.current?.() },
   };
 }

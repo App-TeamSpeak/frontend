@@ -48,7 +48,7 @@ type RoomSessionRuntimeContext = {
     setConnectionStates: Dispatch<SetStateAction<Record<string, RTCPeerConnectionState>>>;
     setMeteredRetryAvailable: Dispatch<SetStateAction<boolean>>;
     setDegradedPeers: Dispatch<SetStateAction<string[]>>;
-    setMediaNotice: Dispatch<SetStateAction<{ kind: 'capture' | 'connection'; text: string } | null>>;
+    setMediaNotice: Dispatch<SetStateAction<{ kind: 'capture' | 'connection'; text: string; retryPreparation?: boolean } | null>>;
     setAvDialog: Dispatch<SetStateAction<'permission' | 'guide' | 'leave' | null>>;
   };
   resources: {
@@ -61,6 +61,7 @@ type RoomSessionRuntimeContext = {
     releaseMediaRef: MutableRefObject<(() => void) | null>;
     meteredRetryFinishRef: MutableRefObject<((session: RoomMediaControlSession, retried: boolean) => void) | null>;
     retryCatchupRef: MutableRefObject<(() => void) | null>;
+    retryPreparationRef: MutableRefObject<(() => void) | null>;
     noticeTimeoutRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
     mediaControls: Pick<ReturnType<typeof useRoomMediaControls>, 'cancelPendingCapture'>;
   };
@@ -72,7 +73,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     setReception, setMic, setCamera, setSharing, setLocalTracks, setRemoteTracks, setConnectionStates,
     setMeteredRetryAvailable, setDegradedPeers, setMediaNotice, setAvDialog } = context.state;
   const { connectionStatesRef, roomMediaRef, meteredMediaRef, meteredSessionIdRef, retainedTracksRef,
-    socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, noticeTimeoutRef, mediaControls } = context.resources;
+    socketRef, releaseMediaRef, meteredRetryFinishRef, retryCatchupRef, retryPreparationRef, noticeTimeoutRef, mediaControls } = context.resources;
 
     const releaseMedia = () => {
       clearMeteredStateSignals();
@@ -115,6 +116,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
     let mediaSignals: MediaSignalQueue | undefined;
     let meteredStateSignals: MediaSignalQueue | undefined;
     let loadedMediaProvider: LoadedMediaProvider | null = null;
+    let cleanupMediaRecovery: (() => void) | undefined;
     let mediaSyncTimer: ReturnType<typeof setInterval> | undefined;
     let mediaProviderCompatible = false;
     const authorizationCodes = new Set([
@@ -128,6 +130,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       | { type: 'screen-state'; fromUserId?: string; payload?: { sharing?: boolean } }
     > = [];
     let iceServers: RTCIceServer[] | undefined;
+    let joinStartedAt = 0;
     let joinTimer: ReturnType<typeof setTimeout> | undefined;
     let meteredLocalTracks: MediaTracks = {};
     const identity = firebaseAuth.currentUser;
@@ -190,6 +193,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
 
     function failRealtime(message: string, denied = false) {
       recovery?.close();
+      cleanupMediaRecovery?.();
       resetJoin();
       authorizationFailed = authorizationFailed || denied;
       terminalMessage = message;
@@ -278,6 +282,8 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           mediaSnapshotRevision = 0;
           hasPresenceSnapshot = false;
           roster.cancelProfileRefresh();
+          mediaControls.cancelPendingCapture();
+          setAvDialog(current => current === 'leave' ? current : null);
           if (mediaProvider === 'metered-peer' && everJoined) {
             // Do not destroy an independently healthy media provider just
             // because the Socket.IO namespace is temporarily unreachable.
@@ -306,7 +312,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
 
         function denyOrFail(code: string | undefined, fallback: string) {
           const denied = code !== undefined && authorizationCodes.has(code);
-          if (code === 'AUTHORIZATION_UNAVAILABLE' && everJoined) {
+          if (code === 'AUTHORIZATION_UNAVAILABLE' || code === 'AUTHORIZATION_BUSY') {
             restartTransport();
             return;
           }
@@ -338,6 +344,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           roster.refreshProfiles(confirmedParticipants);
           initializeLegacyMedia();
           reconcileMedia();
+          recoverMedia();
         }
 
         function initializeLegacyMedia() {
@@ -438,17 +445,14 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           recovery?.transportConnected();
           terminalMessage = '';
           joining = true;
+          joinStartedAt = Date.now();
           const attempt = lifecycle.beginAttempt();
           setCanRetry(false);
           setRealtime('joining');
           setNotice('');
           joinTimer = setTimeout(() => {
             if (valid() && joining && lifecycle.ownsAttempt(attempt)) {
-              if (everJoined) restartTransport();
-              else {
-                failRealtime('No pudimos confirmar el ingreso en tiempo real.');
-                abortTransport();
-              }
+              restartTransport();
             }
           }, 12000);
           socket.emit('room:join', { roomId }, (response: { ok?: boolean; error?: { code?: string } }) => {
@@ -472,6 +476,10 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           const owner = latestMediaSessions[authenticatedId] === ownMediaSession;
           const meteredProvider = loadedMediaProvider?.kind === 'metered-peer' ? loadedMediaProvider : null;
           setMediaOwner(owner);
+          if (!owner) {
+            mediaControls.cancelPendingCapture();
+            setAvDialog(current => current === 'leave' ? current : null);
+          }
           const media = roomMediaRef.current;
           media?.reconcileSessions(latestMediaSessions, ownMediaSession);
           if (mediaProviderCompatible && meteredProvider && owner && meteredMediaRef.current
@@ -552,6 +560,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                 diagnostics?.roomEvent('provider-state', { state });
                 if (state === 'reconnecting') setMediaNotice({ kind: 'connection', text: 'Reconectando el audio y video…' });
                 else if (state === 'joined') {
+                  mediaRecoveryFailures = 0;
                   setMediaProviderReady(true);
                   setMeteredRetryAvailable(false);
                   setMediaNotice(current => current?.kind === 'connection' ? null : current);
@@ -569,7 +578,10 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
                   setMediaNotice({ kind: 'connection', text: 'El acceso multimedia fue revocado o expiró. Vuelve a ingresar a la sala para solicitar una sesión autorizada.' });
                   return;
                 }
-                if (retryable) setMeteredRetryAvailable(true);
+                if (retryable) {
+                  setMeteredRetryAvailable(true);
+                  scheduleMediaRecovery();
+                }
                 setMediaNotice({ kind: 'connection', text: 'No se pudo conectar el audio o video. El chat sigue disponible; vuelve a intentarlo.' });
               },
             });
@@ -670,7 +682,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
           const code = error.data?.code;
           if (code && authorizationCodes.has(code)) {
             denyOrFail(code, '');
-          } else if (everJoined || socket.active || code === 'AUTHORIZATION_UNAVAILABLE') {
+          } else if (!code || everJoined || socket.active || code === 'AUTHORIZATION_UNAVAILABLE' || code === 'AUTHORIZATION_BUSY') {
             restartTransport();
           } else {
             denyOrFail(code, 'No pudimos conectar con el servicio en tiempo real.');
@@ -713,47 +725,105 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
             screenState: (fromUserId, payload) => { if (pendingMediaEvents.length < 256) pendingMediaEvents.push({ type: 'screen-state', fromUserId, payload }); },
           },
         });
-        // Membership and chat must not wait for the optional A/V configuration or SDK.
-        async function prepareMedia() {
-          if (mediaProviderValid) {
-            try {
-              const backendProvider = await api.getMediaProvider();
-              if (valid() && !authorizationFailed && backendProvider.ready && backendProvider.provider === mediaProvider) {
-                mediaProviderCompatible = true;
-              } else if (valid() && !authorizationFailed) {
-                setMediaNotice({ kind: 'connection', text: `Proveedores multimedia incompatibles: frontend=${mediaProvider}, backend=${backendProvider.provider}. Configura ambos con el mismo valor.` });
-              }
-            } catch {
-              if (valid() && !authorizationFailed) setMediaNotice({ kind: 'connection', text: 'No se pudo verificar el proveedor multimedia del backend. El chat seguirá disponible y A/V permanecerá desactivado.' });
-            }
-          }
-          if (!mediaProviderCompatible) {
-            if (!mediaProviderValid) setMediaNotice({ kind: 'connection', text: 'VITE_MEDIA_PROVIDER debe ser legacy o metered-peer. El audio y video están desactivados.' });
-          }
-          if (mediaProviderCompatible && valid() && !authorizationFailed) {
-            try {
-              loadedMediaProvider = await loadMediaProviderForSession(mediaProvider, valid);
-              if (!valid() || authorizationFailed) return;
-              if (!loadedMediaProvider) mediaProviderCompatible = false;
-            } catch {
-              if (valid() && !authorizationFailed) {
-                mediaProviderCompatible = false;
-                setMediaProviderReady(false);
-                setMediaNotice({ kind: 'connection', text: 'No se pudo cargar el proveedor multimedia. El chat seguirá disponible y A/V permanecerá desactivado.' });
-              }
-            }
-          }
-          if (!valid() || authorizationFailed) return;
-          if (!mediaProviderCompatible) pendingMediaEvents.length = 0;
-          initializeLegacyMedia();
-          reconcileMedia();
+        // Media configuration/SDK failures are independent of membership. Retry
+        // one bounded attempt at a time, and wake immediately on foreground.
+        let preparing = false;
+        let mediaRecoveryFailures = 0;
+        let mediaRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
+        let permanentMediaMismatch = false;
+        let mediaRecoveryClosed = false;
+        let lastForegroundSync = -Infinity;
+        const canRecoverMedia = () => valid() && !authorizationFailed && !mediaRecoveryClosed;
+        function scheduleMediaRecovery() {
+          if (!canRecoverMedia() || permanentMediaMismatch || mediaRecoveryTimer || !navigator.onLine) return;
+          const delay = Math.min(15_000, 1000 * 2 ** Math.min(mediaRecoveryFailures++, 4));
+          mediaRecoveryTimer = setTimeout(() => {
+            mediaRecoveryTimer = undefined;
+            recoverMedia();
+          }, delay);
         }
-        void prepareMedia().catch(() => {
-          if (!valid() || authorizationFailed) return;
-          mediaProviderCompatible = false;
-          setMediaProviderReady(false);
-          setMediaNotice({ kind: 'connection', text: 'No se pudo iniciar el audio o video. El chat sigue disponible.' });
-        });
+
+        function recoverMedia() {
+          if (!canRecoverMedia() || !navigator.onLine) return;
+          if (!loadedMediaProvider) {
+            void prepareMedia();
+            return;
+          }
+          const manager = meteredMediaRef.current;
+          if (!joined || !socket.connected || !manager?.canRetry || latestMediaSessions?.[authenticatedId] !== ownMediaSession) return;
+          setMeteredRetryAvailable(false);
+          void manager.retry().then(retried => {
+            if (!canRecoverMedia() || meteredMediaRef.current !== manager) return;
+            finishMeteredRetry(manager, retried);
+            if (!retried && manager.canRetry) scheduleMediaRecovery();
+          }).catch(() => {
+            if (canRecoverMedia() && meteredMediaRef.current === manager && manager.canRetry) scheduleMediaRecovery();
+          });
+        }
+
+        async function prepareMedia() {
+          if (!canRecoverMedia() || !mediaProviderValid || permanentMediaMismatch || preparing || loadedMediaProvider || !navigator.onLine) return;
+          preparing = true;
+          try {
+            const backendProvider = await api.getMediaProvider();
+            if (!canRecoverMedia()) return;
+            if (backendProvider.provider !== mediaProvider) {
+              permanentMediaMismatch = true;
+              setMediaNotice({ kind: 'connection', retryPreparation: true, text: `Proveedores multimedia incompatibles: frontend=${mediaProvider}, backend=${backendProvider.provider}. Configura ambos con el mismo valor.` });
+              return;
+            }
+            if (!backendProvider.ready) throw new Error('MEDIA_PROVIDER_UNAVAILABLE');
+            const loaded = await loadMediaProviderForSession(mediaProvider, canRecoverMedia);
+            if (!canRecoverMedia() || !loaded) return;
+            loadedMediaProvider = loaded;
+            mediaProviderCompatible = true;
+            mediaRecoveryFailures = 0;
+            setMediaNotice(current => current?.kind === 'connection' ? null : current);
+            initializeLegacyMedia();
+            reconcileMedia();
+          } catch {
+            if (!canRecoverMedia()) return;
+            mediaProviderCompatible = false;
+            setMediaProviderReady(false);
+            setMediaNotice({ kind: 'connection', retryPreparation: true, text: 'No se pudo verificar el proveedor multimedia del backend. El chat sigue disponible; volveremos a intentarlo automáticamente.' });
+            scheduleMediaRecovery();
+          } finally {
+            preparing = false;
+          }
+        }
+
+        function wakeMedia(event: Event) {
+          if (!canRecoverMedia() || !navigator.onLine || (document.visibilityState === 'hidden' && event.type !== 'online')) return;
+          if (joining && Date.now() - joinStartedAt >= 12_000) restartTransport();
+          if (joined && socket.connected && Date.now() - lastForegroundSync >= 2000) {
+            lastForegroundSync = Date.now();
+            socket.emit('room:media-sync');
+          }
+          clearTimeout(mediaRecoveryTimer);
+          mediaRecoveryTimer = undefined;
+          recoverMedia();
+        }
+        retryPreparationRef.current = () => {
+          permanentMediaMismatch = false;
+          clearTimeout(mediaRecoveryTimer);
+          mediaRecoveryTimer = undefined;
+          recoverMedia();
+        };
+        window.addEventListener('online', wakeMedia);
+        window.addEventListener('focus', wakeMedia);
+        window.addEventListener('pageshow', wakeMedia);
+        document.addEventListener('visibilitychange', wakeMedia);
+        cleanupMediaRecovery = () => {
+          mediaRecoveryClosed = true;
+          clearTimeout(mediaRecoveryTimer);
+          retryPreparationRef.current = null;
+          window.removeEventListener('online', wakeMedia);
+          window.removeEventListener('focus', wakeMedia);
+          window.removeEventListener('pageshow', wakeMedia);
+          document.removeEventListener('visibilitychange', wakeMedia);
+        };
+        if (!mediaProviderValid) setMediaNotice({ kind: 'connection', text: 'VITE_MEDIA_PROVIDER debe ser legacy o metered-peer. El audio y video están desactivados.' });
+        else void prepareMedia();
         recovery.start();
       } catch {
         if (valid()) failRealtime('No pudimos conectar con el servicio en tiempo real.');
@@ -765,6 +835,7 @@ export function startRoomSession(context: RoomSessionRuntimeContext): () => void
       if (releaseMediaRef.current === releaseMedia) releaseMediaRef.current = null;
       if (meteredRetryFinishRef.current === finishMeteredRetry) meteredRetryFinishRef.current = null;
       recovery?.close();
+      cleanupMediaRecovery?.();
       clearInterval(mediaSyncTimer);
       retryCatchupRef.current = null;
       chat.history.cancelCatchup(false);

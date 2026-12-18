@@ -44,6 +44,17 @@ function stateForPeer(state: string): MediaState {
   return 'connecting';
 }
 
+async function withinMediaDeadline<T>(operation: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('MEDIA_PREPARATION_TIMEOUT')), milliseconds);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class MeteredRoomMedia {
   private peer: MeteredPeer | null = null;
   private readonly streams = new Map<MediaKind, MediaStream>();
@@ -66,7 +77,7 @@ export class MeteredRoomMedia {
 
   private async requestToken(): Promise<MeteredMediaToken> {
     try {
-      const token = await this.callbacks.token();
+      const token = await withinMediaDeadline(this.callbacks.token(), 15_000);
       this.lastTokenFailureCode = null;
       return token;
     } catch (error) {
@@ -124,7 +135,7 @@ export class MeteredRoomMedia {
       peer.on('peer-left', ({ peer: remote }) => {
         if (this.peer === peer) this.detachRemote(remote);
       });
-      await peer.join(initial.channel);
+      await withinMediaDeadline(peer.join(initial.channel), 20_000);
       if (this.closed || this.peer !== peer) return;
       for (const [kind, stream] of this.streams) {
         if (this.localTracks[kind]?.readyState === 'live') peer.addStream(stream, { role: kind, label: kind });
